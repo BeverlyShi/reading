@@ -213,15 +213,15 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(result.data_note).toMatch(/not running/);
 
     await expect(checkFeeds({ action: 'list', category: 'AI 科技' }, en()))
-      .rejects.toThrow(/No category named "AI 科技"\. Similar names: AI科技\. Existing categories: 投资, AI科技, 空分类, Uncategorized\./);
+      .rejects.toThrow(/No category named "AI 科技"\. Similar names: AI科技\. Ask the user which one they mean[^.]*\. Existing categories: 投资, AI科技, 空分类, Uncategorized\./);
     await expect(checkFeeds({ action: 'list', period: 'last week' }, en())).rejects.toThrow(/^Unrecognized period "last week"/);
     await expect(checkFeeds({ action: 'list', feed: 'Latent', status: 'nope' }, en()))
       .rejects.toThrow(/^Unrecognized status "nope"\. Accepted values: unseen \(default\)/);
   });
 
-  it('category 不命中 → 给相近的分类名与现有分类', async () => {
+  it('category 不命中 → 给相近的分类名与现有分类，并说照着候选问用户', async () => {
     await expect(checkFeeds({ action: 'list', category: 'AI 科技' }, listing()))
-      .rejects.toThrow(/没有叫「AI 科技」的分类，相近的有：AI科技[\s\S]*现有分类：投资、AI科技、空分类、未分类/);
+      .rejects.toThrow(/没有叫「AI 科技」的分类，相近的有：AI科技。照着候选问用户是哪一个，不要自己挑一个接着做。现有分类：投资、AI科技、空分类、未分类/);
   });
 
   it('category 与 feed 叠加：源不在这个分类里就说它在哪', async () => {
@@ -252,9 +252,29 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(listFeedItems).not.toHaveBeenCalled();
   });
 
-  it('feed 一个都不像 → 给相近的来源名', async () => {
+  it('feed 一个都不像 → 给相近的来源名，并说照着候选问用户；匹配到多个那句不重复补', async () => {
     await expect(checkFeeds({ action: 'list', feed: 'Latent Spice 周刊' }, listing()))
-      .rejects.toThrow(/没有叫「Latent Spice 周刊」的来源，相近的有：Latent Space/);
+      .rejects.toThrow(/没有叫「Latent Spice 周刊」的来源，相近的有：Latent Space[^。]*。照着候选问用户是哪一个/);
+    const ambiguous = await checkFeeds({ action: 'list', feed: 'anthropic' }, listing()).catch((e: Error) => e.message);
+    expect(ambiguous).not.toContain('照着候选问用户');
+  });
+
+  it('筛完一条没有：默认只看未看时提示传 status=all；放宽过状态的只说范围里没有', async () => {
+    const empty = listing({ listFeedItems: async () => [] });
+    const unseen = await checkFeeds({ action: 'list', feed: 'Latent Space' }, empty) as { count: number; note: string };
+    expect(unseen.count).toBe(0);
+    expect(unseen.note).toMatch(/^没有未看的条目[\s\S]*status=all/);
+    const ranged = await checkFeeds({ action: 'list', feed: 'Latent Space', period: 'today' }, empty) as { note: string };
+    expect(ranged.note).toMatch(/^这个范围里没有条目/);
+    expect(ranged.note).not.toContain('status=all');
+  });
+
+  it('清单提示不点名对方没有的工具：导入不写工具名，标已看指向本工具的 mark', async () => {
+    for (const uiLanguage of [async () => 'zh' as const, async () => 'en' as const]) {
+      const result = await checkFeeds({ action: 'list', feed: 'Latent Space' }, listing({ uiLanguage })) as { note: string };
+      expect(result.note).not.toMatch(/manage_files|manage_feeds|browse_topics|import_file/);
+      expect(result.note).toContain('action=mark');
+    }
   });
 
   it('传了 period 没传 status → 自动放宽成 all（按时间查是奔着回看去的）', async () => {
@@ -344,13 +364,14 @@ describe('check_feeds · 第 2 档（feed / period / query）', () => {
     expect(result.by_category).toBeDefined();
   });
 
-  it('带 query 搜不到 → 提示换说法再搜、去 browse_topics 找，不要直接回「没有」', async () => {
+  it('带 query 搜不到 → 提示换说法再搜、去主题里找，不要直接回「没有」', async () => {
     const result = await checkFeeds({ action: 'list', query: 'The AI expectation gap' }, listing({
       listFeedItems: async () => [],
     })) as { count: number; note: string };
     expect(result.count).toBe(0);
     expect(result.note).toContain('没找到「The AI expectation gap」');
-    expect(result.note).toContain('browse_topics');
+    expect(result.note).toContain('去主题里找');
+    expect(result.note).not.toContain('browse_topics');
   });
 
   it('status 写错 → 列出接受的写法', async () => {

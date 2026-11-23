@@ -127,3 +127,13 @@ describe('reading-mcp 分发', () => {
     await expect(execute('nope', {}, ports(false))).rejects.not.toThrow(/write_feed_digest|get_relation_map/);
   });
 });
+
+describe('内置助手独有的两件：换成对外工具的同一份实现再选路', () => {
+  it('import_file → manage_files import 转发给 app；check_maps → browse_topics map（app 开着转发）', async () => {
+    const p = ports(true);
+    await execute('import_file', { items: ['https://a.test'], to: '主题' }, p);
+    expect(p.callApp).toHaveBeenCalledWith('manage_files', { items: ['https://a.test'], to: '主题', action: 'import' });
+    await execute('check_maps', { title: 'A', hops: 2 }, p);
+    expect(p.callApp).toHaveBeenCalledWith('browse_topics', { title: 'A', hops: 2, action: 'map' });
+  });
+});

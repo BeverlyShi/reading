@@ -16,34 +16,19 @@
 
 import { asString } from './args.js';
 import { feedItemShortId } from './checkFeeds.js';
-import { digestDateArg, digestRel, loadDigestWindow, serializeDigest } from './digest.js';
+import { digestDateArg, digestRel, loadDigestWindow, parseDigestFile, serializeDigest } from './digest.js';
 import { checkDigest, feedRefsOf } from './digestRules.js';
 import { pick } from './lang.js';
-import { McpToolError, type McpFeedItem, type McpToolDeps } from './types.js';
+import { McpToolError, type McpFeedItem, type McpToolDeps, type McpUiLanguage } from './types.js';
 
 /** MCP 写入的速递记成定时任务生成；app 内置助手写的记 builtin（助手调工具时带上 generator: 'builtin'） */
 const GENERATOR = 'claude-scheduled';
 const BUILTIN_GENERATOR = 'builtin';
 
-export async function writeFeedDigest(
-  args: Record<string, unknown>,
-  deps: McpToolDeps,
-  now: number = Date.now(),
-): Promise<unknown> {
-  const lang = await deps.uiLanguage();
-  const markdown = asString(args.markdown);
-  if (!markdown.trim()) {
-    throw new McpToolError(pick(lang, {
-      zh: '缺少 body 参数：把速递正文（不含标题与页头）整篇传进来。',
-      en: 'Missing the body parameter: pass the whole briefing body (without the title or frontmatter).',
-    }));
-  }
-  const date = digestDateArg(args.date, now, lang);
-
+/** 重新算窗口、过 digestRules 的全部校验：不通过抛 McpToolError，通过给规范化后的正文与窗口 */
+async function validateDigest(markdown: string, date: string, deps: McpToolDeps, now: number, lang: McpUiLanguage) {
   const digests = await deps.listDigests();
   const existing = digests.find(entry => entry.date === date);
-  const editedByUser = Boolean(existing?.meta.editedByUser);
-
   const { window, items } = await loadDigestWindow(date, digests, deps, now);
   const refs = feedRefsOf(markdown);
   const [folders, topics, summaries, matches] = await Promise.all([
@@ -63,6 +48,25 @@ export async function writeFeedDigest(
     windowItemIds: new Set(items.map(item => item.id)),
     lang,
   });
+  return { body, window, items, existing };
+}
+
+export async function writeFeedDigest(
+  args: Record<string, unknown>,
+  deps: McpToolDeps,
+  now: number = Date.now(),
+): Promise<unknown> {
+  const lang = await deps.uiLanguage();
+  const markdown = asString(args.markdown);
+  if (!markdown.trim()) {
+    throw new McpToolError(pick(lang, {
+      zh: '缺少 body 参数：把速递正文（不含标题与页头）整篇传进来。',
+      en: 'Missing the body parameter: pass the whole briefing body (without the title or frontmatter).',
+    }));
+  }
+  const date = digestDateArg(args.date, now, lang);
+  const { body, window, items, existing } = await validateDigest(markdown, date, deps, now, lang);
+  const editedByUser = Boolean(existing?.meta.editedByUser);
 
   await deps.writeDigest(date, serializeDigest({
     date,
@@ -90,4 +94,37 @@ export async function writeFeedDigest(
         + (editedByUser ? ' The user had edited this day\'s briefing: tell them their changes show up as annotations they can keep or undo one by one.' : ''),
     }),
   };
+}
+
+/**
+ * 文件工具（内置助手的 write / edit）写完 digests/<日期>.md 之后跑：页头剥掉只查正文，规则同上。
+ * 通过就给 rewrite = 规范化后的全文（角标换成完整条目 ID、补齐页头，生成者记 builtin、沿用改前的 edited_by_user），
+ * 由调用方写回；不通过给 problems（全部问题与改法），文件保持模型写的样子。
+ */
+export async function checkDigestFile(
+  date: string,
+  text: string,
+  before: string | null,
+  deps: McpToolDeps,
+  now: number = Date.now(),
+): Promise<{ problems: string[]; notes: string[]; rewrite?: string }> {
+  const lang = await deps.uiLanguage();
+  const markdown = parseDigestFile(text, date).body;
+  const editedByUser = before ? parseDigestFile(before, date).meta.editedByUser : false;
+  try {
+    const { body, window } = await validateDigest(markdown, date, deps, now, lang);
+    const rewrite = serializeDigest({
+      date, windowStart: window.start, windowEnd: window.end, generatedAt: now, generator: BUILTIN_GENERATOR, editedByUser,
+    }, body);
+    const notes = editedByUser
+      ? [pick(lang, {
+        zh: '用户改过这一天的速递：告诉用户，他改过的地方会以批注显示，可以逐条保留或撤销。',
+        en: 'The user had edited this day\'s briefing: tell them their changes show up as annotations they can keep or undo one by one.',
+      })]
+      : [];
+    return { problems: [], notes, rewrite };
+  } catch (e) {
+    if (e instanceof McpToolError) return { problems: [e.message], notes: [] };
+    throw e;
+  }
 }

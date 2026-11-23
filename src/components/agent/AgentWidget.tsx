@@ -26,7 +26,7 @@ import { pickAttachmentPaths, sourceFromFile } from '@/services/agentAttachments
 import { AGENT_MODEL_LABELS } from '@/services/agentService';
 import { AGENT_KEEP_OPEN_SELECTOR } from '@/services/aiCompanion';
 import { unreadableReason, useAgentStore, type AgentBlock } from '@/stores/agentStore';
-import { AgentMessages, fileIcon } from './AgentMessages';
+import { AgentMessages, fileIcon, toolLabel } from './AgentMessages';
 import './agent.css';
 
 /** 开页之后把改动的那段滚到视口中间并闪一下（anchor 是那段的原文，可能带 Markdown 记号） */
@@ -64,9 +64,7 @@ function liveLabel(blocks: AgentBlock[], t: ReturnType<typeof useTranslation<'ag
   const turn = blocks.slice(start);
   const running = [...turn].reverse().find(b => b.kind === 'tool' && b.status === 'running');
   if (running?.kind === 'tool') {
-    const known = ['check_feeds', 'browse_topics', 'manage_topics', 'manage_files', 'manage_feeds', 'edit_page', 'transcribe_media', 'get_app_context', 'read', 'ls', 'grep', 'find', 'bash'] as const;
-    const label = (known as readonly string[]).includes(running.tool) ? t(`tool.${running.tool as (typeof known)[number]}`) : t('tool.other');
-    return t('toolRunning', { label });
+    return t('toolRunning', { label: toolLabel(t, running.tool) });
   }
   if (turn.some(b => b.kind === 'compaction' && b.status === 'running')) return t('compacting');
   const last = turn[turn.length - 1];

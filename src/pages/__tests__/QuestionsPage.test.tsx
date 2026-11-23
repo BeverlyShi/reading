@@ -373,7 +373,7 @@ describe('新建主题', () => {
     fireEvent.change(within(dialog).getByRole('textbox', { name: '主题简介' }), { target: { value: '怎么用系统的眼光看问题' } });
     fireEvent.click(within(dialog).getByRole('button', { name: '创建' }));
     await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', 'questions/系统思维.md', expect.any(String)));
-    await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', '主题介绍.md', expect.stringContaining('- [[系统思维]]：怎么用系统的眼光看问题\n')));
+    await waitFor(() => expect(state.wiki.createFile).toHaveBeenCalledWith('/test-wiki', '主题介绍.md', expect.stringContaining('- [[系统思维]]（待研究）：怎么用系统的眼光看问题\n')));
     const document = JSON.parse(state.files.get('questions/系统思维.md')!.text);
     expect(document).toMatchObject({ format: 'reading-topic', version: 1, head: expect.stringContaining('status: 未解答\n') });
     expect(state.markUserEdit).toHaveBeenCalled();

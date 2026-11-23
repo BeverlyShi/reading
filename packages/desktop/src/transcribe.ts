@@ -194,6 +194,24 @@ function authError(status: number): Error {
   );
 }
 
+/** 上传到临时存储最多试几次（只对网络层失败重试）、每次多等多久 */
+const UPLOAD_ATTEMPTS = 3;
+const UPLOAD_RETRY_MS = 3000;
+
+function megabytesOf(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
+/** fetch 的报错只说「fetch failed」，真正的原因（ECONNRESET、超时、证书）在 cause 里 */
+export function errorDetail(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  const cause = (e as Error & { cause?: unknown }).cause;
+  if (!cause) return e.message;
+  const code = (cause as { code?: string }).code;
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return `${e.message}（${[code, message].filter(Boolean).join(' ')}）`;
+}
+
 /** 上传本地音频到百炼临时存储，返回 oss:// 链接（48 小时有效） */
 async function uploadToDashscope(key: string, filePath: string): Promise<string> {
   const filename = path.basename(filePath);
@@ -218,21 +236,39 @@ async function uploadToDashscope(key: string, filePath: string): Promise<string>
     return d[k];
   };
   const objectKey = `${get('upload_dir')}/${filename}`;
-  const form = new FormData();
-  form.append('OSSAccessKeyId', get('oss_access_key_id'));
-  form.append('policy', get('policy'));
-  form.append('Signature', get('signature'));
-  form.append('x-oss-object-acl', get('x_oss_object_acl'));
-  form.append('x-oss-forbid-overwrite', get('x_oss_forbid_overwrite'));
-  form.append('key', objectKey);
-  form.append('success_action_status', '200');
-  // file 必须最后
-  form.append('file', new Blob([await fs.readFile(filePath)], { type: 'application/octet-stream' }), filename);
-  let up: Response;
-  try {
-    up = await fetch(get('upload_host'), { method: 'POST', body: form, headers: { 'User-Agent': UA } });
-  } catch (e) {
-    throw new Error(tr(`上传音频到临时存储失败: ${(e as Error).message}`, `Failed to upload audio to temporary storage: ${(e as Error).message}`));
+  const bytes = await fs.readFile(filePath);
+  const buildForm = () => {
+    const form = new FormData();
+    form.append('OSSAccessKeyId', get('oss_access_key_id'));
+    form.append('policy', get('policy'));
+    form.append('Signature', get('signature'));
+    form.append('x-oss-object-acl', get('x_oss_object_acl'));
+    form.append('x-oss-forbid-overwrite', get('x_oss_forbid_overwrite'));
+    form.append('key', objectKey);
+    form.append('success_action_status', '200');
+    // file 必须最后
+    form.append('file', new Blob([bytes], { type: 'application/octet-stream' }), filename);
+    return form;
+  };
+  // 网络层失败（连接被重置、超时）重试两次：2026-11-22 一期 54 分钟的播客两次都在这一步「fetch failed」，
+  // 报错里也没写底层原因。HTTP 报错（4xx / 5xx）不重试，照原样往上报
+  let up: Response | null = null;
+  let lastError: unknown = null;
+  for (let attempt = 0; attempt < UPLOAD_ATTEMPTS && !up; attempt++) {
+    if (attempt > 0) await new Promise(resolve => setTimeout(resolve, UPLOAD_RETRY_MS * attempt));
+    try {
+      up = await fetch(get('upload_host'), { method: 'POST', body: buildForm(), headers: { 'User-Agent': UA } });
+    } catch (e) {
+      lastError = e;
+      console.warn(`[transcribe] upload attempt ${attempt + 1}/${UPLOAD_ATTEMPTS} failed (${megabytesOf(bytes.length)}): ${errorDetail(e)}`);
+    }
+  }
+  if (!up) {
+    const detail = errorDetail(lastError);
+    throw new Error(tr(
+      `上传音频到临时存储失败（${megabytesOf(bytes.length)}，试了 ${UPLOAD_ATTEMPTS} 次）: ${detail}`,
+      `Failed to upload audio to temporary storage (${megabytesOf(bytes.length)}, ${UPLOAD_ATTEMPTS} attempts): ${detail}`,
+    ));
   }
   if (!up.ok) {
     const body = (await up.text().catch(() => '')).trim();

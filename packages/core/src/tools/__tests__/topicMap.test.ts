@@ -336,15 +336,15 @@ describe('邻域子图', () => {
 });
 
 describe('两档格式', () => {
-  it('精简档只给标题与类型，不带路径与可用性说明', async () => {
+  it('精简档给标题、类型和页面路径，不带可用性说明', async () => {
     const result = await around({ center: '挂了原文的孤岛' });
-    expect(result.center).toEqual({ title: '挂了原文的孤岛', type: '页面' });
+    expect(result.center).toEqual({ title: '挂了原文的孤岛', type: '页面', path: 'concepts/挂了原文的孤岛.md' });
     const gone = result.nodes.find(item => item.type === '资料');
     expect(gone).not.toHaveProperty('available');
     expect(gone).not.toHaveProperty('path');
   });
 
-  it('详细档补页面路径，并注明哪份原文已经不在书库里', async () => {
+  it('详细档同样带页面路径，并注明哪份原文已经不在书库里', async () => {
     const result = await around({ center: '挂了原文的孤岛', format: 'detailed' });
     expect(result.center.path).toBe('concepts/挂了原文的孤岛.md');
     expect(result.nodes.find(item => item.type === '资料')).toMatchObject({

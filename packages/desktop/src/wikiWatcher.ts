@@ -4,7 +4,12 @@
  * 只管起停与转发：监听、防抖、忽略项、自写抑制都在 core 的 wiki/watch。界面在新布局的根就绪时调
  * `wiki_watch { root }`（换根再调一次就换着监听，传 null 停掉），变化经 `wiki:changed { root, paths }` 推回去，
  * root 原样是界面传来的那个字符串（界面据此丢掉换根之前的迟到批次）。
+ * 监听断过又接上（core 那层会重试）时推一批 `resync: true`：paths 是根下现有的一级文件夹，界面再并上它记得的，
+ * 交给同一套外部改动处理，断开期间删掉 / 新建 / 改名的主题都能补上收尾。
  */
+
+import fs from 'node:fs/promises';
+
 
 import { startWikiWatch, wikiCanonicalRoot, type WikiWatchHandle } from '@reading/core/wiki';
 import { registerCommand } from './commands';
@@ -17,6 +22,12 @@ let queue: Promise<void> = Promise.resolve();
 function stop(): void {
   current?.handle?.close();
   current = null;
+}
+
+/** 根下现有的一级文件夹（隐藏的不算）：对账用 */
+async function topLevelDirs(rootC: string): Promise<string[]> {
+  const entries = await fs.readdir(rootC, { withFileTypes: true });
+  return entries.filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name.normalize('NFC'));
 }
 
 async function watchRoot(root: string | null): Promise<void> {
@@ -32,6 +43,11 @@ async function watchRoot(root: string | null): Promise<void> {
   }
   const handle = startWikiWatch(rootC, {
     onChange: paths => emit('wiki:changed', { root, paths }),
+    onResync: () => {
+      void topLevelDirs(rootC)
+        .then(paths => emit('wiki:changed', { root, paths, resync: true }))
+        .catch(e => console.warn('[wikiWatcher] resync failed:', e instanceof Error ? e.message : e));
+    },
     log: message => console.warn(message),
   });
   current = { root, handle };

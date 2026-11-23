@@ -51,38 +51,60 @@ describe('checkToolCall：读文件只限 wiki 和 skill 目录', () => {
   });
 });
 
-describe('checkToolCall：Pi 自带的写入与命令永远拦', () => {
-  it.each(['bash', 'powershell', 'write', 'edit'])('%s', tool => {
-    expect(checkToolCall(tool, { command: 'ls', path: 'topics/a.md' }, chat)).toMatch(/不可用/);
+describe('checkToolCall：powershell 永远拦，bash 只在打开开关的对话里放行', () => {
+  it('powershell / 没打开的 bash 拦', () => {
+    expect(checkToolCall('powershell', { command: 'ls' }, chat)).toMatch(/不可用/);
+    expect(checkToolCall('bash', { command: 'ls' }, chat)).toMatch(/不可用/);
+  });
+});
+
+describe('checkToolCall：write / edit 能写 wiki（.git 除外）和工作区，相对路径按 wiki 根目录解析', () => {
+  const code: GuardOptions = { ...chat, bashAllowed: true, workspace: outside };
+
+  it('wiki 里的相对、绝对路径放行，不开 bash 也放行', () => {
+    expect(checkToolCall('write', { path: 'topics/new.md' }, chat)).toBeNull();
+    expect(checkToolCall('edit', { path: join(wiki, 'topics/a.md') }, chat)).toBeNull();
+    expect(checkToolCall('write', { path: '.reading/components/timeline.md' }, chat)).toBeNull();
+  });
+
+  it('工作区放行；.git、wiki 外面、软链出去的都拦；没传 path 拦', () => {
+    expect(checkToolCall('write', { path: join(outside, 'job/a.py') }, code)).toBeNull();
+    expect(checkToolCall('write', { path: '.git/config' }, code)).toMatch(/\.git/);
+    expect(checkToolCall('write', { path: join(outside, 'x.md') }, chat)).toMatch(/只能写 wiki 目录/);
+    expect(checkToolCall('write', { path: '../outside/x.md' }, chat)).toMatch(/只能写 wiki 目录/);
+    expect(checkToolCall('edit', { path: '~/.zshrc' }, code)).toMatch(/只能写 wiki 目录/);
+    expect(checkToolCall('write', { path: 'escape/secret.txt' }, chat)).toMatch(/只能写 wiki 目录/);
+    expect(checkToolCall('write', {}, chat)).toMatch(/要传 path/);
   });
 });
 
 describe('checkToolCall：后台会话只能新建', () => {
-  it('对话里写工具照常放行', () => {
-    expect(checkToolCall('edit_page', { action: 'edit', title: 'x' }, chat)).toBeNull();
-    expect(checkToolCall('manage_topics', { action: 'delete' }, chat)).toBeNull();
+  it('对话里订阅与转写照常放行', () => {
+    expect(checkToolCall('check_feeds', { action: 'mark', status: 'seen', all: true }, chat)).toBeNull();
     expect(checkToolCall('manage_feeds', { action: 'unfollow' }, chat)).toBeNull();
   });
 
-  it('后台只放行新建类动作', () => {
-    expect(checkToolCall('edit_page', { action: 'create', kind: '速递' }, background)).toBeNull();
-    expect(checkToolCall('manage_topics', { action: 'create' }, background)).toBeNull();
+  it('后台：没有 bash / edit，write 只能新建（已存在就拦）', () => {
+    expect(checkToolCall('bash', { command: 'ls' }, { ...background, bashAllowed: true })).toMatch(/不可用/);
+    expect(checkToolCall('edit', { path: 'topics/a.md' }, background)).toMatch(/后台任务只能新建文件/);
+    expect(checkToolCall('write', { path: 'topics/new.md' }, background)).toBeNull();
+    expect(checkToolCall('write', { path: 'topics/a.md' }, background)).toMatch(/已经存在/);
+  });
+
+  it('后台按动作放行：订阅只能看，import_file / check_maps 照常', () => {
+    expect(checkToolCall('check_feeds', { action: 'list' }, background)).toBeNull();
+    expect(checkToolCall('check_feeds', { action: 'read', item: 'x' }, background)).toBeNull();
+    expect(checkToolCall('check_feeds', { action: 'mark', status: 'seen' }, background)).toMatch(/后台任务只能新建/);
     expect(checkToolCall('manage_feeds', { action: 'list' }, background)).toBeNull();
-    expect(checkToolCall('edit_page', { action: 'edit', title: 'x' }, background)).toMatch(/后台任务只能新建/);
-    expect(checkToolCall('edit_page', { action: 'delete', title: 'x' }, background)).toMatch(/后台任务只能新建/);
-    expect(checkToolCall('manage_topics', { action: 'move' }, background)).toMatch(/后台任务只能新建/);
     expect(checkToolCall('manage_feeds', { action: 'unfollow' }, background)).toMatch(/后台任务只能新建/);
     expect(checkToolCall('manage_feeds', {}, background)).toMatch(/后台任务只能新建/);
+    expect(checkToolCall('import_file', { items: ['https://a'], to: 'X' }, background)).toBeNull();
+    expect(checkToolCall('check_maps', { title: 'A' }, background)).toBeNull();
   });
 
   it('花钱的 transcribe_media：对话里放行，后台整件拦下', () => {
-    expect(checkToolCall('transcribe_media', { book_id: 'b_pod001' }, chat)).toBeNull();
-    expect(checkToolCall('transcribe_media', { book_id: 'b_pod001' }, background)).toMatch(/要花用户的钱，后台任务不能调/);
-  });
-
-  it('读工具在后台也照常', () => {
-    expect(checkToolCall('check_feeds', { action: 'list' }, background)).toBeNull();
-    expect(checkToolCall('browse_topics', {}, background)).toBeNull();
+    expect(checkToolCall('transcribe_media', { path: 'p/a.mp3' }, chat)).toBeNull();
+    expect(checkToolCall('transcribe_media', { path: 'p/a.mp3' }, background)).toMatch(/要花用户的钱，后台任务不能调/);
   });
 });
 
@@ -90,19 +112,6 @@ describe('执行命令：设置打开后只在对话里放行，每条都问用�
   it('打开开关后对话里放行，后台照拦', () => {
     expect(checkToolCall('bash', { command: 'ls' }, { ...chat, bashAllowed: true })).toBeNull();
     expect(checkToolCall('bash', { command: 'ls' }, { ...background, bashAllowed: true })).toMatch(/不可用/);
-    expect(checkToolCall('write', { path: 'a.md' }, { ...chat, bashAllowed: true })).toMatch(/不可用/);
-  });
-
-  it('write / edit 只能写工作区：相对路径按工作区解析，wiki 和外面都拦，后台照拦', () => {
-    const code: GuardOptions = { ...chat, bashAllowed: true, workspace: outside };
-    expect(checkToolCall('write', { path: 'job/a.py' }, code)).toBeNull();
-    expect(checkToolCall('edit', { path: join(outside, 'secret.txt') }, code)).toBeNull();
-    expect(checkToolCall('write', { path: join(wiki, 'topics/a.md') }, code)).toMatch(/只能在工作区里写文件/);
-    expect(checkToolCall('write', { path: '../wiki/topics/a.md' }, code)).toMatch(/只能在工作区里写文件/);
-    expect(checkToolCall('edit', { path: '~/.zshrc' }, code)).toMatch(/只能在工作区里写文件/);
-    expect(checkToolCall('write', {}, code)).toMatch(/只能在工作区里写文件/);
-    expect(checkToolCall('write', { path: 'a.py' }, { ...code, mode: 'background' })).toMatch(/不可用/);
-    expect(checkToolCall('powershell', { command: 'ls' }, code)).toMatch(/不可用/);
   });
 
   type Handler = (event: { toolName: string; input: Record<string, unknown> }) => Promise<unknown>;

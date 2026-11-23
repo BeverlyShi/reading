@@ -37,6 +37,8 @@ export interface DeepParseResult {
   introText?: string; // set by EpubParser (BEV-189): 前言/序言章节正文前 1500 字
   /** set by PdfParser：逐页文字，page 从 1 起、一页不漏（空白页 / 扫描版的页 text 为 ''），落 book_pages */
   pages?: Array<{ page: number; text: string }>;
+  /** set by EpubParser：按书脊顺序的章节（章名 + 分好段的正文），生成文字版用（见 bookTextService） */
+  chapters?: Array<{ title: string; text: string }>;
 }
 
 export interface BookParser {

@@ -90,13 +90,13 @@ const nodeTypeText = (node: McpRelationMapNode, lang: McpUiLanguage) =>
 const truncated = <T>(items: readonly T[], limit: number, hint: Bilingual, lang: McpUiLanguage) =>
   truncateList(items, limit, pick(lang, hint), lang);
 
-/** 页面节点的 rel（详细档给 path，模型拿它接着调 browse_topics 读正文） */
+/** 页面节点的 rel（两档都给 path：内置助手拿它直接 read，外部 Claude 填回 browse_topics read） */
 const pageRel = (node: McpRelationMapNode) =>
   node.id.startsWith(PAGE_PREFIX) ? node.id.slice(PAGE_PREFIX.length) : undefined;
 
 /**
  * 一个节点的清单视图。资料一律带短 ID（PRD：节点列表带类型和短 ID）；
- * 详细档再加页面路径与「资料已不在书库」那句——精简档不带这些说明。
+ * 页面一律带路径；详细档再加「资料已不在书库」那句——精简档不带这句说明。
  */
 function nodeView(node: McpRelationMapNode, detailed: boolean, lang: McpUiLanguage): Record<string, unknown> {
   const rel = pageRel(node);
@@ -104,7 +104,7 @@ function nodeView(node: McpRelationMapNode, detailed: boolean, lang: McpUiLangua
     title: node.title,
     type: nodeTypeText(node, lang),
     ...(node.bookId ? { book_id: bookShortId(node.bookId) } : {}),
-    ...(detailed && rel ? { path: rel } : {}),
+    ...(rel ? { path: rel } : {}),
     ...(detailed && !node.available
       ? { available: false, note: pick(lang, {
         zh: '这份资料已不在书库里，关系仍保留',
@@ -398,9 +398,9 @@ async function neighborhood(
     ...(kept.note ? { truncated: kept.note } : {}),
     note: pick(lang, {
       zh: '这是子图本身，工具不做归纳——要「梳理关联」就照这些关系自己整理成文。'
-        + '页面正文用 browse_topics 的 read 读，页面之间的关系就是正文链接，改它用 edit_page 改正文。',
+        + '要看内容就读节点对应的资料或页面正文；页面之间的关系就是正文链接，改正文就改了关系。',
       en: 'This is the raw subgraph; the tool does not summarize it. To map out the connections, write them up yourself from these relations. '
-        + 'Read page bodies with browse_topics read; relations between pages are body links, changed by editing the body with edit_page.',
+        + 'To see content, read the node\'s Source or page body; relations between pages are body links, so editing the body changes them.',
     }),
   };
 }

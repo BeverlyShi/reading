@@ -123,18 +123,63 @@ describe('startWikiWatch', () => {
     expect(fake.closed.value).toBe(true);
   });
 
-  it('关掉之后不再报；监听出错就自己关掉', () => {
+  it('运行中监听出错：关掉旧的，1 秒后重新接上并通知对账；关掉之后不再重试', () => {
     vi.useFakeTimers();
     const fake = fakeWatch();
+    let attaches = 0;
+    const watch: WatchFn = (root, o, cb) => {
+      attaches += 1;
+      return fake.watch(root, o, cb);
+    };
     const batches: string[][] = [];
     const logs: string[] = [];
-    startWikiWatch('/w', { onChange: rels => batches.push(rels), watch: fake.watch, log: m => logs.push(m) });
+    let resyncs = 0;
+    const handle = startWikiWatch('/w', {
+      onChange: rels => batches.push(rels), onResync: () => { resyncs += 1; }, watch, log: m => logs.push(m),
+    });
     fake.emit('a.md');
     fake.fail('root gone');
-    vi.advanceTimersByTime(1000);
-    expect(batches).toEqual([]);
     expect(fake.closed.value).toBe(true);
     expect(logs.some(m => m.includes('root gone'))).toBe(true);
+    vi.advanceTimersByTime(999);
+    expect(attaches).toBe(1);
+    vi.advanceTimersByTime(1);
+    expect(attaches).toBe(2);
+    expect(resyncs).toBe(1);
+    // 接上之后照常报
+    fake.emit('b.md');
+    vi.advanceTimersByTime(300);
+    // 出错之前收到的那一条照样报出去，接上之后的也报
+    expect(batches).toEqual([['a.md'], ['b.md']]);
+    handle!.close();
+    fake.fail('again');
+    vi.advanceTimersByTime(60_000);
+    expect(attaches).toBe(2);
+  });
+
+  it('启动时被打断（EINTR）：不放弃，按 1、2 秒重试，接上后通知对账', () => {
+    vi.useFakeTimers();
+    const fake = fakeWatch();
+    let calls = 0;
+    const watch: WatchFn = (root, o, cb) => {
+      calls += 1;
+      if (calls <= 2) throw Object.assign(new Error('EINTR: interrupted system call'), { code: 'EINTR' });
+      return fake.watch(root, o, cb);
+    };
+    let resyncs = 0;
+    const logs: string[] = [];
+    const handle = startWikiWatch('/w', { onChange: () => {}, onResync: () => { resyncs += 1; }, watch, log: m => logs.push(m) });
+    expect(handle).not.toBeNull();
+    expect(calls).toBe(1);
+    vi.advanceTimersByTime(1000);
+    expect(calls).toBe(2);
+    vi.advanceTimersByTime(1999);
+    expect(calls).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(calls).toBe(3);
+    expect(resyncs).toBe(1);
+    expect(logs.filter(m => m.includes('retrying'))).toHaveLength(2);
+    handle!.close();
   });
 
   it('平台不支持递归监听：返回 null、记日志，不抛', () => {

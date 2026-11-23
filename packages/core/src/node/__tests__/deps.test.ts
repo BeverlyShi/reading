@@ -25,7 +25,9 @@ import {
   listIndexStatusFromDb,
   listTopicsFromDb,
   readUiLanguageFromDb,
+  saveBookPagesToDb,
 } from '../deps.js';
+import { listBookPages } from '../../bookPages.js';
 import {
   makeMigratedDb,
   seedBook,
@@ -53,6 +55,18 @@ async function book(
     ],
   );
 }
+
+describe('saveBookPagesToDb', () => {
+  it('整本重写逐页文字（识字回写用）：has_text 按有没有字算，旧行与失败哨兵一起换掉', async () => {
+    const db = await makeMigratedDb();
+    await book(db, 'scan', { format: 'pdf' });
+    await db.execute("INSERT INTO book_pages (book_id, page, text, has_text) VALUES ('scan', 0, '', 0), ('scan', 1, '', 0)");
+    await saveBookPagesToDb(db, 'scan', [{ page: 1, text: '甲' }, { page: 2, text: '' }]);
+    expect(await listBookPages(db, 'scan')).toEqual([{ page: 1, text: '甲', hasText: true }, { page: 2, text: '', hasText: false }]);
+    expect(await db.select<unknown[]>('SELECT 1 FROM book_pages WHERE book_id = ? AND page = 0', ['scan'])).toEqual([]);
+    db.close();
+  });
+});
 
 describe('listBooksFromDb', () => {
   it('按导入时间倒序，author / source_url 为空时不带出该字段（books.author 是 NOT NULL，空值即空串）', async () => {

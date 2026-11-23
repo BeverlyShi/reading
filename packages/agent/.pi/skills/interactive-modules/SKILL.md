@@ -1,6 +1,6 @@
 ---
 name: interactive-modules
-description: 在 Reading 的页面里做交互模块时用。用户要在页面里加图表、时间线、清单、对比表、步骤流程、小测验、计算器这类能点、能改的组件，或者要改页面里已有的模块时，按这里的格式和规则写，再用 edit_page 写入。用到 browse_topics、edit_page 两个工具。
+description: 在 Reading 的页面里做交互模块时用。用户要在页面里加图表、时间线、清单、对比表、步骤流程、小测验、计算器这类能点、能改的组件，或者要改页面里已有的模块时，按这里的格式和规则写，再写进页面（有 read / edit / write 工具的直接改页面文件，否则用 browse_topics、edit_page）。
 ---
 
 # 写交互模块
@@ -16,11 +16,11 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 
 ## 一、步骤
 
-1. 先读要放模块的那一页：browse_topics {"action":"read","title":"评测方法对比"}，想好模块放在哪一段后面。页面还没建的，用 edit_page 的 create 建页时直接把模块写进 body。
+1. 先读要放模块的那一页（有 read 的直接 read 那个 .md 文件，否则用 browse_topics {"action":"read","title":"评测方法对比"}），想好模块放在哪一段后面。页面还没建的，建页时直接把模块写进正文（write 新文件，或 edit_page 的 create）。
 2. 想清楚要展示什么（数量对比、变化趋势、时间顺序、逐项对比……），再读 components.md 第一部分挑组件，照第二部分的范例写。复杂的先想清楚数据，再写界面。
 3. 照本文第二、第三部分写好模块代码块。
-4. 写入：用 edit_page 的 edit 精确替换。old_text 选模块要跟在后面的那一段，new_text 写成「那一段 + 空行 + 模块代码块」。
-5. 被退回时，返回会带行列说明哪里不对（语法、import、导出），改好再写一次。
+4. 写入：精确替换，旧文字选模块要跟在后面的那一段，新文字写成「那一段 + 空行 + 模块代码块」。有 edit 的用 edit（oldText / newText），否则用 edit_page 的 edit（old_text / new_text）。
+5. 检查不过时，结果会带行列说明哪里不对（语法、import、导出），改好再写一次。用 edit 写的，文件已经写进去了，照着把那一块改掉。
 6. 写好后告诉用户：模块在哪一页、能怎么用（比如「点一下就勾上，文字可以直接改」）。写入回执里有提醒（比如有文字没用 EditableText 包、写死了颜色）时，补改一次。
 
 ## 二、模块格式
@@ -33,7 +33,7 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 
 1. 开头一行是单行 JSON：version 固定 1；title 是模块标题（不超过 120 字）；format 是 "react"（JSX/TSX，推荐）或 "html"；layout 是 "block"（独占一行）、"left" / "right"（靠左 / 靠右，文字环绕）；width 是宽度百分比 25–100。state 和 texts 不写，由 app 在用户操作时填。
 2. 代码块里是源码原样。源码里有连续反引号时，外面的围栏要比它更长。
-3. 每次写入前都会编译检查（语法、import、导出），不过就退回，不会写入。
+3. 每次写入都会编译检查（语法、import、导出）：edit_page 不过就退回、不写入；文件工具照样写进去，结果里列出问题，照着改。
 
 ## 三、写法规则
 
@@ -80,12 +80,14 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 
 ## 四、改已有模块
 
-1. browse_topics 的 read 读页面时，每个模块是一行占位 [reading-module m1: 标题 (react, code omitted)]；再传 module: "m1" 读它的完整源码、保存的状态和文字。
-2. 只改这个模块用 edit_page：{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}。也可以只改 module_title / module_format / layout / width，页面其余文字不动。
-3. 用户在模块里改过的文字和保存的状态默认保留；改了 EditableText 的 id 或状态结构时，传 reset_texts / reset_state 清空。
-4. 改页面别处文字时，占位行原样留着；删掉占位行就是删掉这个模块。
-5. 用户点了模块上的「让助手改」（消息是「把这页里的「某某」模块改成：……」）时：先照上面改好这一块，再调 save_component 把新样式存进「我的组件」。name 起一个看得出新样式的名字；原模块的 reading-module JSON 里有 component 时，base 填它对应的组件名加版本（如「时间线 v1」）。改完告诉用户：页面上已经换成新的，模块库「我的」里也能再插入。
-6. 用户要新做一个组件（「帮我做一个新组件」）时，写好后同样用 save_component 存起来；用户没指定页面就不用写进页面。
+1. 用 read 读页面文件时，模块就是完整的 reading-module 代码块（开头一行 JSON 里还有 app 存的 state、texts）；用 edit 只替换代码块里要改的源码，开头那行 JSON 里的 state / texts 原样留着，用户改过的文字和保存的状态才不会丢。改了 EditableText 的 id 或状态结构时，把 JSON 里对应的 texts / state 去掉。
+2. 用 browse_topics 读页面时，每个模块是一行占位 [reading-module m1: 标题 (react, code omitted)]；再传 module: "m1" 读完整源码、状态和文字。只改这个模块用 edit_page：{"action":"edit","title":"评测方法对比","module":"m1","code":"…"}，也可以只改 module_title / module_format / layout / width；改了 EditableText 的 id 或状态结构时传 reset_texts / reset_state。改页面别处文字时占位行原样留着，删掉占位行就是删掉这个模块。
+3. 用户点了模块上的「让助手改」（消息是「把这页里的「某某」模块改成：……」）时：先照上面改好这一块，再把新样式存进「我的组件」（见下一条）。改完告诉用户：页面上已经换成新的，模块库「我的」里也能再插入。
+4. 存组件（有 write 工具才做；没有就跳过）：组件是 wiki 根目录下 .reading/components/<id>.md 这个文件，全文只有一个 reading-module 代码块。
+   - 开头一行 JSON：version 1；title 写组件名（看得出新样式，如「横向时间线」，不超过 120 字）；format 和源码照模块；texts 可以带；不写 state、layout、width；component 写 {"id":"<id>","version":<版本>,"base":"时间线 v1"}。
+   - 新组件：id 自己起，只用字母、数字、_ 和 -（如 timeline-horizontal），先 ls .reading/components 看有没有重名，version 填 1。base 填原模块 JSON 里 component 对应的组件名加版本，原模块没有 component 就不写 base。
+   - 给已有组件存新版本：先 read 那个文件，id 不变，version 加 1，整篇用 write 覆盖。
+5. 用户要新做一个组件（「帮我做一个新组件」）时，写好后同样存起来；用户没指定页面就不用写进页面。
 
 ## 五、不做什么
 

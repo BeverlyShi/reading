@@ -37,7 +37,8 @@ import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDoc
 import { EMPTY_TOPIC_MATERIALS, validateTopicMaterials, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { readFile } from '@/services/wiki/wikiService';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
-import { isTopicRel } from '@/services/wiki/wikiLayout';
+import { isTopicRel, pageTitleOfRel } from '@/services/wiki/wikiLayout';
+import { syncTopicIntroStatuses } from '@/services/topics/topicIntro';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { usePageReview, type PageReview } from './usePageReview';
@@ -351,7 +352,12 @@ export function useWikiDocument(rel: string): WikiDocument {
   const setStatus = useCallback((status: QuestionStatus) => {
     if (!isTopic || loading || error) return;
     setHeadOverride(splitEditable(setQuestionStatus(composed, status)).head);
-  }, [composed, error, isTopic, loading]);
+    // 「主题介绍.md」那一行的状态跟着改（页头由自动保存落盘）
+    if (root) {
+      void syncTopicIntroStatuses(root, [{ title: pageTitleOfRel(rel), status }])
+        .catch(e => console.warn('[useWikiDocument] failed to sync topic intro status, skipped:', rel, e));
+    }
+  }, [composed, error, isTopic, loading, root, rel]);
 
   useEffect(() => {
     if (loading || error || pendingBookIds === null) return;

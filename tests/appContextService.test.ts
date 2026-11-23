@@ -35,8 +35,15 @@ vi.mock('../src/stores/inboxStore', () => ({
   useInboxStore: { getState: () => ({ items: Object.entries(ITEMS).map(([id, item]) => ({ id, ...item })) }) },
 }));
 
+// 主题介绍.md：wiki 根与读盘换成内存里的一份（解析 introOf 用真的）
+vi.mock('../src/stores/wikiStore', () => ({ useWikiStore: { getState: () => ({ root: '/wiki' }) } }));
+vi.mock('../src/services/topics/topicIntro', async importOriginal => ({
+  ...(await importOriginal<typeof import('../src/services/topics/topicIntro')>()),
+  readTopicIntro: async () => '# 主题介绍\n\n- [[AI 编程]]：AI 怎么改变写代码。不关注模型训练。\n- [[空的]]\n',
+}));
+
 import {
-  buildAppContext, captureAppContext, publishAppView, publishDigestDate, publishPageTabs, resetPublishedAppState,
+  buildAppContext, captureAppContext, firstSentence, publishAppView, publishDigestDate, publishPageTabs, resetPublishedAppState,
   type AppContextInput, type PublishedView,
 } from '../src/services/appContextService';
 import { createTabsState, tabsReducer } from '../src/components/wiki/pageTabs';
@@ -230,6 +237,34 @@ describe('buildAppContext · 选中文字', () => {
     const long = buildAppContext(input({ page: 'tab', tab: 'home' }, { selection: 'a'.repeat(2100) })).selection!;
     expect(long).toBe(`${'a'.repeat(2000)}…`);
   });
+
+  it('内置助手要全文（fullSelection）：不截断', () => {
+    const full = buildAppContext(input({ page: 'tab', tab: 'home' }, { selection: ` ${'a'.repeat(2100)} `, fullSelection: true })).selection;
+    expect(full).toBe('a'.repeat(2100));
+  });
+});
+
+describe('buildAppContext · 当前主题的文件夹与简介', () => {
+  const topicInfo = {
+    topicFolder: (rel: string) => (rel === 'questions/AI 编程.md' ? 'AI 编程' : undefined),
+    topicIntro: (title: string) => (title === 'AI 编程' ? 'AI 怎么改变写代码。不关注模型训练。' : undefined),
+  };
+
+  it('主题页和从主题进的阅读壳都带文件夹与简介第一句；查不到就省略', () => {
+    expect(buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }, topicInfo)))
+      .toMatchObject({ topic: 'AI 编程', topic_folder: 'AI 编程', topic_intro: 'AI 怎么改变写代码。' });
+    expect(buildAppContext(input({ page: 'reader', bookId: 'abcdef123456', from: { topic: 'questions/AI 编程.md' } }, topicInfo)))
+      .toMatchObject({ topic: 'AI 编程', topic_folder: 'AI 编程', topic_intro: 'AI 怎么改变写代码。' });
+    const bare = buildAppContext(input({ page: 'wiki', rel: 'questions/AI 编程.md' }));
+    expect(bare).not.toHaveProperty('topic_folder');
+    expect(bare).not.toHaveProperty('topic_intro');
+  });
+
+  it('firstSentence：到第一个句末标点；英文句点后要跟空白；没有标点取整句', () => {
+    expect(firstSentence('研究什么问题！关注什么')).toBe('研究什么问题！');
+    expect(firstSentence('How AI changes v1.2 code. Not training.')).toBe('How AI changes v1.2 code.');
+    expect(firstSentence('  研究  什么 ')).toBe('研究 什么');
+  });
 });
 
 describe('buildAppContext · 速递', () => {
@@ -259,6 +294,7 @@ describe('发布机制与 captureAppContext', () => {
       view: 'topic',
       topic: 'AI 编程',
       page: { title: '上下文工程', kind: '页面', path: 'concepts/上下文工程.md' },
+      topic_intro: 'AI 怎么改变写代码。',
     });
     expect(['zh', 'en']).toContain(result.ui_language);
 

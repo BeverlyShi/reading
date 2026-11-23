@@ -33,11 +33,11 @@ import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useTopicsHomeRequestStore } from '@/stores/topicsHomeRequestStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
-import { setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
+import { parsePage, setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { createTopicFile, isValidTopicTitle, titleRuleMessage } from '@/services/topics/createTopic';
-import { dropTopicIntros, restoreTopicIntros } from '@/services/topics/topicIntro';
+import { dropTopicIntros, restoreTopicIntros, syncTopicIntroStatuses } from '@/services/topics/topicIntro';
 import { renameTopic } from '@/services/topics/renameTopic';
 import {
   exclusiveBookIdsForTopics, exclusiveTopicOutputs, topicMaterialBookIds,
@@ -242,6 +242,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
       }
     }
     if (done.length) {
+      // 「主题介绍.md」那几行的状态跟着改
+      await syncTopicIntroStatuses(root, done.map(({ rel }) => ({ title: titleOf(rel), status })))
+        .catch(e => console.warn('[QuestionsPage] failed to sync topic intro status, skipped:', e));
       await refreshIndex().catch(() => {});
       const restore = done;
       const message = todo.length === 1
@@ -257,6 +260,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
                   await writeFile(root, rel, text);
                   await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响写入 */ });
                 }
+                await syncTopicIntroStatuses(root, restore.map(({ rel, text }) => ({ title: titleOf(rel), status: parsePage(text).meta.status })))
+                  .catch(() => { /* 简介行改不回不影响撤销 */ });
                 await refreshIndex();
               } catch (e) {
                 toast.error(e instanceof Error ? e.message : i18n.t('topics:undoFailed'));

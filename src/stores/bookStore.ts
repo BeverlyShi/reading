@@ -391,6 +391,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
       // 新布局：文件夹里的转写稿换成这次的转写（覆盖同一个文件）
       const done = get().books.find(b => b.id === id) ?? book;
       void import('@/services/sources/bookFolders').then(m => m.refreshTranscriptFile(done));
+      // 给助手读的文字版（.reading/texts/）：这次的转写（整理过的优先）覆盖旧的
+      void import('@/services/bookTextService').then(m => m.refreshBookText(done));
       // 提取在后台跑，人可能早离开了那一页：提示写明是哪一条，带「打开」；实际计费放在第二行（有时长报分钟、有 token 报 token 数）
       const usage = summarizeUsage(result?.usage);
       const title = truncate(get().books.find(b => b.id === id)?.title ?? book.title);

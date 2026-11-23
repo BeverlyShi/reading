@@ -91,6 +91,7 @@ vi.mock('@/services/mcpBridgeService', () => ({ initMcpBridgeListener: vi.fn() }
 vi.mock('@/hooks/useSourcePageMigration', () => ({ useSourcePageMigration: vi.fn() }));
 vi.mock('@/hooks/useKnowledgeTopicMigration', () => ({ useKnowledgeTopicMigration: vi.fn() }));
 vi.mock('@/hooks/useRelationsMigration', () => ({ useRelationsMigration: vi.fn() }));
+vi.mock('@/hooks/useTopicIntroUpgrade', () => ({ useTopicIntroUpgrade: vi.fn() }));
 vi.mock('@/services/output/outputService', () => ({
   isOutputRel: (rel: string) => rel.startsWith('输出/'),
 }));

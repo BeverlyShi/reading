@@ -15,12 +15,28 @@
  *   2. applyExternalChanges：按计划改状态（rekeyRelState / 置空位置 / 更新指纹）、刷新树与索引、通知开着的页重读、
  *      导入新原文、提示「文件不见了」。
  *
- * 不做的：外部新建一个**不含** `主题.tiptap.json` 的根级文件夹不会自动变成主题（只刷新树）；挪动后正文里写死路径的引用
- * 不改写（方案只要求改状态；按标题的 `[[名字]]` 本来就不受影响）。
+ * 主题与链接的收尾（内置助手用文件工具 / bash 管主题，做完数据要对）：
+ *   · 根下新冒出一个普通文件夹（不是挪来的，不是隐藏目录、`待整理`、老布局目录、digests / assets）→ 当成新主题：
+ *     没有主题页就建一个（状态取「主题介绍.md」那一行写的，没有就待研究），「主题介绍.md」缺行补一行，补 DB topics 行；
+ *   · 主题文件夹整个没了（不是被挪走）→ 删「主题介绍.md」那一行、DB 行删掉（资料回未归类）、固定顺序里去掉；
+ *   · 认出的挪动里**名字变了**的页（文件改名，或主题文件夹整个改名 = 主题改名）→ 别的页里指着它的 `[[旧名]]` 改成新名
+ *     （renameTopic.rewriteRenamedReferrers，与 app 内改名同一套改写）；主题改名另做 renameTopic 的收尾（待办、主题介绍、
+ *     DB 名；按 rel 记的状态上面已经改键）。只挪位置、名字没变的不改 `[[名字]]`；正文里写死路径的引用照 relocate 的
+ *     规矩改（rewritePathRefs）。配对不确定（找不到同内容的对应文件）就没有挪动，按一删一建处理，什么都不改；
+ *   · 「主题介绍.md」被改了 → 行里写的状态同步到主题页页头（topicIntroSync）。
+ *   这些改写是 app 自己写盘（自写登记，监听不会再报回来），归属只推指纹，不出审查批注；改完提交一次 wiki 的 git。
+ *   任何一步失败只记日志，不影响刷新树与索引。app 自己的 manage_topics / manage_files 是自写，事件被主进程丢掉，不会走到这里。
  */
 
 import type { RelMove } from '@/services/wiki/relocate';
-import { INBOX_DIR, applyRelMoves, isFolderTopicRel, topicDirOf } from '@/services/wiki/wikiLayout';
+import { INBOX_DIR, applyRelMoves, isFolderTopicRel, pageTitleOfRel, topicDirOf, topicRelOf } from '@/services/wiki/wikiLayout';
+
+/** wiki 根的「主题介绍.md」（同 topicIntro.TOPIC_INTRO_REL；这里不引它，计划这一步不碰写盘模块） */
+// i18n-exception: 落盘的文件名
+const TOPIC_INTRO_REL = '主题介绍.md';
+
+/** 根下 app 自己用、不会是主题的文件夹（另有隐藏目录、待整理、老布局目录，见 wikiLayout.isFolderTopicRel） */
+const NON_TOPIC_ROOT_DIRS = new Set(['digests', 'assets']);
 
 // i18n-exception: wiki 里的文件名（落盘数据）
 const TOPIC_NATIVE_FILE = '主题.tiptap.json';
@@ -96,6 +112,35 @@ export interface ExternalChangePlan {
   rehash: Array<{ bookId: string; rel: string; sha1: string }>;
   /** 有没有结构性变化（增删挪、导入）：有就全量刷新树与索引，没有只增量刷改了的页 */
   structural: boolean;
+  /** 挪动里名字变了的页（逐页展开，主题改名是 `旧/主题.md` → `新/主题.md`）：指着它的 `[[旧名]]` 要改 */
+  renames: RelMove[];
+  /** 根下新冒出来的主题文件夹（不是挪来的）：hasPage = 已经带着主题页 */
+  newTopics: Array<{ dir: string; hasPage: boolean }>;
+  /** 整个没了（不是被挪走）的主题文件夹 */
+  removedTopics: string[];
+  /** 「主题介绍.md」被改了（或新出现）：行里的状态要同步到主题页 */
+  introChanged: boolean;
+}
+
+/** 根下这个名字的新文件夹能不能当主题 */
+function canAdoptTopicDir(dir: string): boolean {
+  return !dir.includes('/') && !NON_TOPIC_ROOT_DIRS.has(dir) && isFolderTopicRel(topicRelOf(dir));
+}
+
+/**
+ * 一批挪动里名字变了的页：已知页面（.md 的逻辑 rel）逐个套挪动，标题（文件名；主题页是文件夹名）不同就算改名。
+ * 只挪位置、名字没变的不算。
+ */
+export function renamedPages(moves: readonly RelMove[], knownRels: Iterable<string>): RelMove[] {
+  if (moves.length === 0) return [];
+  const out: RelMove[] = [];
+  for (const rel of knownRels) {
+    if (extOf(rel) !== 'md') continue;
+    const to = applyRelMoves(rel, moves);
+    if (to === null || to === rel || pageTitleOfRel(to) === pageTitleOfRel(rel)) continue;
+    out.push({ from: rel, to });
+  }
+  return out;
 }
 
 // ── 纯函数 ───────────────────────────────────────────────────────────────────
@@ -219,11 +264,22 @@ export async function planExternalChanges(
       && !under(to, from) && !under(from, to)
       && (baseOf(to) === baseOf(from) || dirOf(to) === dirOf(from)));
     if (candidates.length === 0) continue;
-    const children = knownUnder(from).slice(0, 3).map(rel => rel.slice(from.length + 1));
+    // 主题页 `主题.md` 每个主题文件夹里都有，拿它探谁是新位置会把两个主题配错：不拿它探，只剩它时比它的内容指纹
+    const topicPage = topicRelOf(from);
+    const known = knownUnder(from);
+    const children = known.filter(rel => rel !== topicPage).slice(0, 3).map(rel => rel.slice(from.length + 1));
     let match: string | null = null;
     if (children.length === 0) {
       const sameName = candidates.filter(to => baseOf(to) === baseOf(from));
       if (sameName.length === 1) match = sameName[0];
+      else if (known.includes(topicPage)) {
+        const old = await ports.pageHash(topicPage).catch(() => null);
+        if (old) {
+          for (const to of candidates) {
+            if ((await ports.textHash(topicRelOf(to)).catch(() => null)) === old) { match = to; break; }
+          }
+        }
+      }
     } else {
       for (const to of candidates) {
         const found = await ports.stat(children.map(child => diskRel(`${to}/${child}`)));
@@ -310,15 +366,39 @@ export async function planExternalChanges(
   }
   const remainingAdded = [...pendingAdded, ...extraAdded].filter(rel => !anyLanded(rel));
 
-  // 这批里新冒出来的主题文件夹（带 主题.tiptap.json 进来的）也算主题，里面的原文照样导入
+  // ── 根下新冒出来的文件夹（不是挪来的）→ 新主题：事件报了文件夹本身，或只报了里面的文件 ──
+  const rootCandidates = new Set<string>();
+  for (const dir of addedDirs) if (!dir.includes('/') && !anyLanded(dir)) rootCandidates.add(dir);
+  for (const rel of remainingAdded) {
+    const first = rel.split('/')[0];
+    if (rel.includes('/') && !knownDirs.has(first) && !anyLanded(first)) rootCandidates.add(first);
+  }
+  const adoptable = [...rootCandidates].filter(dir => canAdoptTopicDir(dir) && !ctx.topicDirs.has(dir));
+  const newTopics: ExternalChangePlan['newTopics'] = [];
+  if (adoptable.length > 0) {
+    const found = await ports.stat(adoptable.flatMap(dir => [dir, diskRel(topicRelOf(dir))]));
+    adoptable.forEach((dir, i) => {
+      if (found[i * 2]?.kind !== 'dir') return;
+      newTopics.push({ dir, hasPage: found[i * 2 + 1]?.kind === 'file' });
+    });
+  }
+
+  // 这批里新冒出来的主题文件夹（带 主题.tiptap.json 进来的，或马上要建主题页的）也算主题，里面的原文照样导入
   const topicDirs = new Set(ctx.topicDirs);
   for (const rel of remainingAdded) if (isFolderTopicRel(rel)) topicDirs.add(dirOf(rel));
+  for (const topic of newTopics) topicDirs.add(topic.dir);
 
   // ── 删掉的（不是被挪走的）──
   const removed = [...deletedDirs.filter(rel => !anyMoved(rel)), ...pendingDeleted.filter(rel => !anyMoved(rel))];
   const missingBooks = ctx.books
     .filter(book => book.relPath && !anyMoved(book.relPath) && removed.some(rel => under(book.relPath!, rel)))
     .map(book => ({ id: book.id, title: book.title, rel: book.relPath! }));
+
+  // ── 整个没了的主题文件夹：删掉的就是它本身，或删掉的是它里面的东西、它自己也不在了 ──
+  const touchedTopics = [...ctx.topicDirs].filter(dir => !anyMoved(dir) && removed.some(rel => under(rel, dir)));
+  const unsure = touchedTopics.filter(dir => !removed.includes(dir));
+  const unsureKinds = unsure.length > 0 ? await ports.stat(unsure) : [];
+  const removedTopics = touchedTopics.filter(dir => removed.includes(dir) || unsureKinds[unsure.indexOf(dir)]?.kind === null);
 
   // ── 新增：页面、自动导入 ──
   const addedPages = remainingAdded.filter(rel => extOf(rel) === 'md');
@@ -335,8 +415,13 @@ export async function planExternalChanges(
   }
 
   const structural = allMoves.length > 0 || removed.length > 0 || addedPages.length > 0
-    || addedDirs.length > 0 || imports.length > 0;
-  return { moves: allMoves, imports, missingBooks, removed, modifiedPages, addedPages, rehash, structural };
+    || addedDirs.length > 0 || imports.length > 0 || newTopics.length > 0;
+  const renames = renamedPages(allMoves, ctx.knownFiles);
+  const introChanged = kindOf.get(TOPIC_INTRO_REL) === 'file';
+  return {
+    moves: allMoves, imports, missingBooks, removed, modifiedPages, addedPages, rehash, structural,
+    renames, newTopics, removedTopics, introChanged,
+  };
 }
 
 // ── 执行 ─────────────────────────────────────────────────────────────────────
@@ -358,6 +443,21 @@ export interface ApplyPorts {
   importInPlace: (rel: string) => Promise<void>;
   /** 提示一次：这几本书的文件不见了 */
   notifyMissing: (titles: string[]) => void;
+  /**
+   * 挪动之后改正文里的引用：写死路径的（照 relocate）与名字变了的页的 `[[旧名]]`。名字按挪动之前的索引解析，
+   * 所以要在刷新索引之前。返回改写了的页（落盘的 rel）
+   */
+  rewriteRefs: (moves: RelMove[], renames: RelMove[]) => Promise<string[]>;
+  /** 主题文件夹被改了名（文件已经挪好）：待办、主题介绍那一行、DB 名跟着改 */
+  finishTopicRename: (rename: RelMove) => Promise<void>;
+  /** 主题文件夹整个没了：主题介绍那一行、DB 行、固定顺序里去掉 */
+  finishTopicRemoval: (dir: string) => Promise<void>;
+  /** 根下新冒出来的文件夹当成主题：没有主题页就建、主题介绍补一行、补 DB 行 */
+  adoptTopic: (dir: string, hasPage: boolean) => Promise<void>;
+  /** 「主题介绍.md」里写的状态同步到主题页页头，返回改了的主题 rel */
+  syncIntroStatuses: () => Promise<string[]>;
+  /** 收尾提交一次 wiki 的 git（上面几步写过盘才调） */
+  commit: (message: string) => Promise<void>;
 }
 
 async function guarded(what: string, run: () => unknown): Promise<void> {
@@ -377,13 +477,45 @@ export async function applyExternalChanges(plan: ExternalChangePlan, ports: Appl
   }
   for (const item of plan.rehash) await guarded('rehash', () => ports.setBookLocation(item.bookId, item.rel, item.sha1));
 
+  // 主题与链接的收尾（同样在刷新索引之前：改链接要按挪动前的名字解析）
+  const rewritten = new Set<string>();
+  let wrote = false;
+  if (plan.moves.length > 0) {
+    await guarded('rewrite refs', async () => {
+      for (const rel of await ports.rewriteRefs(plan.moves, plan.renames)) rewritten.add(rel);
+    });
+    if (rewritten.size > 0) wrote = true;
+  }
+  for (const rename of plan.renames) {
+    if (!isFolderTopicRel(rename.from) || !isFolderTopicRel(rename.to)) continue;
+    wrote = true;
+    await guarded(`finish topic rename ${rename.from}`, () => ports.finishTopicRename(rename));
+  }
+  for (const dir of plan.removedTopics) {
+    wrote = true;
+    await guarded(`finish topic removal ${dir}`, () => ports.finishTopicRemoval(dir));
+  }
+  for (const topic of plan.newTopics) {
+    wrote = true;
+    await guarded(`adopt topic ${topic.dir}`, () => ports.adoptTopic(topic.dir, topic.hasPage));
+  }
+  if (plan.introChanged) {
+    await guarded('sync intro statuses', async () => {
+      const changed = await ports.syncIntroStatuses();
+      for (const rel of changed) rewritten.add(rel);
+      if (changed.length > 0) wrote = true;
+    });
+  }
+  // i18n-exception: git 提交信息是数据
+  if (wrote) await guarded('commit', () => ports.commit('wiki: 跟上外部改动（主题与链接）'));
+
   if (plan.structural) {
     await guarded('refresh tree', () => ports.refreshTree());
     await guarded('refresh index', () => ports.refreshIndex());
   } else {
-    for (const rel of plan.modifiedPages) await guarded('refresh page', () => ports.refreshPage(rel));
+    for (const rel of new Set([...plan.modifiedPages, ...rewritten])) await guarded('refresh page', () => ports.refreshPage(rel));
   }
-  for (const rel of plan.modifiedPages) ports.noteExternalWrite(rel);
+  for (const rel of new Set([...plan.modifiedPages, ...rewritten])) ports.noteExternalWrite(rel);
 
   for (const rel of plan.imports) await guarded(`import ${rel}`, () => ports.importInPlace(rel));
   if (plan.missingBooks.length > 0) ports.notifyMissing(plan.missingBooks.map(book => book.title));

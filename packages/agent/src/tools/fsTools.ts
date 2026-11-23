@@ -7,6 +7,9 @@
  * find 默认要 fd、grep 要 ripgrep，Pi 找不到时会自己从 GitHub 下载——我们开着离线模式不让它下：
  *  - find 换成 Node 自带的 glob，不再依赖 fd；
  *  - grep 只在 Pi 的 bin 目录或 PATH 里找得到 rg 时才开（打包时会把 rg 放进 bin 目录）。
+ *
+ * read 碰到 wiki 里的 PDF / EPUB / 音视频，换成读它的文字版（给了 bookTexts 才换，见 bookTextRead.ts）：
+ * 目标路径换成文字版文件再交给 Pi 原来的 read，offset / limit 照常生效，返回最前面加一行说明。
  */
 
 import { constants, existsSync } from 'node:fs';
@@ -21,7 +24,8 @@ import type {
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 
-import { isReadable } from '../extensions/guard.js';
+import { expandToAbsolute, isReadable } from '../extensions/guard.js';
+import type { BookTextReader } from './bookTextRead.js';
 
 export interface FsToolFactories {
   createReadToolDefinition: typeof CreateRead;
@@ -60,12 +64,52 @@ export async function nodeGlob(
   return out;
 }
 
+type ReadTool = ReturnType<typeof CreateRead>;
+type ReadResult = Awaited<ReturnType<ReadTool['execute']>>;
+
+/** 返回最前面加一行说明：文字块前面拼上，structuredContent（文本时）同样拼上 */
+function withLeadingNote(result: ReadResult, note: string): ReadResult {
+  const content = result.content.map((block, i) =>
+    i === 0 && block.type === 'text' ? { ...block, text: `${note}\n\n${block.text}` } : block);
+  const structured = (result as { structuredContent?: unknown }).structuredContent;
+  return {
+    ...result,
+    content,
+    ...(typeof structured === 'string' ? { structuredContent: `${note}\n\n${structured}` } : {}),
+  } as ReadResult;
+}
+
+/** read 碰到 PDF / EPUB / 音视频时改读文字版；其余原样交给 Pi 的 read */
+function withBookTexts(read: ReadTool, cwd: string, books: BookTextReader): ReadTool {
+  const execute = read.execute.bind(read);
+  return {
+    ...read,
+    async execute(toolCallId, params, signal, onUpdate, ctx) {
+      const absolute = expandToAbsolute(params.path, ctx?.cwd || cwd);
+      const hit = await books.resolve(absolute, signal);
+      if (!hit) return execute(toolCallId, params, signal, onUpdate, ctx);
+      if (hit.kind === 'message') {
+        return { content: [{ type: 'text', text: hit.text }], details: undefined, structuredContent: hit.text } as ReadResult;
+      }
+      const result = await execute(toolCallId, { ...params, path: hit.path }, signal, onUpdate, ctx);
+      return withLeadingNote(result, hit.note);
+    },
+  };
+}
+
 export function createFsTools(
   pi: FsToolFactories,
-  opts: { cwd: string; readRoots: readonly string[]; withGrep: boolean },
+  opts: {
+    cwd: string;
+    readRoots: readonly string[];
+    withGrep: boolean;
+    bookTexts?: BookTextReader;
+    /** 给不给 ls / find / grep；有 bash 的会话不给（默认给） */
+    listing?: boolean;
+  },
 ): ToolDefinition[] {
   const { cwd, readRoots } = opts;
-  const read = pi.createReadToolDefinition(cwd, {
+  const piRead = pi.createReadToolDefinition(cwd, {
     operations: {
       readFile: async p => {
         assertReadable(p, readRoots);
@@ -77,6 +121,7 @@ export function createFsTools(
       },
     },
   });
+  const read = opts.bookTexts ? withBookTexts(piRead, cwd, opts.bookTexts) : piRead;
   const ls = pi.createLsToolDefinition(cwd, {
     operations: {
       exists: p => isReadable(p, readRoots) && existsSync(p),
@@ -99,6 +144,7 @@ export function createFsTools(
       },
     },
   });
+  if (opts.listing === false) return [read] as ToolDefinition[];
   const tools: ToolDefinition[] = [read, ls, find] as ToolDefinition[];
   if (opts.withGrep) {
     tools.push(pi.createGrepToolDefinition(cwd, {

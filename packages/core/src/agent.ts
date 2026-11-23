@@ -44,8 +44,11 @@ export type WenjiEvent =
   | { type: 'tool_end'; id: string; tool: string; ok: boolean; error?: string }
   /** 回复末尾的页面卡片（建了或改了一页；删除不出卡） */
   | { type: 'page_change'; change: PageChange }
-  /** 执行命令前的确认条；allowAll = 可以选「本次对话都允许」（命令套了沙箱） */
-  | { type: 'confirm_request'; id: string; command: string; allowAll?: boolean }
+  /**
+   * 执行命令前的确认条；allowAll = 可以选「本次对话都允许」（命令套了沙箱）。
+   * note：不是命令的确认（如扫描版 PDF 识字）给用户看的说明，有它时界面显示它而不是 command
+   */
+  | { type: 'confirm_request'; id: string; command: string; allowAll?: boolean; note?: string }
   /** 问卷卡 */
   | { type: 'question'; id: string; questions: AskQuestion[] }
   /** 「正在整理较早内容…」 */

@@ -16,6 +16,7 @@ import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useWikiWatcher } from './hooks/useWikiWatcher';
+import { useTopicIntroUpgrade } from './hooks/useTopicIntroUpgrade';
 import { useBookStore } from './stores/bookStore';
 import { useInboxStore, type FeedView } from './stores/inboxStore';
 import { useTopicsHomeRequestStore } from './stores/topicsHomeRequestStore';
@@ -47,6 +48,7 @@ import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { startPdfPagesBackfill } from '@/services/pdfPagesBackfill';
+import { startBookTextBackfill } from '@/services/bookTextService';
 import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
@@ -159,6 +161,8 @@ function App() {
 
   // 存量 PDF 补抽逐页文字：wiki 根读完后缓几秒开始，一次一本，关窗时停在两本之间（见 pdfPagesBackfill）
   useEffect(() => startPdfPagesBackfill(), []);
+  // 存量 PDF / EPUB / 转写稿补文字版（给助手读，.reading/texts/）：每个 wiki 根只全量补一次（见 bookTextService）
+  useEffect(() => startBookTextBackfill(), []);
 
   // 界面语言：启动语言已按本机缓存 / 系统语言同步定好（见 src/i18n），这里再对一次 settings 表里的显式选择。
   // 语言一变，下面整棵界面按 key 重挂（类似刷新）：memo 过的文案、非 hook 的时间格式化都换成新语言。
@@ -176,6 +180,8 @@ function App() {
   useKnowledgeTopicMigration();
   // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
   useRelationsMigration();
+  // 「主题介绍.md」每行补上研究状态、缺行的主题补一行，每个 wiki 根一次（见 useTopicIntroUpgrade）
+  useTopicIntroUpgrade();
   // 文件监听（只在新布局下开）：访达里挪 / 删 / 放进来的文件，app 跟着认挪动、导入、刷新（见 useWikiWatcher）
   useWikiWatcher();
   const lastRelMoves = useWikiStore(s => s.lastRelMoves);
