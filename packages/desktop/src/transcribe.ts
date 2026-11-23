@@ -66,11 +66,11 @@ const inflight = new Set<string>();
 /** 同一链接的下载在飞时共用一个 promise（后台下载与点「提取文字」撞上不会写同一个文件两次） */
 const downloads = new Map<string, Promise<{ mediaPath: string; finalUrl: string }>>();
 
-function progress(phase: string, bookId: string, extra: Record<string, unknown> = {}): void {
+export function progress(phase: string, bookId: string, extra: Record<string, unknown> = {}): void {
   emit('transcribe-progress', { phase, bookId, ...extra });
 }
 
-function sha1Short(s: string): string {
+export function sha1Short(s: string): string {
   return createHash('sha1').update(s).digest('hex').slice(0, 16);
 }
 
@@ -92,7 +92,7 @@ function cacheRoot(): string {
   return path.join(process.env.XDG_CACHE_HOME ?? path.join(os.homedir(), '.cache'), APP_IDENTIFIER);
 }
 
-async function workDir(fp: string): Promise<string> {
+export async function workDir(fp: string): Promise<string> {
   const dir = path.join(cacheRoot(), 'transcribe', fp);
   await fs.mkdir(dir, { recursive: true });
   return dir;
@@ -155,7 +155,7 @@ function probeDurationMs(file: string): Promise<number | null> {
   });
 }
 
-async function writeSegments(bookId: string, segments: Segment[]): Promise<void> {
+export async function writeSegments(bookId: string, segments: Segment[]): Promise<void> {
   await enqueue(async () => {
     const ex = executor();
     await ex.execute('BEGIN IMMEDIATE');
@@ -546,8 +546,8 @@ registerCommand('write_transcript_cleanup', async a => {
 
 /** 转写阅读器播放前调：只放行这一个文件给 asset 协议；顺带回文件修改时间（页头「录制于」用） */
 /**
- * 删一本转写原文时清掉它在缓存里的东西：播客下载的音频所在目录（media_path 落在缓存 transcribe/ 里才删），
- * 本地音视频按指纹算出的转写缓存目录。用户自己的音视频文件不碰。
+ * 删一本转写原文时清掉它在缓存里的东西：播客 / YouTube 下载的音频所在目录（media_path 落在缓存 transcribe/ 里才删），
+ * 按指纹算出的转写缓存目录。用户自己的音视频文件不碰。
  */
 registerCommand('remove_transcribe_cache', async a => {
   const mediaPath = String(a.mediaPath ?? '');
@@ -560,7 +560,8 @@ registerCommand('remove_transcribe_cache', async a => {
   const dirs = new Set<string>();
   const parent = path.dirname(path.resolve(mediaPath));
   if (inside(parent)) dirs.add(parent);
-  else dirs.add(path.join(root, fingerprint(mediaPath)));
+  // 按指纹算的目录（抽出的音频与转写缓存）一并清：下载到缓存里的音频（YouTube 音频）也走本地转写，产物落在这里
+  dirs.add(path.join(root, fingerprint(mediaPath)));
   for (const dir of dirs) {
     if (inside(dir)) await fs.rm(dir, { recursive: true, force: true });
   }
