@@ -4,6 +4,8 @@
     "openOnYouTube": "open it on YouTube",
     "openOnYouTubeStandalone": "Open on YouTube",
     "sectionLabel": "YouTube video",
+    "play": "Play video",
+    "connecting": "Connecting to YouTube…",
     "embedBlocked": "The uploader doesn't allow this video to play on other sites",
     "loadFailed": "The player failed to load. You can still read the text.",
     "playerTitle": "YouTube video player",
@@ -142,6 +144,7 @@
     "transcribing": "Transcribing…",
     "failed": "Extraction failed",
     "retry": "Retry",
+    "retryWithChromeLogin": "Use Chrome sign-in and retry",
     "confirm": {
       "title": "Extract text",
       "reTitle": "Extract text again",

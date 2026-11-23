@@ -155,7 +155,7 @@
   "transcribe": {
     "noDashscopeKey": "No Alibaba Cloud Model Studio API key. Add one in Settings.",
     "noSourceUrl": "This podcast has no source link, so it can't be transcribed",
-    "youtubeLoginNeeded": "YouTube asked to sign in. In the player, choose “Use Chrome sign-in and play” first, then extract the text.",
+    "youtubeLoginNeeded": "YouTube asked to sign in. You can use the YouTube account you’re signed in to in Chrome.",
     "youtubeNoSubtitlesNoKey": "This video has no usable captions, so it needs Alibaba Cloud Model Studio speech recognition. Add a Model Studio API key in Settings first.",
     "stalled": "Transcription stopped making progress and was abandoned. Try again.",
     "phase": {

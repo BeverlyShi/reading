@@ -16,6 +16,8 @@ const state = vi.hoisted(() => ({
   paragraphs: [] as unknown[],
   intro: '',
   tauri: true,
+  transcribeErrors: {} as Record<string, string>,
+  retryTranscription: vi.fn(),
 }));
 
 vi.mock('@/stores/bookStore', () => ({
@@ -24,8 +26,8 @@ vi.mock('@/stores/bookStore', () => ({
     saveProgress: vi.fn(async () => {}),
     transcribingIds: new Set<string>(),
     transcribeProgress: {},
-    transcribeErrors: {},
-    retryTranscription: vi.fn(),
+    transcribeErrors: state.transcribeErrors,
+    retryTranscription: state.retryTranscription,
     downloadingIds: state.downloading,
     downloadMedia: state.downloadMedia,
   }),
@@ -254,8 +256,37 @@ describe('音视频原文页', () => {
       });
     });
 
+    it('打开不取流：先摆封面和播放键，不碰网络', async () => {
+      const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      expect(await screen.findByRole('button', { name: '播放视频' })).toBeTruthy();
+      expect(container.querySelector('[data-youtube-poster] img')?.getAttribute('src')).toBe('https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg');
+      expect(container.querySelector('video')).toBeNull();
+      expect(vi.mocked(invoke).mock.calls.map(c => c[0])).not.toContain('youtube_stream_resolve');
+    });
+
+    it('点文字稿里某一句：开始取流，就绪后跳到那一句接着放', async () => {
+      const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+      const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      await screen.findByRole('button', { name: '播放视频' });
+      const sentence = await waitFor(() => {
+        const el = container.querySelector<HTMLElement>('[data-transcript] [data-seek-ms]:not([data-seek-ms="0"])');
+        if (!el) throw new Error('no sentence yet');
+        return el;
+      });
+      const at = Number(sentence.getAttribute('data-seek-ms'));
+      fireEvent.click(sentence);
+      await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe(STREAM));
+      const video = container.querySelector('video')!;
+      Object.defineProperty(video, 'duration', { configurable: true, value: 600 });
+      fireEvent.loadedMetadata(video);
+      expect(video.currentTime).toBe(at / 1000);
+      expect(play).toHaveBeenCalled();
+      play.mockRestore();
+    });
+
     it('播在线视频流：页头写「视频」，不补下载、不放行本地音频', async () => {
       const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      fireEvent.click(await screen.findByRole('button', { name: '播放视频' }));
       await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe(STREAM));
       expect(container.querySelector('[data-transcript-meta]')!.textContent).toContain('视频');
       expect(container.querySelector('[data-transcript-meta]')!.textContent).toContain('某频道');
@@ -266,6 +297,7 @@ describe('音视频原文页', () => {
 
     it('流地址放不了（过期）：跳过缓存重取一次，接着原来的时间', async () => {
       const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      fireEvent.click(await screen.findByRole('button', { name: '播放视频' }));
       await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe(STREAM));
       const video = container.querySelector('video')!;
       Object.defineProperty(video, 'duration', { configurable: true, value: 600 });
@@ -284,6 +316,22 @@ describe('音视频原文页', () => {
       expect(await screen.findByText('视频加载失败，可能是地址过期了，点重试。')).toBeTruthy();
     });
 
+    it('提取文字被要求登录、还没同意借登录：报错里直接给「借用 Chrome 登录并重试」', async () => {
+      localStorage.removeItem('youtube.chromeLogin');
+      state.paragraphs = [];
+      state.transcribeErrors = { b1: 'YouTube 要求登录验证，可以借用你在 Chrome 里已登录的 YouTube 账号。' };
+      state.retryTranscription.mockClear();
+      try {
+        render(<TranscriptReaderPage bookId="b1" />);
+        fireEvent.click(await screen.findByRole('button', { name: '借用 Chrome 登录并重试' }));
+        expect(localStorage.getItem('youtube.chromeLogin')).toBe('granted');
+        expect(state.retryTranscription).toHaveBeenCalledWith('b1');
+      } finally {
+        state.transcribeErrors = {};
+        localStorage.removeItem('youtube.chromeLogin');
+      }
+    });
+
     it('要求登录：播放器那块问要不要借 Chrome 登录', async () => {
       vi.mocked(invoke).mockImplementation(async (cmd: string) => {
         if (cmd === 'youtube_stream_tool_ready') return true;
@@ -291,6 +339,7 @@ describe('音视频原文页', () => {
         return { mtimeMs: null };
       });
       render(<TranscriptReaderPage bookId="b1" />);
+      fireEvent.click(await screen.findByRole('button', { name: '播放视频' }));
       expect(await screen.findByRole('button', { name: '借用 Chrome 登录播放' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: '取消' }));
       expect(await screen.findByText('YouTube 要求登录才能播放。')).toBeTruthy();

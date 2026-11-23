@@ -148,7 +148,7 @@
   "transcribe": {
     "noDashscopeKey": "未配置阿里云百炼 API Key，请在设置中填写",
     "noSourceUrl": "该播客缺少来源链接，无法转写",
-    "youtubeLoginNeeded": "YouTube 要求登录验证。先在播放器里点「借用 Chrome 登录播放」，再提取文字。",
+    "youtubeLoginNeeded": "YouTube 要求登录验证，可以借用你在 Chrome 里已登录的 YouTube 账号。",
     "youtubeNoSubtitlesNoKey": "这个视频没有可用的字幕，要用阿里云百炼的语音识别：先在设置里填好百炼 API Key。",
     "stalled": "转写长时间无进度，已中止等待，请重试",
     "phase": {

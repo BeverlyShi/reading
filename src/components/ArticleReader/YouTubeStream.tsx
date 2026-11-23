@@ -2,6 +2,8 @@
  * YouTubeStream — 「在 app 里播放」取视频直链的那一段，文章里的 YouTubePlayer 与音视频页共用：
  *   · useYouTubeStream：调主进程用 yt-dlp 取直链（第一次要先装播放组件，听安装进度）；被要求登录时停在 consent，
  *     用户同意借 Chrome 登录后重取；refresh 跳过缓存重取（地址约 6 小时过期，放着放着断了用它）。
+ *     autoStart=false 时先停在 idle、不碰网络，等 start()（音视频页：打开先给封面，点播放才取——取一次要十来秒，
+ *     这台网络还常被要求登录，打开就转圈太难受）。
  *   · YouTubeStreamStatus：没拿到地址时那一块（装组件进度 / 加载中 / 问要不要借登录 / 取不到与重试）。
  * 拿到地址后放哪个 <video> 由调用方决定。
  */
@@ -22,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Progress } from '@/components/ui/progress';
 
 export type YouTubeStreamState =
+  | { kind: 'idle' }
   | { kind: 'loading'; firstRun: boolean }
   | { kind: 'consent' }
   | { kind: 'ready'; url: string; quality: string | null }
@@ -29,6 +32,8 @@ export type YouTubeStreamState =
 
 export interface YouTubeStream {
   state: YouTubeStreamState;
+  /** idle 时开始取（autoStart=false 的调用方用）；已经在取或取到了什么也不做 */
+  start: () => void;
   /** 第一次装播放组件时的进度 */
   progress: YouTubeToolProgress | null;
   retry: () => void;
@@ -41,9 +46,18 @@ export interface YouTubeStream {
 }
 
 /** videoId 为空时什么都不做（音视频页不是 YouTube 资料时也要调这个 hook） */
-export function useYouTubeStream(videoId: string | null): YouTubeStream {
-  const [state, setState] = useState<YouTubeStreamState>({ kind: 'loading', firstRun: false });
-  const [attempt, setAttempt] = useState({ n: 0, fresh: false });
+export function useYouTubeStream(videoId: string | null, { autoStart = true }: { autoStart?: boolean } = {}): YouTubeStream {
+  const [state, setState] = useState<YouTubeStreamState>(autoStart ? { kind: 'loading', firstRun: false } : { kind: 'idle' });
+  const [attempt, setAttempt] = useState({ n: autoStart ? 1 : 0, fresh: false });
+  // 换了视频：不自动取的回到 idle 等点播放
+  const [prevVideoId, setPrevVideoId] = useState(videoId);
+  if (prevVideoId !== videoId) {
+    setPrevVideoId(videoId);
+    if (!autoStart) {
+      setAttempt({ n: 0, fresh: false });
+      setState({ kind: 'idle' });
+    }
+  }
   const [progress, setProgress] = useState<YouTubeToolProgress | null>(null);
   const firstRun = state.kind === 'loading' && state.firstRun;
 
@@ -63,7 +77,7 @@ export function useYouTubeStream(videoId: string | null): YouTubeStream {
   }, [firstRun]);
 
   useEffect(() => {
-    if (!videoId) return;
+    if (!videoId || attempt.n === 0) return;
     let cancelled = false;
     setState({ kind: 'loading', firstRun: false });
     void (async () => {
@@ -84,6 +98,7 @@ export function useYouTubeStream(videoId: string | null): YouTubeStream {
     return () => { cancelled = true; };
   }, [videoId, attempt]);
 
+  const start = useCallback(() => setAttempt(a => (a.n === 0 ? { n: 1, fresh: false } : a)), []);
   const retry = useCallback(() => setAttempt(a => ({ n: a.n + 1, fresh: false })), []);
   const refresh = useCallback(() => setAttempt(a => ({ n: a.n + 1, fresh: true })), []);
   const acceptConsent = useCallback(() => {
@@ -92,7 +107,7 @@ export function useYouTubeStream(videoId: string | null): YouTubeStream {
   }, []);
   const fail = useCallback((code: YouTubeStreamFailure | 'playback') => setState({ kind: 'error', code }), []);
 
-  return { state, progress, retry, refresh, acceptConsent, fail };
+  return { state, progress, start, retry, refresh, acceptConsent, fail };
 }
 
 /**
@@ -107,7 +122,7 @@ export function YouTubeStreamStatus({ stream, openOnYouTube, onDecline, frameCla
 }) {
   const { t } = useTranslation('reader');
   const { state, progress } = stream;
-  if (state.kind === 'ready') return null;
+  if (state.kind === 'ready' || state.kind === 'idle') return null;
   if (state.kind === 'loading' && state.firstRun) {
     return (
       <div className={cn('flex items-center justify-center', frameClassName)}>

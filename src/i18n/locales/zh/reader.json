@@ -4,6 +4,8 @@
     "openOnYouTube": "在 YouTube 打开",
     "openOnYouTubeStandalone": "在 YouTube 打开",
     "sectionLabel": "YouTube 视频",
+    "play": "播放视频",
+    "connecting": "正在连接 YouTube…",
     "embedBlocked": "这个视频的上传者不允许在其他网站播放",
     "loadFailed": "播放器加载失败，文字仍可阅读。",
     "playerTitle": "YouTube 视频播放器",
@@ -142,6 +144,7 @@
     "transcribing": "转写中…",
     "failed": "提取失败",
     "retry": "重试",
+    "retryWithChromeLogin": "借用 Chrome 登录并重试",
     "confirm": {
       "title": "提取文字",
       "reTitle": "重新提取文字",
