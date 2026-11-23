@@ -9,12 +9,14 @@
  *
  * 原文阅读壳（窄屏，见 ReaderFocusPage）的形状与主题页一致：普通态「主题 / 主题名」（书名在标签上；
  * 窄屏没有标签，书名接在面包屑末尾），专注态「主题 / 主题名 / 书名 ⤢ Esc 退出」，⤢ 是按下态，点了退出专注。
- * 第二段是从哪个主题页进来的那个（导航状态里的 from），否则取这本书所在的主题；还没放进主题的是「待整理」（点它回待整理列表）。
+ * 第二段是从哪个主题页进来的那个（导航状态里的 from），否则取这本书所在的主题。
+ * 还没放进主题的（待整理里点进来的）宽屏普通态不画面包屑，是一个「‹ 待整理」返回钮（同主题首页的「‹ 主题」），点了回待整理列表；
+ * 窄屏照旧「‹ 返回 | 主题 / 待整理 / 书名」，专注态照旧是面包屑「主题 / 待整理 / 书名 ⤢ Esc 退出」。
  */
 
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Maximize2 } from '@/components/ui/icons';
+import { ChevronLeft, Maximize2 } from '@/components/ui/icons';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useIsWide } from '@/components/wiki/usePageTabs';
@@ -60,9 +62,15 @@ export function AppTopBar({
   // 书名：专注态或窄屏（没有标签）才接在面包屑末尾
   const showTitle = focused || !wide;
 
+  const topic = useMemo(
+    () => (scene === 'reader' ? topicOf(from) ?? (bookId ? buildBookTopicIndex(index).get(bookId)?.[0] : undefined) : undefined),
+    [scene, from, bookId, index],
+  );
+  // 待整理里的原文（还没放进主题）：宽屏普通态顶栏是「‹ 待整理」返回钮（窄屏本来就有「‹ 返回」+ 面包屑，照旧）
+  const triageBack = wide && scene === 'reader' && !topic && !focused && !!onOpenTriage;
+
   const items = useMemo<BreadcrumbItem[]>(() => {
     if (scene === 'reader') {
-      const topic = topicOf(from) ?? (bookId ? buildBookTopicIndex(index).get(bookId)?.[0] : undefined);
       // 第二段是主题的名字（索引里没有这一页就退回文件名）；还没放进主题就是「待整理」
       const head: BreadcrumbItem[] = [
         { label: t('topBar.topics'), onClick: onOpenTopicsHome },
@@ -76,7 +84,7 @@ export function AppTopBar({
       return showTitle ? [...head, { label: book?.title ?? t('topBar.reading') }] : head;
     }
     return [{ label: t('topBar.sources') }];
-  }, [t, scene, book?.title, bookId, from, index, showTitle, onOpenTopicsHome, onOpenTopic, onOpenTriage]);
+  }, [t, scene, book?.title, topic, index, showTitle, onOpenTopicsHome, onOpenTopic, onOpenTriage]);
 
   const slotRef = useCallback((el: HTMLDivElement | null) => { setActionsSlot(el); }, [setActionsSlot]);
 
@@ -88,6 +96,20 @@ export function AppTopBar({
         'overflow-hidden pl-6',
       )}
     >
+      {triageBack ? (
+        <div className="flex min-w-0 flex-1 items-center gap-1">
+          <button
+            type="button"
+            data-triage-back=""
+            title={t('topBar.backToTriage')}
+            onClick={onOpenTriage}
+            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md pr-2 pl-1.5 text-sm text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ChevronLeft aria-hidden="true" className="size-3.5" />
+            {t('topBar.triage')}
+          </button>
+        </div>
+      ) : (
       <Breadcrumb
         items={items}
         onBack={wide ? undefined : onBack}
@@ -108,6 +130,7 @@ export function AppTopBar({
         ) : undefined}
         className="flex-1"
       />
+      )}
       {/* 动作区：当前页面 portal 进来的按钮落在这儿 */}
       <div ref={slotRef} className="flex items-center gap-2 shrink-0" />
     </div>

@@ -338,6 +338,18 @@ describe('左侧主导航', () => {
     expect(await screen.findByText('待整理列表')).toBeInTheDocument();
   });
 
+  it('宽屏待整理里打开资料：顶栏不是面包屑，是「‹ 待整理」，点了回列表', async () => {
+    state.wide = true;
+    render(<App />);
+    fireEvent.click(triage());
+    fireEvent.click(await screen.findByText('打开待整理的资料'));
+    await screen.findByText('整屏阅读 book-1');
+    const bar = readerTopBar();
+    expect(within(bar).queryByRole('button', { name: '主题' })).toBeNull();
+    fireEvent.click(within(bar).getByRole('button', { name: '待整理' }));
+    expect(await screen.findByText('待整理列表')).toBeInTheDocument();
+  });
+
   it('固定主题：跳到那一页并亮那一行，返回回到主题首页而不是来时那一页', async () => {
     render(<App />);
     fireEvent.click(feeds());

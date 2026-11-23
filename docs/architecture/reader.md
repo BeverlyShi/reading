@@ -9,7 +9,7 @@
 
 - **主题工作区的「原文」标签**（article / pdf / epub；转写稿仍是原文卡片）。
 - **主题页的专注态 = 整屏阅读**：同一个原文标签独占工作区，阅读器不重挂，只是外壳换了（见 state-navigation「主题工作区 · 专注态」）。
-- **原文阅读壳 `ReaderFocusPage`**（App 的 `reader` 路由）：主题工作区接不住的原文——未归类、转写稿、窄屏（<1024 没有标签页）。长相同主题页（2026-10-10 阅读页统一）：打开是普通态——面包屑「工作台 / 资料」（从主题进来是「主题 / 主题名」）、宽屏一个书名标签（`SingleTabStrip`，✕ = 回来时那一屏；窄屏没标签，书名接在面包屑末尾、另有返回钮）；文档头 ⤢ 进专注（`appTopBarStore.readerFocus`：藏标签、面包屑接「/ 书名 ⤢ Esc 退出」），⤢ / Esc 退出专注。侧栏任何状态下都不自动折。顶栏右侧只留「···」（放进主题 / 复制 ID / 删除资料）。转写稿在这里走 `TranscriptReaderPage`。
+- **原文阅读壳 `ReaderFocusPage`**（App 的 `reader` 路由）：主题工作区接不住的原文——未归类、转写稿、窄屏（<1024 没有标签页）。长相同主题页（2026-10-10 阅读页统一）：打开是普通态——面包屑「工作台 / 资料」（从主题进来是「主题 / 主题名」）、宽屏一个书名标签（`SingleTabStrip`，✕ = 回来时那一屏；窄屏没标签，书名接在面包屑末尾、另有返回钮）；文档头 ⤢ 进专注（`appTopBarStore.readerFocus`：藏标签、面包屑接「/ 书名 ⤢ Esc 退出」），⤢ / Esc 退出专注。侧栏任何状态下都不自动折。顶栏右侧只留「···」（放进主题 / 复制 ID / 删除资料）。转写稿在这里走 `TranscriptReaderPage`。2026-11-23：未归类（待整理）的原文宽屏普通态顶栏不画面包屑，改成「‹ 待整理」返回钮（`AppTopBar` 的 triageBack），单标签条 `SingleTabStrip` 换成主题工作区同款白底小块。
 - **订阅正文 `FeedItemReaderPane`** 用同一只文档头外壳（`ReaderDocHead.tsx` 导出的 `DocHeadBar` / `DocHeadSettingsButton` / `DocHeadFocusButton`）：左「源名 · 发布时间 · N 分钟」+ 收录分裂按钮（实心主色）/ 已收录到 X，右删除 · ⤢（只在速递标签里）；正文与资料里的文章同一张页面（页面名 + 正文，见下「文章 = 页面」），没有阅读设置。
 
 `ReaderEmbedded = { focused?, onToggleFocus, topicRel?, onOpenTopic? }`：`focused` 是不是正处于专注态，`onToggleFocus` 是文档头 ⤢ 的进 / 出。
