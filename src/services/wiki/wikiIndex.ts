@@ -321,12 +321,16 @@ function summaryFromBody(body: string): string {
     // 空段落占位（`&nbsp;` 或字面不换行空格）不是正文
     if (line === '&nbsp;' || line === '\u00a0') continue;
     const text = line
-      // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名
+      // `[[页|别名]]` 显示别名，`[[页#^id]]` / `[[页]]` 显示页名；
+      // 不带别名的原文 / 订阅链接是角标（`[[book:<id>]]`），没有能读的字，直接去掉，免得摘要里露出一串 ID
       .replace(wikiLinkRegExp(), (_, inner: string) => {
         const [target, alias] = inner.split('|');
+        if (alias == null && /^(book|feed):/.test(target.trim())) return '';
         return (alias ?? target.replace(/#.*$/, '')).trim();
       })
       .replace(/[*`]/g, '')
+      // 角标去掉后留下的空格不要挂在标点前面
+      .replace(/\s+([，。；：、！？）,.;:!?)])/g, '$1')
       .trim();
     if (text) return text.slice(0, SUMMARY_MAX);
   }

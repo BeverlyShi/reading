@@ -34,7 +34,7 @@ import { PhotoModuleNodeView } from './PhotoModuleNodeView';
 import { useWikiEditorContext } from './wikiEditorContext';
 import { openEditorsFor } from './citeSource';
 import { bookIdFromTarget, bookPositionFromTarget } from '@/services/wiki/bookReference';
-import { BookCitationMark } from './BookCitationMark';
+import { BookCitationMark, BookLinkIcon } from './BookCitationMark';
 import { FeedCitationView } from './FeedCitationView';
 import { feedItemIdFromTarget } from '@/services/digest/feedReference';
 import { typeDotClass } from './wikiVisuals';
@@ -335,7 +335,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
           <span contentEditable={false}
             onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
             onClick={e => { e.preventDefault(); if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); }}
-            className="text-link cursor-pointer hover:underline">{label}</span>
+            className="text-link cursor-pointer hover:underline">{label}<BookLinkIcon /></span>
         </LinkHint>
       ) : page ? (
         // 悬停出预览卡：类型 · 页名 + 开头摘要 + 打开方式（2026-11-21 取代「类型 · 页名」黑条）

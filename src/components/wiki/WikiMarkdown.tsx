@@ -33,7 +33,7 @@ import type { OpenBook } from './peekContext';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
 import { WikiInlineImage } from './WikiInlineImage';
 import { IMAGE_SIZE_PERCENT, splitImageAlt } from '@/services/wiki/imageSize';
-import { BookCitationMark } from './BookCitationMark';
+import { BookCitationMark, BookLinkIcon } from './BookCitationMark';
 import { PagePreviewHint } from './LinkHint';
 import { openFeedItemTab } from '@/stores/feedTabRequestStore';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
@@ -155,7 +155,7 @@ export function WikiMarkdown({ body, names, fromType, rel, onOpenPage, onOpenBoo
               }
               return open ? <a href={href} title={t('link.readBook')}
                 onClick={event => { event.preventDefault(); open(); }}
-                className="text-link no-underline hover:underline cursor-pointer">{children}</a>
+                className="text-link no-underline hover:underline cursor-pointer">{children}<BookLinkIcon /></a>
                 : <span title={t('bookCitation.unavailable')} className="text-fg-4">{children}</span>;
             }
             if (target.kind === 'page') {
