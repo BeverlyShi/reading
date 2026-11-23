@@ -322,10 +322,22 @@ async function resolvePlace(raw: string, world: FileWorld, deps: McpToolDeps, op
 
   const exact = world.topics.find(name => name.toLowerCase() === segs[0].toLowerCase());
   let topic = exact ?? null;
+  // app 的主题清单可能落后于盘面（助手 / 访达刚建、刚改名的文件夹，app 还没跟上）：wiki 根下真有这个文件夹就用它
+  if (!topic) {
+    const onDisk = deps.listWikiEntries ? await existingDir(segs[0], deps, lang).catch(() => null) : null;
+    if (onDisk) {
+      topic = onDisk;
+      world.topics.push(onDisk);
+    }
+  }
   if (!topic && !opts.create) {
-    const match = matchByName(segs[0], world.topics, name => name);
-    if (match.hit) topic = match.hit;
-    else {
+    const found = matchByName(segs[0], world.topics, name => name);
+    // 只认去掉空白大小写后同名的；「我的测试」包含「测试」这种只当候选，不替用户换成另一个主题（2026-11-22 测评里
+    // 导进「我的测试」的网页落到了「测试」）
+    const sameName = found.hit !== null && topicKey(found.hit) === topicKey(segs[0]);
+    const match = sameName || !found.hit ? found : { hit: null, candidates: [found.hit] };
+    if (sameName) topic = found.hit;
+    if (!topic) {
       throw new McpToolError(`${unmatchedText(lang, pick(lang, { zh: '主题', en: 'topic' }), segs[0], match, name => name)}${pick(lang, {
         zh: `。${opts.param} 的主题不存在：先问用户是不是其中之一；确认要新建这个主题，带 new_topic: true 和 intro（新主题的简介）再调一次。${nothingChanged(lang)}`,
         en: `. The Topic in ${opts.param} does not exist: ask the user whether they mean one of these; if they confirm a new Topic, call again with new_topic: true and intro (a short description of it). ${nothingChanged(lang)}`,

@@ -34,7 +34,28 @@ function notFound(ref: string, lang: McpUiLanguage): McpToolError {
   }));
 }
 
+/** 视频网站：从这些网址导进来的资料是网页记录（标题、简介），app 转写不了，自己去下载又会被网站拦 */
+const VIDEO_SITES = /(^|\.)(youtube\.com|youtu\.be|bilibili\.com|b23\.tv|vimeo\.com|douyin\.com|tiktok\.com)$/i;
+
+function videoSiteOf(url: string | undefined): string | null {
+  if (!url) return null;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return VIDEO_SITES.test(host) ? host.replace(/^www\./, '') : null;
+  } catch {
+    return null;
+  }
+}
+
 function notMedia(book: McpBook, lang: McpUiLanguage): McpToolError {
+  const site = videoSiteOf(book.sourceUrl);
+  if (site) {
+    // 2026-11-22 测评：模型拿到「不是音视频」后自己装 yt-dlp、换十来种客户端绕 YouTube 的人机验证，3 分钟一无所获
+    return new McpToolError(pick(lang, {
+      zh: `「${book.title}」是从 ${site} 导进来的网页记录（只有标题和简介），app 现在转写不了它的视频。不要自己去下载音视频，也不要换工具、换客户端或用镜像站绕过网站的验证；直接告诉用户：这条转写不了，原因是它在库里是网页记录。用户手上有这期的音视频文件的话，可以把文件导进主题再转写。`,
+      en: `"${book.title}" was imported from ${site} as a web page record (title and description only), so the app cannot transcribe its video. Don't download the audio or video yourself, and don't switch tools, clients or mirror sites to get past the site's checks; tell the user plainly that it can't be transcribed because it is stored as a web page. If they have the audio or video file, they can import that file into the Topic and transcribe it.`,
+    }));
+  }
   return new McpToolError(pick(lang, {
     zh: `「${book.title}」不是音视频，不用转写，直接读它的正文。`,
     en: `"${book.title}" is not audio or video, so there is nothing to transcribe; read its text directly.`,

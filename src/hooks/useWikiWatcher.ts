@@ -41,6 +41,14 @@ import { useWikiStore } from '@/stores/wikiStore';
 interface WikiChangedPayload {
   root: string;
   paths: string[];
+  /** 监听断过又接上：paths 是根下现有的一级文件夹，要并上 app 记得的再处理（见 desktop/wikiWatcher.ts） */
+  resync?: boolean;
+}
+
+/** 对账用：app 记得的一级文件夹（文件树 + 索引里的主题），盘上没了的就会被认成删掉 / 挪走 */
+export function knownTopLevelDirs(root: string): string[] {
+  const ctx = currentContext(root);
+  return [...new Set([...ctx.knownDirs, ...ctx.topicDirs].filter(rel => rel && !rel.includes('/')))];
 }
 
 /** 改动发生之前 app 知道的盘面：文件树、索引、书库 */
@@ -165,7 +173,9 @@ export function useWikiWatcher(): void {
     let alive = true;
     let unlisten: (() => void) | null = null;
     void listen<WikiChangedPayload>('wiki:changed', event => {
-      if (alive && event.payload?.root === root && Array.isArray(event.payload.paths)) enqueue(root, event.payload.paths);
+      if (!alive || event.payload?.root !== root || !Array.isArray(event.payload.paths)) return;
+      const paths = event.payload.resync ? [...new Set([...event.payload.paths, ...knownTopLevelDirs(root)])] : event.payload.paths;
+      enqueue(root, paths);
     }).then(off => {
       if (alive) unlisten = off;
       else off();

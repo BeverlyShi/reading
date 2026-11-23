@@ -118,6 +118,25 @@ describe('manage_files · import', () => {
     expect(importInto).not.toHaveBeenCalled();
   });
 
+  it('to 只是包含了一个已有主题的名字（「大模型评测笔记」含「大模型评测」）：不替用户换成那个主题，当候选问', async () => {
+    const importInto = vi.fn();
+    await expect(run({ action: 'import', items: ['https://a.test/1'], to: '大模型评测笔记' }, writing({ importInto })))
+      .rejects.toThrow(/大模型评测[\s\S]*先问用户是不是其中之一/);
+    expect(importInto).not.toHaveBeenCalled();
+  });
+
+  it('app 的主题清单里还没有、但 wiki 根下真有这个文件夹（刚改名、刚建）：就导进它', async () => {
+    const importInto = vi.fn(async () => [{ source: 'https://a.test/1', status: 'imported' as const, title: '新' }]);
+    const base = writing({ importInto });
+    const list = base.listWikiEntries!;
+    const deps = { ...base, listWikiEntries: async (dir: string, recursive: boolean) => (
+      dir === '' ? [...await list(dir, recursive), { rel: '大模型评测笔记', name: '大模型评测笔记', isDir: true } as never] : list(dir, recursive)
+    ) };
+    const result = await run({ action: 'import', items: ['https://a.test/1'], to: '大模型评测笔记' }, deps);
+    expect(importInto).toHaveBeenCalledWith(expect.anything(), '大模型评测笔记');
+    expect(result.to).toBe('大模型评测笔记');
+  });
+
   it('new_topic + intro：先建主题再导进去；缺 intro 不建', async () => {
     const createTopic = vi.fn(async (name: string) => ({ topicId: null, rel: `${name}/主题.md` }));
     await expect(run({ action: 'import', items: ['https://a.test/1'], to: '量子计算', new_topic: true }, writing({ createTopic })))

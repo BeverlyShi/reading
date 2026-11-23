@@ -10,6 +10,8 @@ import {
   type AgentAttachment,
   type AgentModelId,
 } from '@reading/core/agent';
+import { attachmentEpubText, type AttachmentSection } from '@reading/core/tools/bookText';
+import { currentUiLanguage } from '@/i18n';
 import { invoke, openDialog, readFile } from '@/platform';
 
 /** 选的、拖进来的给路径；粘贴的、从网页里拖来的只有内容 */
@@ -61,14 +63,37 @@ async function pdfText(bytes: Uint8Array): Promise<string> {
   return pages.join('\n\n');
 }
 
-async function epubText(bytes: Uint8Array): Promise<string> {
+/** 目录里的章名，按文件（去掉 # 片段）对到每一节；读不到目录就是空表 */
+async function tocLabels(book: unknown): Promise<Map<string, string>> {
+  const labels = new Map<string, string>();
+  try {
+    const nav = await (book as { loaded: { navigation: Promise<{ toc: TocItem[] }> } }).loaded.navigation;
+    const walk = (items: TocItem[]) => {
+      for (const item of items) {
+        const file = (item.href ?? '').split('#')[0].split('/').pop() ?? '';
+        if (file && item.label?.trim() && !labels.has(file)) labels.set(file, item.label.trim());
+        if (item.subitems?.length) walk(item.subitems);
+      }
+    };
+    walk(nav?.toc ?? []);
+  } catch {
+    // 没有目录：章名退回取每节第一行
+  }
+  return labels;
+}
+
+interface TocItem { href?: string; label?: string; subitems?: TocItem[] }
+
+/** EPUB 附件 → 文字版：开头带目录（每节第几行），读一次开头就能跳到章节（见 core 的 attachmentEpubText） */
+async function epubText(bytes: Uint8Array, name: string): Promise<string> {
   const { default: ePub } = await import('epubjs');
   const book = ePub(bytes.slice().buffer);
   try {
     await book.ready;
     const spine = book.spine as unknown as { items: Array<{ href?: string; index?: number }>; get(target: string | number): { load(fn: unknown): Promise<unknown>; unload(): void; document?: Document } | null };
     const loader = (book as unknown as { load: (...args: unknown[]) => unknown }).load.bind(book);
-    const chapters: string[] = [];
+    const labels = await tocLabels(book);
+    const sections: AttachmentSection[] = [];
     for (const [i, raw] of spine.items.entries()) {
       const section = spine.get(raw.href ?? raw.index ?? i);
       if (!section) continue;
@@ -78,14 +103,15 @@ async function epubText(bytes: Uint8Array): Promise<string> {
         // textContent 不分段：块级元素后面补个换行，标题和正文才不会粘在一起
         body?.querySelectorAll('p,h1,h2,h3,h4,h5,h6,li,blockquote,pre,tr,div,br').forEach(el => el.after('\n'));
         const text = (body?.textContent ?? '').replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
-        if (text) chapters.push(text);
+        const file = (raw.href ?? '').split('#')[0].split('/').pop() ?? '';
+        if (text) sections.push({ title: labels.get(file) ?? '', text });
       } catch {
         // 坏章节跳过
       } finally {
         section.unload();
       }
     }
-    return chapters.join('\n\n---\n\n');
+    return sections.length > 0 ? attachmentEpubText(name, sections, currentUiLanguage() === 'en' ? 'en' : 'zh') : '';
   } finally {
     book.destroy();
   }
@@ -94,7 +120,7 @@ async function epubText(bytes: Uint8Array): Promise<string> {
 /** PDF / EPUB 转成文字存在附件旁边；转不出字（扫描版）返回 null */
 export async function convertAttachmentText(att: AgentAttachment): Promise<string | null> {
   const bytes = await readFile(att.path);
-  const text = att.kind === 'pdf' ? await pdfText(bytes) : await epubText(bytes);
+  const text = att.kind === 'pdf' ? await pdfText(bytes) : await epubText(bytes, att.name);
   if (!text.trim()) return null;
   return invoke<string>('agent_attach_text', { id: att.id, name: att.name, text });
 }

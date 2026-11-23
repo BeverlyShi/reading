@@ -6,7 +6,7 @@
 import { describe, it, expect } from 'vitest';
 
 import { parseDigestFile } from '../digest.js';
-import { checkWikiFile, wikiFileKind } from '../fileCheck.js';
+import { checkTopicIntro, checkWikiFile, wikiFileKind } from '../fileCheck.js';
 import { deps, feedItem } from './stubs.js';
 
 describe('wikiFileKind', () => {
@@ -81,5 +81,25 @@ describe('checkWikiFile：速递', () => {
     const check = await checkWikiFile(`digests/${date}.md`, '## 不存在的分类\n一句话\n', null, writing());
     expect(check.problems.length).toBeGreaterThan(0);
     expect(check.rewrite).toBeUndefined();
+  });
+});
+
+describe('主题介绍.md', () => {
+  const intro = (status: string) => `# 主题介绍\n\n说明一行。\n\n- [[学习]]（待研究）：关于 AI 学习\n- [[AI跟踪]]（${status}）：跟踪头部 AI 公司\n`;
+
+  it('是单独一类，不跑页面检查（开头的「# 主题介绍」不算重复标题）', async () => {
+    expect(wikiFileKind('主题介绍.md')).toBe('intro');
+    expect(wikiFileKind('学习/主题介绍.md')).toBe('page');
+    expect((await checkWikiFile('主题介绍.md', intro('研究中'), null, deps())).problems).toEqual([]);
+  });
+
+  it('括号里写了三种之外的状态：点出那一行，说只能写哪三种', async () => {
+    const check = await checkWikiFile('主题介绍.md', intro('研究完成'), null, deps());
+    expect(check.problems).toHaveLength(1);
+    expect(check.problems[0]).toMatch(/「AI跟踪」那一行括号里写的是「研究完成」：只能写 待研究 \/ 研究中 \/ 阶段完成/);
+  });
+
+  it('英文界面', () => {
+    expect(checkTopicIntro(intro('Done'), 'en')[0]).toMatch(/\[\[AI跟踪\]\], the status in brackets is "Done"/);
   });
 });

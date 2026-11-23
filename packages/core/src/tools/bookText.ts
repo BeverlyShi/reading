@@ -141,6 +141,29 @@ export function withOutline(header: string, body: string, toc: readonly BookToc[
   return `${header}\n\n${[title, ...entries, ...restLine].join('\n')}\n\n---\n\n${body}\n`;
 }
 
+/** 附件 EPUB 的一节：标题（目录里的章名，没有就取这一节第一行）+ 正文 */
+export interface AttachmentSection {
+  title: string;
+  text: string;
+}
+
+/**
+ * 输入框附件里 EPUB 转好的文字版（存在附件旁边，模型直接 read / grep）：开头一行说明，接目录（每节第几行），
+ * 再接各节正文（节与节之间一行 ---）。和 wiki 里的文字版同一个目录写法，读一次开头就能跳到章节。
+ */
+export function attachmentEpubText(name: string, sections: readonly AttachmentSection[], lang: McpUiLanguage): string {
+  const kept = sections.map(sec => ({ title: sec.title.trim(), text: sec.text.trim() })).filter(sec => sec.text);
+  const toc: BookToc[] = [];
+  let body = '';
+  for (const sec of kept) {
+    if (body) body += '\n\n---\n\n';
+    toc.push({ title: sec.title || sec.text.split('\n')[0].slice(0, 80), offset: body.length, chars: sec.text.length });
+    body += sec.text;
+  }
+  const header = pick(lang, { zh: `这是附件《${name}》转好的文字版。`, en: `This is the text version of the attachment "${name}".` });
+  return withOutline(header, body, toc, lang);
+}
+
 /** PDF 正文：每页前一行页码，没字的页写明没有文字层 */
 export function pdfPagesText(pages: readonly BookPage[], lang: McpUiLanguage): string {
   const blank = pick(lang, { zh: '（这一页没有文字层）', en: '(this page has no text layer)' });

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { bookPagesStatements } from '../../bookPages.js';
 import { makeMigratedDb, type TestDb } from '../../testing/db.js';
-import { bookTextOutcome, bookTextSourceFromDb, bookTextSourceFromDeps, buildBookText } from '../bookText.js';
+import { attachmentEpubText, bookTextOutcome, bookTextSourceFromDb, bookTextSourceFromDeps, buildBookText } from '../bookText.js';
 import type { McpToolDeps } from '../types.js';
 
 const NOW = new Date(2026, 10, 20, 9, 5);
@@ -180,5 +180,21 @@ describe('工具依赖上的取数', () => {
     const source = bookTextSourceFromDeps(deps);
     expect(await buildBookText(source, 'p1', { lang: 'zh', now: NOW })).toContain('[第 1 页]\n字');
     expect(await buildBookText(source, 't1', { lang: 'zh', now: NOW })).toContain('---\n\n[00:00] 嗨\n');
+  });
+});
+
+describe('附件 EPUB 的文字版', () => {
+  it('开头一行说明 + 目录（行号对得上每节开头），没章名的取那一节第一行，空节跳过', () => {
+    const text = attachmentEpubText('书.epub', [
+      { title: 'Introduction', text: '导论第一段\n导论第二段' },
+      { title: '', text: '  ' },
+      { title: '', text: 'Chapter 2 Signs\n正文' },
+    ], 'zh');
+    expect(text.startsWith('这是附件《书.epub》转好的文字版。')).toBe(true);
+    const lines = text.split('\n');
+    const entries = [...text.matchAll(/^- 第 (\d+) 行：(.+)$/gm)].map(m => ({ line: Number(m[1]), title: m[2] }));
+    expect(entries.map(e => e.title)).toEqual(['Introduction', 'Chapter 2 Signs']);
+    expect(lines[entries[0].line - 1]).toBe('导论第一段');
+    expect(lines[entries[1].line - 1]).toBe('Chapter 2 Signs');
   });
 });

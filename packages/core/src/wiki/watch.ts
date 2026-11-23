@@ -9,6 +9,9 @@
  *   · 监听：fs.watch(root, { recursive: true })，300ms 防抖攒成一批 rel（正斜杠）交给回调。
  *     隐藏项（`.git/`、`.reading/`、`.DS_Store`、`.~lock` 之类）与编辑器临时文件（`~$*`、`*.swp`、`*~`）不报。
  *     平台不支持递归监听（老 Linux）就不监听、记一条日志，界面只靠窗口聚焦时的全量重读兜底。
+ *     别的失败（启动时 EINTR 这类被打断的系统调用、运行中监听报错）不放弃：按 1、2、5、10 秒，之后每 30 秒重试，
+ *     重新接上时调 onResync，让界面把断开期间错过的主题级改动对一遍账（2026-11-22 预览重启撞上 EINTR，
+ *     之后助手删的主题、改的名 app 一件都没跟上）。
  * 主进程那层（packages/desktop/src/wikiWatcher.ts）只管起停与转发 IPC。
  */
 
@@ -92,21 +95,37 @@ export type WatchFn = (
 export interface WikiWatchOptions {
   /** 一批变化：rel（正斜杠，NFC），已去重、已去掉忽略项与自写 */
   onChange: (rels: string[]) => void;
+  /** 断开过、重新接上之后调一次：断开期间的改动收不到了，调用方据此对账 */
+  onResync?: () => void;
   watch?: WatchFn;
   debounceMs?: number;
   log?: (message: string) => void;
+  /** 重试的间隔（毫秒），用完之后按最后一个一直重试；测试可以改短 */
+  retryDelays?: readonly number[];
+}
+
+/** 监听断了之后重试的间隔：1、2、5、10 秒，之后每 30 秒 */
+export const WATCH_RETRY_DELAYS_MS: readonly number[] = [1000, 2000, 5000, 10_000, 30_000];
+
+/** 平台根本不支持递归监听（重试也没用） */
+function unsupported(e: unknown): boolean {
+  return (e as { code?: string } | null)?.code === 'ERR_FEATURE_UNAVAILABLE_ON_PLATFORM';
 }
 
 /**
  * 开始监听 wiki 根（调用方传进来的应是 realpath 过的根：自写登记表里的路径都按 realpath 记）。
- * 平台不支持递归监听、或根读不了，返回 null（只记日志，不抛）。
+ * 平台不支持递归监听返回 null（只记日志，不抛）；别的失败在后台重试，直到 close。
  */
 export function startWikiWatch(rootC: string, opts: WikiWatchOptions): WikiWatchHandle | null {
   const log = opts.log ?? (message => console.warn(message));
   const watch = opts.watch ?? (fs.watch as unknown as WatchFn);
   const delay = opts.debounceMs ?? WATCH_DEBOUNCE_MS;
+  const retryDelays = opts.retryDelays ?? WATCH_RETRY_DELAYS_MS;
   let pending = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let watcher: ReturnType<WatchFn> | null = null;
+  let failures = 0;
   let closed = false;
 
   const flush = () => {
@@ -133,27 +152,68 @@ export function startWikiWatch(rootC: string, opts: WikiWatchOptions): WikiWatch
     timer = setTimeout(flush, delay);
   };
 
-  let watcher: ReturnType<WatchFn>;
-  try {
-    watcher = watch(rootC, { recursive: true }, onEvent);
-  } catch (e) {
-    log(`[wikiWatch] recursive watch unavailable, falling back to focus refresh: ${e instanceof Error ? e.message : String(e)}`);
-    return null;
+  const scheduleRetry = () => {
+    if (closed || retryTimer) return;
+    const wait = retryDelays[Math.min(failures, retryDelays.length) - 1] ?? retryDelays[retryDelays.length - 1] ?? 30_000;
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      attach();
+    }, wait);
+  };
+
+  /** 接上监听；成功返回 true。断开过（failures > 0）又接上时通知调用方对账 */
+  function attach(): boolean | 'unsupported' {
+    if (closed) return false;
+    let next: ReturnType<WatchFn>;
+    try {
+      next = watch(rootC, { recursive: true }, onEvent);
+    } catch (e) {
+      if (unsupported(e)) {
+        log(`[wikiWatch] recursive watch unavailable, falling back to focus refresh: ${e instanceof Error ? e.message : String(e)}`);
+        return 'unsupported';
+      }
+      failures += 1;
+      log(`[wikiWatch] watch failed (attempt ${failures}), retrying: ${e instanceof Error ? e.message : String(e)}`);
+      scheduleRetry();
+      return false;
+    }
+    watcher = next;
+    next.on('error', err => {
+      if (closed || watcher !== next) return;
+      log(`[wikiWatch] watcher error, restarting: ${err.message}`);
+      watcher = null;
+      try {
+        next.close();
+      } catch { /* 已经关了 */ }
+      failures += 1;
+      scheduleRetry();
+    });
+    if (failures > 0) {
+      failures = 0;
+      log('[wikiWatch] watching again, resyncing');
+      try {
+        opts.onResync?.();
+      } catch (e) {
+        log(`[wikiWatch] onResync failed: ${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
+    return true;
   }
-  watcher.on('error', err => {
-    log(`[wikiWatch] watcher error, stopped: ${err.message}`);
-    close();
-  });
+
+  if (attach() === 'unsupported') return null;
 
   function close() {
     if (closed) return;
     closed = true;
     if (timer) clearTimeout(timer);
+    if (retryTimer) clearTimeout(retryTimer);
     timer = null;
+    retryTimer = null;
     pending.clear();
     try {
-      watcher.close();
+      watcher?.close();
     } catch { /* 已经关了 */ }
+    watcher = null;
   }
 
   return { close };

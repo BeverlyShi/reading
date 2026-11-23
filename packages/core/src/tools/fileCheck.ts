@@ -5,6 +5,8 @@
  * 搬到写完之后：问题和改法回给模型，让它自己再改。分三种文件：
  *  - 速递 digests/<日期>.md：digestRules 的全部规则；通过就把规范化后的全文交回调用方写回（见 checkDigestFile）；
  *  - 组件 .reading/components/<id>.md：模块代码块的结构、属性与编译检查；
+ *  - wiki 根的「主题介绍.md」：每行括号里的研究状态只能是 待研究 / 研究中 / 阶段完成（写成别的，app 读不出状态，
+ *    整段会被当成简介）；它不是页面，不跑页面检查（开头那个「# 主题介绍」本来就有，不算重复标题）；
  *  - 页面（其余不在隐藏目录里的 .md）：checkPageMarkdown。
  * 隐藏目录（`.` 开头的段）里别的文件、非 .md 文件不查。
  */
@@ -26,10 +28,35 @@ export interface WikiFileCheck {
   rewrite?: string;
 }
 
-/** 这个 wiki 相对路径是哪一类文件：page / digest / component；不查的返回 null */
-export function wikiFileKind(rel: string): 'page' | 'digest' | 'component' | null {
+/** wiki 根的主题介绍文件 */
+export const TOPIC_INTRO_REL = '主题介绍.md';
+
+/** 主题介绍里括号能写的研究状态（固定中文，不随界面语言变） */
+export const INTRO_STATUSES = ['待研究', '研究中', '阶段完成'] as const;
+
+/** 主题介绍里一行主题：`- [[名字]]（状态）：简介` */
+const INTRO_STATUS_LINE = /^[ \t]*[-*+][ \t]+\[\[([^[\]\n|#]+)(?:[|#][^[\]\n]*)?\]\][ \t]*[（(]([^）)\n]*)[）)]/;
+
+/** 主题介绍每一行的状态检查：返回问题（空 = 没问题） */
+export function checkTopicIntro(content: string, lang: McpUiLanguage = 'zh'): string[] {
+  const problems: string[] = [];
+  for (const line of content.split(/\r?\n/)) {
+    const m = INTRO_STATUS_LINE.exec(line);
+    if (!m) continue;
+    const [, name, status] = m;
+    if ((INTRO_STATUSES as readonly string[]).includes(status.trim())) continue;
+    problems.push(lang === 'en'
+      ? `In the line for [[${name.trim()}]], the status in brackets is "${status}"; it can only be one of 待研究 / 研究中 / 阶段完成 (fixed Chinese values, never translated). Pick the closest one (e.g. "finished" → 阶段完成) and edit that line.`
+      : `「${name.trim()}」那一行括号里写的是「${status}」：只能写 待研究 / 研究中 / 阶段完成 三者之一（固定写法，不翻译），选意思最接近的（比如「研究完成」→ 阶段完成），改掉那一行。`);
+  }
+  return problems;
+}
+
+/** 这个 wiki 相对路径是哪一类文件：page / digest / component / intro；不查的返回 null */
+export function wikiFileKind(rel: string): 'page' | 'digest' | 'component' | 'intro' | null {
   const norm = rel.replace(/\\/g, '/').replace(/^\.\//, '');
   if (!/\.md$/i.test(norm)) return null;
+  if (norm === TOPIC_INTRO_REL) return 'intro';
   const segs = norm.split('/');
   if (segs.length === 2 && segs[0] === DIGEST_DIR && isDigestDate(segs[1].replace(/\.md$/i, ''))) return 'digest';
   if (norm.startsWith(`${COMPONENTS_DIR}/`) && segs.length === 3) return 'component';
@@ -53,6 +80,7 @@ export async function checkWikiFile(
     return checkDigestFile(date, content, before, deps);
   }
   if (kind === 'component') return { problems: await checkPageMarkdown(content, {}, lang), notes: [] };
+  if (kind === 'intro') return { problems: checkTopicIntro(content, lang), notes: [] };
   const title = rel.replace(/\\/g, '/').split('/').pop()!.replace(/\.md$/i, '');
   const pages = deps.listWikiPages ? await deps.listWikiPages().catch(() => null) : null;
   return { problems: await checkPageMarkdown(content, { title, before, pages }, lang), notes: [] };

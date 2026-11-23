@@ -16,6 +16,7 @@ const books = [
   book({ id: 'pod001aaaa', title: '一期播客', format: 'transcript', transcriptReady: false }),
   book({ id: 'pod002bbbb', title: '转好的播客', format: 'transcript', transcriptReady: true }),
   book({ id: 'art003cccc', title: '一篇文章', format: 'article' }),
+  book({ id: 'yt004dddd', title: 'CMU AI Agents 10', format: 'article', sourceUrl: 'https://www.youtube.com/watch?v=nKUBrXFQBUM' }),
 ];
 
 const segments = [
@@ -43,6 +44,15 @@ describe('transcribe_media', () => {
     await expect(transcribeMedia({ book_id: 'b_zzzzzz' }, d)).rejects.toThrow(/没有 book_id 为「b_zzzzzz」的资料/);
     await expect(transcribeMedia({ book_id: 'b_art003' }, d)).rejects.toThrow(/不是音视频/);
     await expect(transcribeMedia({}, d)).rejects.toThrow(McpToolError);
+    expect(d.startTranscription).not.toHaveBeenCalled();
+  });
+
+  it('视频网站导进来的网页记录：说清 app 转写不了、不要自己下载或绕网站验证，直接告诉用户', async () => {
+    const d = media();
+    const err = (await transcribeMedia({ book_id: 'b_yt004d' }, d).catch((e: unknown) => e)) as Error;
+    expect(err).toBeInstanceOf(McpToolError);
+    expect(err.message).toMatch(/从 youtube\.com 导进来的网页记录/);
+    expect(err.message).toMatch(/不要自己去下载音视频[\s\S]*绕过网站的验证/);
     expect(d.startTranscription).not.toHaveBeenCalled();
   });
 
