@@ -55,7 +55,13 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
     // 阅读栏：尺寸一律撑满父容器
     <div className="flex flex-col h-full bg-background text-foreground">
       {/* ── Content area ───────────────────────────────────────────────── */}
-      <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+      <div
+        ref={vm.contentAreaRef}
+        className="relative flex flex-1 min-h-0 overflow-hidden"
+        // 点空白收起划选操作条 / 「引用到…」菜单 / 翻译气泡（同订阅正文与 EPUB）：它们自己拦了 mousedown，
+        // 点它们不会关；按下即关旧的，松开新选区再弹
+        onMouseDown={() => { if (vm.bubble.visible || vm.bubble.showActionBar) vm.closeBubble(); }}
+      >
         <div className="min-w-0 overflow-hidden relative flex-1">
           {book.format === 'pdf' && (
             <PdfReader

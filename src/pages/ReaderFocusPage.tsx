@@ -95,7 +95,7 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   return (
     <div className="flex h-full min-w-0 flex-col bg-background">
       {menu}
-      {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} onClose={onBack} />}
+      {wide && !focused && <SingleTabStrip title={book?.title ?? t('focus.sourceFallback')} mark={photos ? 'photos' : 'book'} onClose={onBack} />}
       <div className="min-h-0 flex-1">
       {book?.format === 'image' ? (
         <ImageFileTab key={bookId} book={book} active onFocusIn={NOOP} />
