@@ -8,6 +8,10 @@
  *   - 小宇宙节目页：页面数据里没有公开 RSS，订阅地址就存节目页本身，拉取时由 fetchFeedDocument
  *     现抓页面、从 `__NEXT_DATA__` 拼出一份 ParsedFeed（单集 link 指向小宇宙单集页，收进主题直接
  *     走现有的小宇宙单集适配器）。
+ *   - X（Twitter）账号：没有 RSS，订阅地址存账号页 https://x.com/<handle>（显示转推的带 ?reposts=1），
+ *     拉取时由 fetchFeedDocument 改调 fxtwitter（FxEmbed）的公开接口拼出 ParsedFeed，不用登录。
+ *     库里已有的 rsshub://twitter/user/<handle> 路由也一并改走这里（RSSHub 公共实例的推特路由早就拉不动了）。
+ *     单条推文链接不当订阅源。
  *
  * 认出了平台但取不到（频道页找不到频道 ID、苹果独家节目、小宇宙改版）一律抛带原因的 Error，
  * 不静默返回空——用户贴的链接明明是对的，该知道为什么订不上。
@@ -16,7 +20,7 @@ import i18n from '@/i18n';
 import { appFetch } from '../httpClient';
 import { getYouTubeVideoId } from '../youtube';
 import { makeItem, parseFeed } from './parseFeed';
-import { plainTextToParagraphs } from './feedMedia';
+import { escapeHtml, httpUrl, plainTextToParagraphs } from './feedMedia';
 import { resolveFeedUrl } from './rsshub';
 import type { ParsedFeed, ParsedItem } from './types';
 
@@ -39,6 +43,8 @@ export interface PlatformFeed {
   feedUrl: string;
   /** 平台那边已知的节目 / 频道名（苹果 lookup 给的节目名）；没有就由 feed 自报 */
   title?: string;
+  /** 平台给的头像（X 账号头像）：入库时交给 fetchFavicon 抓，比站点 favicon 好认 */
+  iconUrl?: string;
 }
 
 /** 认出来但是单个视频：不当订阅源（上层按「没找到订阅地址」处理，引导导入为资料） */
@@ -248,6 +254,247 @@ export function parseXiaoyuzhouPodcastPage(html: string, pageUrl: string): Parse
   return { title, siteUrl: pageUrl, items };
 }
 
+// ── X（Twitter）账号 ─────────────────────────────────────────────────────────
+
+const X_HOSTS = new Set(['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com']);
+const X_HANDLE = /^[A-Za-z0-9_]{1,15}$/;
+/** 一级路径是这些的不是账号页（站内功能页），认不出就交回原来的发现流程 */
+const X_RESERVED_PATHS = new Set([
+  'home', 'explore', 'search', 'i', 'settings', 'notifications', 'messages', 'compose', 'login', 'logout',
+  'signup', 'tos', 'privacy', 'hashtag', 'intent', 'share', 'jobs', 'account', 'download', 'about',
+]);
+/** RSSHub 的推特路由：rsshub://twitter/user/<handle>[/参数]，新版也叫 x */
+const RSSHUB_X_ROUTE = /^rsshub:\/\/(?:twitter|x)\/user\/([A-Za-z0-9_]{1,15})(?:[/?#]|$)/i;
+const FXTWITTER_API = 'https://api.fxtwitter.com';
+
+/** 账号页的 handle（小写）；不是 X 账号页（站内功能页、单条推文、别的站）返回 null */
+function xAccountHandle(u: URL): string | null {
+  if (!X_HOSTS.has(u.hostname.toLowerCase())) return null;
+  const segments = u.pathname.split('/').filter(Boolean);
+  const first = segments[0] ?? '';
+  if (!X_HANDLE.test(first) || X_RESERVED_PATHS.has(first.toLowerCase())) return null;
+  if (segments[1] === 'status') return null;
+  return first.toLowerCase();
+}
+
+/** X 账号订阅地址：handle 统一小写，同一个账号大小写贴法不同也只订一次 */
+export function xFeedUrl(handle: string, opts: { reposts?: boolean } = {}): string {
+  return `https://x.com/${handle.toLowerCase()}${opts.reposts ? '?reposts=1' : ''}`;
+}
+
+/** 是不是 X 账号订阅地址（账号页形态；rsshub 路由不算——它没有「显示转推」这个开关） */
+export function isXAccountFeedUrl(url: string): boolean {
+  const u = parseUrl(url);
+  return !!u && xAccountHandle(u) !== null;
+}
+
+/** 订阅地址对应的 X 账号 handle（小写）：账号页与 RSSHub 推特路由都认，都改走 fxtwitter 拉取 */
+export function xHandleOf(url: string): string | null {
+  const route = url.trim().match(RSSHUB_X_ROUTE);
+  if (route) return route[1].toLowerCase();
+  const u = parseUrl(url);
+  return u ? xAccountHandle(u) : null;
+}
+
+/** 这个 X 订阅显示转推吗（只有账号页地址带 ?reposts=1 才显示；rsshub 路由一律不显示） */
+export function xFeedShowsReposts(url: string): boolean {
+  const u = parseUrl(url);
+  return !!u && xAccountHandle(u) !== null && u.searchParams.get('reposts') === '1';
+}
+
+interface FxUser {
+  screen_name?: string;
+  name?: string;
+  avatar_url?: string;
+}
+
+interface FxMedia {
+  type?: string;
+  url?: string;
+  thumbnail_url?: string;
+}
+
+interface FxStatus {
+  type?: string;
+  id?: string;
+  url?: string;
+  text?: string;
+  author?: FxUser;
+  created_at?: string;
+  created_timestamp?: number;
+  replying_to?: { screen_name?: string; status?: string } | null;
+  quote?: FxStatus | null;
+  media?: { all?: FxMedia[]; photos?: FxMedia[]; videos?: FxMedia[] } | null;
+  reposted_by?: FxUser | null;
+  /** X 长文（Article）：text 只是文章链接，标题与导语在这里 */
+  article?: { title?: string; preview_text?: string } | null;
+}
+
+interface FxThread {
+  type: 'thread';
+  statuses?: FxStatus[];
+}
+
+interface FxStatusesResponse {
+  code?: number;
+  message?: string;
+  results?: Array<FxStatus | FxThread>;
+}
+
+async function resolveXAccount(handle: string, fetchImpl: FetchImpl): Promise<PlatformFeed> {
+  let data: { code?: number; message?: string; user?: FxUser };
+  try {
+    // 用 v2 的账号接口：老的 /<handle> 遇到不存在的账号不回 404，而是 302 跳到 FxEmbed 的 GitHub 页
+    const res = await fetchImpl(`${FXTWITTER_API}/2/profile/${handle}`);
+    if (res.status === 404) throw new PlatformFeedError(i18n.t('feeds:errors.xAccountNotFound', { handle }));
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    data = await res.json() as typeof data;
+  } catch (e) {
+    if (e instanceof PlatformFeedError) throw e;
+    throw new PlatformFeedError(i18n.t('feeds:errors.xAccountFailed', { reason: e instanceof Error ? e.message : String(e) }));
+  }
+  if (data.code === 404) throw new PlatformFeedError(i18n.t('feeds:errors.xAccountNotFound', { handle }));
+  const user = data.user;
+  if (data.code !== 200 || !user) {
+    throw new PlatformFeedError(i18n.t('feeds:errors.xAccountFailed', { reason: data.message ?? `code ${data.code}` }));
+  }
+  const name = user.name?.trim();
+  const screenName = user.screen_name?.trim() || handle;
+  const iconUrl = httpUrl(user.avatar_url);
+  return {
+    feedUrl: xFeedUrl(handle),
+    title: name ? `${name} (@${screenName})` : `@${screenName}`,
+    ...(iconUrl ? { iconUrl } : {}),
+  };
+}
+
+/** 账号的推文列表接口：groupthreads 让作者连着回自己的串推合成一组，一串收成一条 */
+function xStatusesApi(handle: string): string {
+  return `${FXTWITTER_API}/2/profile/${handle}/statuses?groupthreads=true`;
+}
+
+const X_TITLE_MAX = 80;
+
+/** 标题取正文第一行（压空白、截 80 字）；没字时按媒体兜底 */
+function xStatusTitle(status: FxStatus): string {
+  const articleTitle = status.article?.title?.trim();
+  if (articleTitle) return articleTitle;
+  const line = (status.text ?? '').split('\n').map(l => l.replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
+  if (line) return line.length > X_TITLE_MAX ? `${line.slice(0, X_TITLE_MAX)}…` : line;
+  const media = xMediaOf(status);
+  if (media.some(m => m.type === 'video' || m.type === 'gif')) return '视频'; // i18n-exception: 纯视频推文的标题兜底，写进数据库
+  if (media.length) return '图片'; // i18n-exception: 纯图推文的标题兜底，写进数据库
+  if (status.quote) return `引用 @${status.quote.author?.screen_name ?? ''}`; // i18n-exception: 只引用不说话的推文标题兜底，写进数据库
+  return '推文'; // i18n-exception: 标题兜底，写进数据库
+}
+
+function xMediaOf(status: FxStatus): FxMedia[] {
+  const media = status.media;
+  if (!media) return [];
+  if (media.all?.length) return media.all;
+  return [...(media.photos ?? []), ...(media.videos ?? [])];
+}
+
+/**
+ * 一条推文 → 正文 HTML。推文是纯文本，一律转义后再拼（不把原文当 HTML）；
+ * 视频不放播放器（消毒白名单里没有 video），放缩略图 + 回推文看视频的链接。
+ */
+function xStatusHtml(status: FxStatus): string {
+  const parts: string[] = [];
+  const text = status.text?.trim() ?? '';
+  if (text) parts.push(plainTextToParagraphs(text));
+  const preview = status.article?.preview_text?.trim();
+  if (preview) parts.push(plainTextToParagraphs(preview));
+  const statusUrl = httpUrl(status.url);
+  for (const media of xMediaOf(status)) {
+    if (media.type === 'video' || media.type === 'gif') {
+      const thumb = httpUrl(media.thumbnail_url);
+      if (thumb) parts.push(`<figure><img src="${escapeHtml(thumb)}" alt=""></figure>`);
+      if (statusUrl) parts.push(`<p><a href="${escapeHtml(statusUrl)}">查看视频</a></p>`); // i18n-exception: 写进数据库的正文
+      continue;
+    }
+    const src = httpUrl(media.url);
+    if (src) parts.push(`<figure><img src="${escapeHtml(src)}" alt=""></figure>`);
+  }
+  const quote = status.quote;
+  if (quote) {
+    const who = quote.author?.name?.trim();
+    const sn = quote.author?.screen_name?.trim();
+    const quoteUrl = httpUrl(quote.url);
+    const byline = [who, sn ? `(@${sn})` : ''].filter(Boolean).join(' ');
+    const inner = [
+      byline ? `<p><strong>${escapeHtml(byline)}</strong></p>` : '',
+      quote.text?.trim() ? plainTextToParagraphs(quote.text) : '',
+      ...xMediaOf(quote).map(m => httpUrl(m.type === 'photo' ? m.url : m.thumbnail_url))
+        .filter((src): src is string => !!src)
+        .map(src => `<figure><img src="${escapeHtml(src)}" alt=""></figure>`),
+      quoteUrl ? `<p><a href="${escapeHtml(quoteUrl)}">${escapeHtml(quoteUrl)}</a></p>` : '',
+    ].join('');
+    if (inner) parts.push(`<blockquote>${inner}</blockquote>`);
+  }
+  return parts.join('');
+}
+
+/** created_timestamp（秒）比 created_at 那种推特老格式好解析，有就用它 */
+function xPublished(status: FxStatus): string | null {
+  if (typeof status.created_timestamp === 'number' && Number.isFinite(status.created_timestamp)) {
+    return new Date(status.created_timestamp * 1000).toISOString();
+  }
+  return status.created_at ?? null;
+}
+
+/**
+ * fxtwitter 推文列表 → ParsedFeed（纯函数）。
+ * 一条推文一条条目；串推（thread）合成一条，正文按顺序拼起每一条（收进主题时整串都在）。
+ * 转推默认跳过（reposts 打开才带上，标题前缀「转推 @原作者：」，link 指原推文）；回复别人的单条跳过。
+ */
+export function parseXStatuses(json: unknown, handle: string, opts: { reposts?: boolean } = {}): ParsedFeed {
+  const data = (json && typeof json === 'object' ? json : {}) as FxStatusesResponse;
+  if (data.code !== 200 || !Array.isArray(data.results)) {
+    throw new PlatformFeedError(i18n.t('feeds:errors.xAccountFailed', { reason: data.message ?? `code ${data.code}` }));
+  }
+  const own = handle.toLowerCase();
+  let owner: FxUser | null = null;
+  const items: ParsedItem[] = [];
+
+  for (const entry of data.results) {
+    const statuses = entry.type === 'thread'
+      ? ((entry as FxThread).statuses ?? []).filter(s => s?.id)
+      : entry.type === 'status' && (entry as FxStatus).id ? [entry as FxStatus] : [];
+    const first = statuses[0];
+    if (!first) continue;
+
+    const repost = !!first.reposted_by;
+    if (repost && !opts.reposts) continue;
+    // 回复别人的单条：脱离上下文读不懂，不进订阅（回自己的会被 groupthreads 并进串推）
+    const replyTo = first.replying_to?.screen_name?.toLowerCase();
+    if (entry.type !== 'thread' && replyTo && replyTo !== first.author?.screen_name?.toLowerCase()) continue;
+
+    if (!repost && !owner && first.author?.screen_name?.toLowerCase() === own) owner = first.author;
+
+    const title = repost
+      ? `转推 @${first.author?.screen_name ?? ''}：${xStatusTitle(first)}` // i18n-exception: 转推条目的标题前缀，写进数据库
+      : xStatusTitle(first);
+    const text = statuses.map(s => s.text?.trim() ?? '').filter(Boolean).join('\n');
+    items.push(makeItem({
+      guid: `x:${first.id}`,
+      title,
+      link: first.url ?? null,
+      summarySource: text ? escapeHtml(text) : null,
+      contentHtml: statuses.map(xStatusHtml).filter(Boolean).join('<hr>'),
+      published: xPublished(first),
+    }));
+  }
+
+  const name = owner?.name?.trim();
+  const screenName = owner?.screen_name?.trim() || handle;
+  return {
+    title: name ? `${name} (@${screenName})` : `@${screenName}`,
+    siteUrl: `https://x.com/${own}`,
+    items,
+  };
+}
+
 // ── 入口 ────────────────────────────────────────────────────────────────────
 
 /**
@@ -266,6 +513,15 @@ export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = 
 
   const appleId = applePodcastId(u);
   if (appleId) return resolveApplePodcast(appleId, fetchImpl);
+
+  if (X_HOSTS.has(host)) {
+    // 单条推文不是订阅源（引导导入为资料）；站内功能页认不出，交回原流程
+    const segments = u.pathname.split('/').filter(Boolean);
+    if (segments[1] === 'status' && X_HANDLE.test(segments[0] ?? '')) return NOT_A_FEED;
+    const handle = xAccountHandle(u);
+    if (handle) return resolveXAccount(handle, fetchImpl);
+    return null;
+  }
 
   if (isXiaoyuzhouPodcastUrl(u.toString())) {
     const pageUrl = canonicalXiaoyuzhouPodcastUrl(u);
@@ -288,7 +544,8 @@ export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = 
 }
 
 /**
- * 拉一份订阅源并解析（预览、订阅、定时拉取共用）：小宇宙节目页走页面分支，其余按 feed 文本解析。
+ * 拉一份订阅源并解析（预览、订阅、定时拉取共用）：小宇宙节目页走页面分支，X 账号（含 RSSHub 推特路由）
+ * 走 fxtwitter 接口，其余按 feed 文本解析。
  * 返回原始 Response，拉取侧要读 304 / ETag / Last-Modified。
  */
 export async function fetchFeedDocument(
@@ -300,6 +557,12 @@ export async function fetchFeedDocument(
     // 节目页是动态页面，条件请求没有意义；带浏览器 UA 去抓
     const res = await fetchImpl(feedUrl, { ...init, headers: { 'User-Agent': BROWSER_UA } });
     return { res, parse: async () => parseXiaoyuzhouPodcastPage(await res.text(), feedUrl) };
+  }
+  const xHandle = xHandleOf(feedUrl);
+  if (xHandle) {
+    const reposts = xFeedShowsReposts(feedUrl);
+    const res = await fetchImpl(xStatusesApi(xHandle), init);
+    return { res, parse: async () => parseXStatuses(await res.json(), xHandle, { reposts }) };
   }
   const res = await fetchImpl(resolveFeedUrl(feedUrl), init);
   return { res, parse: async () => parseFeed(await res.text()) };

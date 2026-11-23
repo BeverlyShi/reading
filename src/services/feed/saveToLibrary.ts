@@ -120,6 +120,9 @@ function buildSource(item: FeedItem, feed: Feed): ParseSource {
         html: item.contentHtml,
         siteName: feed.title,
         ...(item.publishedAt != null ? { capturedAt: item.publishedAt } : {}),
+        // X 账号订阅的条目（guid 是 x:<推文 id>，见 platformFeeds.parseXStatuses）：正文是整串推文，
+        // 照单收下；按推文链接重新抓只拿得到第一条
+        ...(item.guid.startsWith('x:') ? { prebuilt: true } : {}),
       },
     };
   }

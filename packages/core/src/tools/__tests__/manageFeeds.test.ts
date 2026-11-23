@@ -59,6 +59,16 @@ describe('manage_feeds · list', () => {
     });
   });
 
+  it('X 账号订阅（x.com/<handle>，可带 ?reposts=1）的来源类型是「X 账号」', async () => {
+    const xFeeds = [
+      feed({ id: 'x1', title: '宝玉 (@dotey)', url: 'https://x.com/dotey' }),
+      feed({ id: 'x2', title: 'OpenAI (@openai)', url: 'https://x.com/openai?reposts=1' }),
+    ];
+    const result = await manageFeeds({ action: 'list', followed: true }, managing({ listFeeds: async () => xFeeds })) as Listing;
+    const types = result.groups.flatMap(group => group.feeds.map(item => item.type));
+    expect(types).toEqual(['X 账号', 'X 账号']);
+  });
+
   it('followed / query / category 筛', async () => {
     const notFollowed = await manageFeeds({ action: 'list', followed: false }, managing()) as Listing;
     expect(notFollowed.groups.flatMap(group => group.feeds.map(row => row.title))).toEqual(['Anthropic News', 'SemiAnalysis']);

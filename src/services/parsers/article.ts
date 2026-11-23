@@ -314,8 +314,8 @@ export class ArticleParser implements BookParser {
     // 插件导入：浏览器已在登录态下抽好正文，一律不再回网络抓（本路线的立身之本）
     if (source.type === 'extension') {
       const payload = source.extensionPayload;
-      // X 例外：整页消毒会把界面文字和路人回复当正文，单独走推文提取
-      return isXTwitterUrl(payload.url)
+      // X 例外：整页消毒会把界面文字和路人回复当正文，单独走推文提取（订阅拼好的成品除外）
+      return isXTwitterUrl(payload.url) && !payload.prebuilt
         ? this.parseXFromExtension(payload)
         : this.parseExtensionPayload(payload);
     }

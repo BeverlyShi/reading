@@ -10,7 +10,7 @@
  */
 import { appFetch } from '../httpClient';
 import { discoverFeed } from './discoverFeed';
-import { PlatformFeedError, fetchFeedDocument } from './platformFeeds';
+import { PlatformFeedError, fetchFeedDocument, xFeedUrl } from './platformFeeds';
 import { isRssHubUrl } from './rsshub';
 
 /** 预览里最多列几篇最近的文章 */
@@ -31,17 +31,23 @@ export type FeedPreview =
   /** 认出了平台（YouTube 频道、苹果播客、小宇宙）但取不到订阅地址：带上原因 */
   | { kind: 'error'; message: string };
 
-/** 只按格式猜：rsshub:// 路由、http(s):// 开头、www. 开头，或「xx.yy/…」这种中间没空格的域名写法 */
+/** X 账号的 @写法：用户常直接贴 @handle，不带网址 */
+const X_AT_HANDLE = /^@([A-Za-z0-9_]{1,15})$/;
+
+/** 只按格式猜：rsshub:// 路由、X 的 @handle、http(s):// 开头、www. 开头，或「xx.yy/…」这种中间没空格的域名写法 */
 export function looksLikeFeedAddress(input: string): boolean {
   const s = input.trim();
   if (!s || /\s/.test(s)) return false;
+  if (X_AT_HANDLE.test(s)) return true;
   if (isRssHubUrl(s)) return s.length > 'rsshub://'.length;
   return /^(https?:\/\/|www\.)/i.test(s) || /^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(s);
 }
 
-/** 补上协议：用户常贴不带 https:// 的域名 */
+/** 补上协议：用户常贴不带 https:// 的域名；@handle 换成 X 账号页 */
 export function normalizeFeedAddress(input: string): string {
   const s = input.trim();
+  const at = s.match(X_AT_HANDLE);
+  if (at) return xFeedUrl(at[1]);
   if (isRssHubUrl(s) || /^https?:\/\//i.test(s)) return s;
   return `https://${s}`;
 }
