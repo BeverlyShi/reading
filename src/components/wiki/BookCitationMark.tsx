@@ -22,6 +22,14 @@ export function bookCitationTitle(position?: string | null, available = true, bo
   return position ? i18n.t('editor:bookCitation.titleWithPosition', { name }) : name;
 }
 
+/**
+ * 带显示名的原文链接（`[[book:<id>|名字]]`）跟在名字后面的小书本：和角标同一个图标，
+ * 一眼看出点进去是原文、不是 wiki 页面。不带显示名的原文链接仍是 BookCitationMark 角标。
+ */
+export function BookLinkIcon() {
+  return <BookOpen aria-hidden className="ml-0.5 inline size-3 align-[-1px]" />;
+}
+
 export function BookCitationMark({ position, bookTitle, onOpen, onMouseDown, className }: {
   position?: string | null;
   /** 知道是哪本书就写进提示语（编辑器从上下文的 books 里认）；不知道就只说「原文」 */
