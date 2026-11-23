@@ -70,8 +70,12 @@ const urlKey = (url: string) => url.trim().toLowerCase();
 const isRssHub = (text: string) => /^rsshub:\/\//i.test(text.trim());
 const isLink = (text: string) => /^https?:\/\//i.test(text.trim());
 
+/** X 账号订阅存的是账号页（x.com/<handle>，可带 ?reposts=1），app 拉取时走 fxtwitter；与 app 侧 platformFeeds 同一口径 */
+const isXAccount = (text: string) => /^https:\/\/x\.com\/[A-Za-z0-9_]{1,15}\/?(?:\?|$)/i.test(text.trim());
+
 /** 来源类型：库里存的地址形态决定它，rsshub:// 是路由不是网址 */
 function feedKind(feed: McpFeed, lang: McpUiLanguage): string {
+  if (isXAccount(feed.url)) return pick(lang, { zh: 'X 账号', en: 'X account' });
   return isRssHub(feed.url) ? pick(lang, { zh: 'RSSHub 路由', en: 'RSSHub route' }) : 'RSS';
 }
 

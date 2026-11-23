@@ -1161,6 +1161,37 @@ describe('管理订阅 · 行 ⋯ 与所在主题', () => {
     await waitFor(() => expect(state.actions.setFeedsEnabled).toHaveBeenCalledWith(['c'], true));
   });
 
+  it('显示转推：只在 X 账号订阅上出现（RSSHub 推特路由与普通源都没有），勾选改地址并立刻重拉', async () => {
+    setStore({
+      feeds: [
+        feed('a', '少数派', { folderId: 'f1' }),
+        feed('x', '宝玉 (@dotey)', { url: 'https://x.com/dotey' }),
+        feed('r', '旧路由', { url: 'rsshub://twitter/user/someone' }),
+      ],
+    });
+    renderPage();
+    const checkboxes = () => screen.queryAllByRole('menuitemcheckbox');
+
+    await openMenu('少数派', 'a');
+    expect(checkboxes()).toHaveLength(0);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await openMenu('旧路由', 'r');
+    expect(checkboxes()).toHaveLength(0);
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument());
+
+    await openMenu('宝玉 (@dotey)', 'x');
+    const toggle = screen.getByRole('menuitemcheckbox', { name: '显示转推' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(toggle);
+    await waitFor(() => expect(state.actions.updateFeed).toHaveBeenCalledWith('x', {
+      url: 'https://x.com/dotey?reposts=1', etag: null, lastModified: null,
+    }));
+    await waitFor(() => expect(state.retryFeed).toHaveBeenCalledWith('x'));
+  });
+
   it('拉取频率：子菜单四档，当前档打勾，选了落库', async () => {
     renderPage();
     await openMenu('少数派', 'a');

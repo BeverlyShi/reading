@@ -8,6 +8,11 @@ export interface ExtensionPayload {
   html: string;
   siteName?: string;
   capturedAt?: number;
+  /**
+   * 正文已经是整理好的成品（订阅里的 X 条目：串推已按顺序拼好），parser 照单收下。
+   * 不带它时 X 链接会改走推文提取 / fxtwitter 单条接口，串推只剩第一条。
+   */
+  prebuilt?: boolean;
 }
 
 export type ParseSource =

@@ -52,7 +52,10 @@
     "appleLookupFailed": "Apple Podcasts lookup failed: {{reason}}",
     "appleNoFeed": "This show has no public RSS feed (it may be an Apple exclusive)",
     "xiaoyuzhouFetchFailed": "Couldn't open the Xiaoyuzhou show page: {{reason}}",
-    "xiaoyuzhouParseFailed": "Couldn't read episodes from the Xiaoyuzhou show page. The site may have changed"
+    "xiaoyuzhouParseFailed": "Couldn't read episodes from the Xiaoyuzhou show page. The site may have changed",
+    "xAccountNotFound": "Couldn't find this X account: @{{handle}}",
+    "xAccountFailed": "Couldn't load the X account: {{reason}}",
+    "xAlreadySubscribed": "You already follow @{{handle}} (\"{{title}}\"), so it wasn't added again"
   },
   "addSource": {
     "saved": "Saved",
@@ -70,7 +73,7 @@
     "title": "Add source",
     "description": "Paste a website or feed URL. The feed address is found automatically.",
     "pasteLabel": "Paste URL",
-    "pastePlaceholder": "Paste a website, feed URL, or rsshub:// route",
+    "pastePlaceholder": "Paste a website, feed URL, X account (@handle), or rsshub:// route",
     "pasteAria": "Add feed",
     "adding": "Adding…",
     "add": "Add",
@@ -225,7 +228,8 @@
     "more": "More actions",
     "moreAria": "More actions: {{title}}",
     "interval": "Fetch frequency",
-    "rename": "Rename"
+    "rename": "Rename",
+    "showReposts": "Show reposts"
   },
   "stream": {
     "onlyThisFeed": "Show only this feed",
@@ -296,7 +300,7 @@
   "exportFileName": "ReadingWiki feeds.opml",
   "addPanel": {
     "title": "Add feed",
-    "inputPlaceholder": "Paste a link to add it, or type to search suggested feeds",
+    "inputPlaceholder": "Paste a link or X account (@handle) to add it, or type to search suggested feeds",
     "inputAria": "Paste a link or search suggested feeds",
     "clear": "Clear",
     "categories": "Suggested feed categories",

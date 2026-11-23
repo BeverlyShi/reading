@@ -52,7 +52,10 @@
     "appleLookupFailed": "苹果播客查询失败：{{reason}}",
     "appleNoFeed": "这档节目没有公开 RSS（可能是苹果独家），订阅不了",
     "xiaoyuzhouFetchFailed": "小宇宙节目页打不开：{{reason}}",
-    "xiaoyuzhouParseFailed": "没能从小宇宙节目页读出单集，可能是小宇宙改版了"
+    "xiaoyuzhouParseFailed": "没能从小宇宙节目页读出单集，可能是小宇宙改版了",
+    "xAccountNotFound": "找不到这个 X 账号：@{{handle}}",
+    "xAccountFailed": "X 账号信息取不到：{{reason}}",
+    "xAlreadySubscribed": "已经订阅过 @{{handle}}（「{{title}}」），没有重复添加"
   },
   "addSource": {
     "saved": "已保存",
@@ -69,7 +72,7 @@
     "title": "添加来源",
     "description": "贴一个网站首页或 feed 地址就行，会自动找到订阅地址。",
     "pasteLabel": "粘贴地址",
-    "pastePlaceholder": "粘贴网址、feed 地址或 rsshub:// 路由",
+    "pastePlaceholder": "粘贴网址、feed 地址、X 账号（@名字）或 rsshub:// 路由",
     "pasteAria": "添加订阅源",
     "adding": "添加中…",
     "add": "添加",
@@ -223,7 +226,8 @@
     "more": "更多操作",
     "moreAria": "更多操作：{{title}}",
     "interval": "拉取频率",
-    "rename": "重命名"
+    "rename": "重命名",
+    "showReposts": "显示转推"
   },
   "stream": {
     "onlyThisFeed": "只看这个源",
@@ -291,7 +295,7 @@
   "exportFileName": "闻记订阅源.opml",
   "addPanel": {
     "title": "添加订阅源",
-    "inputPlaceholder": "粘贴网址直接添加，或输入关键词搜索推荐的源",
+    "inputPlaceholder": "粘贴网址或 X 账号（@名字）直接添加，或输入关键词搜索推荐的源",
     "inputAria": "粘贴网址或搜索推荐的源",
     "clear": "清空",
     "categories": "推荐源分类",

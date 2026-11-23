@@ -30,6 +30,7 @@ import { formatAgo } from '@/services/feed/formatTime';
 import { exportOpml, importOpml } from '@/services/feed/opml';
 import { looksLikeFeedAddress, previewFeed, type FeedPreview } from '@/services/feed/previewFeed';
 import { searchPodcasts, type PodcastSearchResult } from '@/services/feed/podcastSearch';
+import { xFeedUrl, xHandleOf } from '@/services/feed/platformFeeds';
 import { DEFAULT_RSSHUB_INSTANCE, getRssHubInstance, setRssHubInstance } from '@/services/feed/rsshub';
 import type { Feed, FeedFolder } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -483,7 +484,15 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
   const podcastSeq = useRef(0);
 
   const isAddress = looksLikeFeedAddress(q);
-  const feedsByUrl = useMemo(() => new Map(feeds.map(f => [f.url, f])), [feeds]);
+  const feedsByUrl = useMemo(() => {
+    const map = new Map(feeds.map(f => [f.url, f]));
+    // X 账号不论存成哪种地址（显示转推、RSSHub 推特路由），识别出来的都是 x.com/<handle>：按 handle 认「已订阅」
+    for (const f of feeds) {
+      const handle = xHandleOf(f.url);
+      if (handle && !map.has(xFeedUrl(handle))) map.set(xFeedUrl(handle), f);
+    }
+    return map;
+  }, [feeds]);
   const rows = useMemo(() => buildDiscoverRows(directory.categories, feedsByUrl, {
     q: isAddress ? '' : q,
     categoryIds: category ? [category] : [],

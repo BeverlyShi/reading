@@ -18,7 +18,8 @@ import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
 import { fetchFeed, type FetchFeedResult } from '@/services/feed/fetchFeed';
-import { fetchFeedDocument } from '@/services/feed/platformFeeds';
+import { fetchFeedDocument, xHandleOf } from '@/services/feed/platformFeeds';
+import { normalizeFeedAddress } from '@/services/feed/previewFeed';
 import { discoverFeed } from '@/services/feed/discoverFeed';
 import { fetchFavicon } from '@/services/feed/fetchFavicon';
 import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
@@ -419,13 +420,21 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     return { ok: false, error: thrown ?? after?.lastError ?? i18n.t('feeds:errors.fetchFailed') };
   },
 
-  async addFeed(url, folderId = null) {
+  async addFeed(rawUrl, folderId = null) {
+    // 不带协议的域名、X 的 @handle 也能直接订（MCP 与面板之外的入口不一定先归一过）
+    const url = normalizeFeedAddress(rawUrl);
     // rsshub:// 是路由不是网址，发现那一套（当页面找 link[rel=alternate]、探 /feed）对它没意义：
     // 直接拿当前实例拉一把校验，但**入库存原始地址**，换实例时这些源不用动。
     const rssHub = isRssHubUrl(url);
     const discovered = rssHub ? { feedUrl: url.trim(), iconUrl: undefined } : await discoverFeed(url);
     if (!discovered) {
       throw new Error(i18n.t('feeds:errors.noPublicFeed'));
+    }
+    // 同一个 X 账号只订一次：x.com/h、x.com/h?reposts=1、rsshub 推特路由都算同一个（地址不同，库里 UNIQUE 拦不住）
+    const xHandle = xHandleOf(discovered.feedUrl);
+    const sameAccount = xHandle ? get().feeds.find(f => xHandleOf(f.url) === xHandle) : undefined;
+    if (sameAccount) {
+      throw new Error(i18n.t('feeds:errors.xAlreadySubscribed', { handle: xHandle, title: sameAccount.title }));
     }
     const requestUrl = resolveFeedUrl(discovered.feedUrl);
     // 源的名字用 feed 自报的标题，取不到就退回域名（rsshub 退回路由本身）——左栏总得有个能认的词。
