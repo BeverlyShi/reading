@@ -37,10 +37,15 @@ export const INTRO_STATUSES = ['待研究', '研究中', '阶段完成'] as cons
 /** 主题介绍里一行主题：`- [[名字]]（状态）：简介` */
 const INTRO_STATUS_LINE = /^[ \t]*[-*+][ \t]+\[\[([^[\]\n|#]+)(?:[|#][^[\]\n]*)?\]\][ \t]*[（(]([^）)\n]*)[）)]/;
 
-/** 主题介绍每一行的状态检查：返回问题（空 = 没问题） */
-export function checkTopicIntro(content: string, lang: McpUiLanguage = 'zh'): string[] {
+/**
+ * 主题介绍每一行的状态检查：返回问题（空 = 没问题）。给了 before 就只查这次新写、改过的行：
+ * 原来就有的毛病不报，免得模型顺手去改用户没让改的行（2026-11-23 重跑：删主题时顺手改了别的主题的状态）。
+ */
+export function checkTopicIntro(content: string, lang: McpUiLanguage = 'zh', before: string | null = null): string[] {
   const problems: string[] = [];
+  const old = new Set(before ? before.split(/\r?\n/).map(line => line.trim()) : []);
   for (const line of content.split(/\r?\n/)) {
+    if (old.has(line.trim())) continue;
     const m = INTRO_STATUS_LINE.exec(line);
     if (!m) continue;
     const [, name, status] = m;
@@ -80,7 +85,7 @@ export async function checkWikiFile(
     return checkDigestFile(date, content, before, deps);
   }
   if (kind === 'component') return { problems: await checkPageMarkdown(content, {}, lang), notes: [] };
-  if (kind === 'intro') return { problems: checkTopicIntro(content, lang), notes: [] };
+  if (kind === 'intro') return { problems: checkTopicIntro(content, lang, before), notes: [] };
   const title = rel.replace(/\\/g, '/').split('/').pop()!.replace(/\.md$/i, '');
   const pages = deps.listWikiPages ? await deps.listWikiPages().catch(() => null) : null;
   return { problems: await checkPageMarkdown(content, { title, before, pages }, lang), notes: [] };

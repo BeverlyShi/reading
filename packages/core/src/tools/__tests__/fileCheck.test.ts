@@ -99,6 +99,16 @@ describe('主题介绍.md', () => {
     expect(check.problems[0]).toMatch(/「AI跟踪」那一行括号里写的是「研究完成」：只能写 待研究 \/ 研究中 \/ 阶段完成/);
   });
 
+  it('只查这次新写、改过的行：原来就写错的行不报（免得顺手改用户没让改的）', async () => {
+    const before = intro('研究完成');
+    const after = before.replace('（待研究）：关于 AI 学习', '（研究中）：关于 AI 学习');
+    expect((await checkWikiFile('主题介绍.md', after, before, deps())).problems).toEqual([]);
+    const broken = before.replace('（待研究）：关于 AI 学习', '（进行中）：关于 AI 学习');
+    const problems = (await checkWikiFile('主题介绍.md', broken, before, deps())).problems;
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatch(/「学习」那一行/);
+  });
+
   it('英文界面', () => {
     expect(checkTopicIntro(intro('Done'), 'en')[0]).toMatch(/\[\[AI跟踪\]\], the status in brackets is "Done"/);
   });
