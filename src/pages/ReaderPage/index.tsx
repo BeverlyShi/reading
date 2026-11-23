@@ -10,7 +10,7 @@ import { NonEpubReaderView } from './components/NonEpubReaderView';
  *
  * 整屏阅读页已退役：阅读器只装在主题工作区的原文标签里（整屏阅读 = 主题页的专注态，同一个标签换外壳、
  * 阅读器不重挂），以及未归类原文的阅读壳（ReaderFocusPage）。不沉浸、Esc 不离开这一屏；
- * 正文上方没有文档头；目录 / 阅读设置是正文右上角浮着的图标（ReaderCornerTools）。
+ * 正文上方没有文档头；EPUB 的目录 / 阅读设置是正文右上角浮着的图标（ReaderCornerTools），文章是一张页面（页面名 + 元信息 + 正文，同总结页），没有设置。
  */
 export function ReaderPage(props: {
   bookId: string;

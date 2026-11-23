@@ -118,13 +118,24 @@ describe('EpubReaderView', () => {
 });
 
 describe('NonEpubReaderView', () => {
-  it('文章：没有文档头横条，右上角只浮一枚「阅读设置」', () => {
+  it('文章：是一张页面——没有文档头横条、没有右上角阅读设置、没有进度胶囊', () => {
     render(<NonEpubReaderView vm={makeVm('article')} />);
     expect(docHead()).toBeNull();
     expect(screen.queryByText('某作者 · 网页文章')).toBeNull();
     expect(document.querySelector('[data-book-info]')).toBeNull();
-    expect(toolbar().getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['阅读设置']);
+    expect(screen.queryByRole('toolbar', { name: '阅读工具' })).toBeNull();
+    expect(screen.queryByText('--')).toBeNull();
     expect(slot.childElementCount).toBe(0);
+  });
+
+  it('点空白收起划选操作条：操作条开着时按下正文区就关；没开着不调', () => {
+    const closeBubble = vi.fn();
+    const { rerender } = render(<NonEpubReaderView vm={makeVm('article', { closeBubble })} />);
+    fireEvent.mouseDown(screen.getByTestId('article'));
+    expect(closeBubble).not.toHaveBeenCalled();
+    rerender(<NonEpubReaderView vm={makeVm('article', { closeBubble, bubble: { showActionBar: true, visible: false } as ReaderViewModel['bubble'] })} />);
+    fireEvent.mouseDown(screen.getByTestId('article'));
+    expect(closeBubble).toHaveBeenCalledOnce();
   });
 
   it('PDF：没有目录也没有设置，右上角什么也不出', () => {
@@ -132,15 +143,6 @@ describe('NonEpubReaderView', () => {
     expect(docHead()).toBeNull();
     expect(screen.queryByRole('toolbar', { name: '阅读工具' })).toBeNull();
     expect(screen.getByTestId('pdf')).toBeInTheDocument();
-  });
-
-  it('文章的设置面板受控：右上角点「阅读设置」开，settingsOpen 为真就开着', () => {
-    const setSettingsOpen = vi.fn();
-    const { rerender } = render(<NonEpubReaderView vm={makeVm('article', { setSettingsOpen })} />);
-    fireEvent.click(toolbar().getByRole('button', { name: '阅读设置' }));
-    expect(setSettingsOpen).toHaveBeenCalledWith(true);
-    rerender(<NonEpubReaderView vm={makeVm('article', { settingsOpen: true })} />);
-    expect(screen.getByText('字体')).toBeInTheDocument();
   });
 });
 

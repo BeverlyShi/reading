@@ -46,7 +46,8 @@
   },
   "article": {
     "empty": "暂无内容",
-    "loading": "正在加载文章…"
+    "loading": "正在加载文章…",
+    "openSource": "在浏览器打开原文"
   },
   "pdf": {
     "tauriOnly": "仅支持桌面 app",

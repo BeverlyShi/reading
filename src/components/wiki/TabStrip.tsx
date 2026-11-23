@@ -70,7 +70,7 @@ const MARK_SHAPE: Record<Exclude<TabMark, 'list'>, string> = {
   excerpt: 'size-1.5 rounded-full bg-current opacity-60',
 };
 
-function TabMarkIcon({ mark }: { mark: TabMark }) {
+export function TabMarkIcon({ mark }: { mark: TabMark }) {
   return (
     <span aria-hidden className="flex size-3 shrink-0 items-center justify-center">
       {mark === 'list' ? <List className="size-3" /> : <span className={MARK_SHAPE[mark]} />}

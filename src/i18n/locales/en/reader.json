@@ -46,7 +46,8 @@
   },
   "article": {
     "empty": "No content",
-    "loading": "Loading article…"
+    "loading": "Loading article…",
+    "openSource": "Open original in browser"
   },
   "pdf": {
     "tauriOnly": "Only available in the desktop app",

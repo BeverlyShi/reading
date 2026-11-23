@@ -15,6 +15,7 @@
     "workspace": "Workspace",
     "sources": "Sources",
     "triage": "To sort",
+    "backToTriage": "Back to To sort",
     "reading": "Reading",
     "exitFocus": "Exit focus mode",
     "exitFocusTitle": "Exit focus mode (Esc)",

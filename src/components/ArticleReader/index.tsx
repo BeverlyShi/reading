@@ -6,9 +6,9 @@ import { YouTubePlayer } from './YouTubePlayer';
 import { getContentRawText } from '@/services/contentRawService';
 import { parsePosition, formatParaPosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
-import type { Book, ReaderSettings } from '@/types/book';
+import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
-import { READER_BG, READER_FG } from '@/hooks/useEpub';
+import { DOC, DOC_CARD, DOC_H1, DOC_META, DOC_WRAP } from '@/components/wiki/docLayout';
 import { isTauri } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
@@ -80,7 +80,10 @@ function selectionBlocks(range: Range, container: HTMLElement): BookRefPayload['
 
 interface ArticleReaderProps {
   book: Book;
-  settings: ReaderSettings;
+  /** 页头的页面名（同总结页的 DOC_H1）；不给就不出标题行 */
+  title?: string;
+  /** 页面名下面那一行元信息（同总结页的 DOC_META：作者、原链接…）；不给就不出 */
+  meta?: React.ReactNode;
   onProgress: (position: string, percent: number) => void;
   onSelect?: (params: SelectionParams) => void;
   /**
@@ -96,7 +99,7 @@ interface ArticleReaderProps {
 }
 
 export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
-  ({ book, settings, onProgress, onSelect, html: htmlOverride, header }, ref) => {
+  ({ book, title, meta, onProgress, onSelect, html: htmlOverride, header }, ref) => {
     const { t } = useTranslation('reader');
     const scrollRef      = useRef<HTMLDivElement>(null);
     const articleRef     = useRef<HTMLDivElement>(null);
@@ -324,9 +327,6 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
     }, []);
 
-    // ── Derive theme colors ───────────────────────────────────────────────────
-    const themeBg = READER_BG;
-    const themeFg = READER_FG;
     const youtubeVideoId = getYouTubeVideoId(book.sourceUrl);
 
     const articleHtml = html || `<p class="text-muted-foreground">${t('article.empty')}</p>`;
@@ -338,20 +338,11 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const articleProps = {
       ref: articleRef,
       onCopy: handleCopy,
+      // 正文排版与总结 / 概念页同一套（WikiEditor 的 prose-sm + wiki-lists + wiki-headings，链接 --link 蓝）：
+      // 原文打开就是一张页面，不再有电子书式的字体 / 字号 / 底色设置。
       // contain:paint —— WebKit 画多行选区时会把行间的空隙铺到最近的绘制根整宽，
-      // 不加这一条，720px 版心里的选区高亮会一路铺到阅读区左右边缘（跳转高亮的
-      // outline 只溢出 4px，远在 px-8 的内边距里，裁不到）
-      className: 'mx-auto px-8 py-10 prose prose-neutral max-w-none [contain:paint]',
-      style: {
-        fontFamily: settings.fontFamily,
-        fontSize: settings.fontSize,
-        color: themeFg,
-        '--tw-prose-body': themeFg,
-        '--tw-prose-headings': themeFg,
-        '--tw-prose-bold': themeFg,
-        '--tw-prose-links': themeFg,
-        '--tw-prose-quotes': themeFg,
-      } as React.CSSProperties,
+      // 不加这一条，选区高亮会一路铺到阅读区左右边缘（跳转高亮的 outline 只溢出 4px，裁不到）
+      className: 'prose prose-sm prose-neutral wiki-lists wiki-headings max-w-none [contain:paint] [&_ul]:ps-6 [&_ol]:ps-6 [&_li]:ps-0.5 [&_li>p]:my-0 [&_li>p+p]:mt-2 [&_li>ul]:my-1 [&_li>ol]:my-1 [&_a]:text-link [&_a]:no-underline [&_a:hover]:underline',
     };
 
     if (loading) {
@@ -363,27 +354,29 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     }
 
     return (
-      <div
-        ref={scrollRef}
-        className="h-full overflow-y-auto transition-colors duration-300"
-        style={{ backgroundColor: themeBg, color: themeFg }}
-        onMouseUp={handleMouseUp}
-      >
-        {youtubeVideoId && <YouTubePlayer key={`${book.id}:${youtubeVideoId}`} videoId={youtubeVideoId} />}
-        {header ? (
-          // 有 header 时正文得多套一层（dangerouslySetInnerHTML 不能和 children 共存），
-          // 不传 header 的资料阅读器仍走原来那棵一模一样的树。
-          <article {...articleProps}>
-            <div data-article-header className="not-prose">{header}</div>
-            {/* 正文多包了一层，prose 的「首尾节点去外边距」就落不到真正的首尾段上，补回来 */}
-            <div
-              className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
-              dangerouslySetInnerHTML={bodyHtml}
-            />
-          </article>
-        ) : (
-          <article {...articleProps} dangerouslySetInnerHTML={bodyHtml} />
-        )}
+      // 外壳照总结页的 DocCardFrame（.doc-wrap > .doc > .doc-card）：页面名、元信息、视频、正文一起滚。
+      // 页头在 <article> 外面，段落编号（para:N）只数 <article> 里的块，旧进度与书角标不受影响。
+      <div ref={scrollRef} className={DOC_WRAP} onMouseUp={handleMouseUp}>
+        <div className={DOC}>
+          <div className={DOC_CARD}>
+            {title && <h1 className={DOC_H1}>{title}</h1>}
+            {meta && <div className={DOC_META}>{meta}</div>}
+            {youtubeVideoId && <YouTubePlayer key={`${book.id}:${youtubeVideoId}`} videoId={youtubeVideoId} className="mb-6" />}
+            {header ? (
+              // 有 header 时正文得多套一层（dangerouslySetInnerHTML 不能和 children 共存）
+              <article {...articleProps}>
+                <div data-article-header className="not-prose">{header}</div>
+                {/* 正文多包了一层，prose 的「首尾节点去外边距」就落不到真正的首尾段上，补回来 */}
+                <div
+                  className="[&>*:first-child]:mt-0 [&>*:last-child]:mb-0"
+                  dangerouslySetInnerHTML={bodyHtml}
+                />
+              </article>
+            ) : (
+              <article {...articleProps} dangerouslySetInnerHTML={bodyHtml} />
+            )}
+          </div>
+        </div>
 
         <style>{`
           article .article-jump-highlight {
@@ -393,7 +386,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
             outline-offset: 2px;
             transition: background-color 0.3s ease-out, outline-color 0.3s ease-out;
           }
-          /* long display math scrolls horizontally instead of widening the 720px column */
+          /* long display math scrolls horizontally instead of widening the text column */
           article .katex-display {
             overflow-x: auto;
             overflow-y: hidden;
