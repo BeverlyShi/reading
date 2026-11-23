@@ -32,13 +32,12 @@ import { ChevronLeft, ChevronRight, ExternalLink, Trash2 } from '@/components/ui
 import { toast } from 'sonner';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { ArticleReader } from '@/components/ArticleReader';
+import { DOC, DOC_CARD, DOC_H1, DOC_WRAP } from '@/components/wiki/docLayout';
 import { SelectionActionBar } from '@/components/SelectionActionBar';
 import { TranslationBubble } from '@/components/TranslationBubble';
 import { Button } from '@/components/ui/button';
 import i18n, { currentUiLanguage } from '@/i18n';
-import { ArticleSettingsSheet } from '@/components/ArticleSettingsSheet';
-import { DocHeadBar, DocHeadFocusButton, DocHeadSettingsButton, DOC_HEAD_ICON_BTN } from '@/pages/ReaderPage/components/ReaderDocHead';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { DocHeadBar, DocHeadFocusButton, DOC_HEAD_ICON_BTN } from '@/pages/ReaderPage/components/ReaderDocHead';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
@@ -155,11 +154,6 @@ export function FeedItemReaderPane({
   const loadApiKey = useTranslationStore(s => s.loadApiKey);
 
   const saveExcerpt = useSaveExcerpt();
-  const readerSettings = useSettingsStore(s => s.reader);
-  const settingsLoaded = useSettingsStore(s => s.loaded);
-  const loadSettings = useSettingsStore(s => s.load);
-  useEffect(() => { if (!settingsLoaded) void loadSettings(); }, [settingsLoaded, loadSettings]);
-  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const paneRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -171,7 +165,7 @@ export function FeedItemReaderPane({
   const { busyId, collect, collectTo, dialog, dialogOpen } = useCollectItem();
   const [collectMenuOpen, setCollectMenuOpen] = useState(false);
   // 收录菜单、放进主题弹窗开着时，方向键和空格是给它们用的：不翻篇，也不滚正文
-  const shortcutsBlocked = collectMenuOpen || dialogOpen || settingsOpen;
+  const shortcutsBlocked = collectMenuOpen || dialogOpen;
   const savedLabel = useSavedTopicLabel();
 
   // 打开即已看：不留痕的动作里只有这一个写库（红点靠它消）。
@@ -411,7 +405,6 @@ export function FeedItemReaderPane({
             >
               <Trash2 className="size-3" />
             </Button>
-            {bodyHtml && <DocHeadSettingsButton onClick={() => setSettingsOpen(true)} />}
             {focus && <DocHeadFocusButton focused={focus.focused} onToggle={focus.onToggle} />}
           </>
         )}
@@ -428,8 +421,8 @@ export function FeedItemReaderPane({
             key={item.id}
             book={book}
             html={bodyHtml}
+            title={item.title}
             header={audioUrl ? <FeedAudioPlayer key={audioUrl} src={audioUrl} /> : undefined}
-            settings={readerSettings}
             onProgress={handleProgress}
             onSelect={handleSelected}
           />
@@ -460,9 +453,10 @@ export function FeedItemReaderPane({
           />
         </div>
       ) : (
-        // 没正文的两种状态：版心与 ArticleReader 同宽（720px + 40/32 内边距），只放摘要与去浏览器看
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full px-8 py-10">
+        // 没正文的两种状态：外壳与 ArticleReader 同一张页面（页面名 + 摘要与去浏览器看）
+        <div className="min-h-0 flex-1">
+          <div className={DOC_WRAP}><div className={DOC}><div className={DOC_CARD}>
+            <h1 className={DOC_H1}>{item.title}</h1>
             {fetchingContent ? (
               <p className="text-ui text-muted-foreground" role="status">{t('reader.fetchingContent')}</p>
             ) : (
@@ -477,12 +471,11 @@ export function FeedItemReaderPane({
                 )}
               </>
             )}
-          </div>
+          </div></div></div>
         </div>
       )}
     </div>
     {dialog}
-    <ArticleSettingsSheet open={settingsOpen} onOpenChange={setSettingsOpen} />
     </>
   );
 }

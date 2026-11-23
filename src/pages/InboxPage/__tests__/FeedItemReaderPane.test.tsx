@@ -28,15 +28,6 @@ vi.mock('@/platform', async importOriginal => ({
   openUrl: vi.fn(),
 }));
 vi.mock('@/components/ArticleReader', () => ({ ArticleReader: () => null }));
-// 阅读设置走 settingsStore → bookService（连带 pdf 解析，jsdom 没有 DOMMatrix）：桩成默认设置
-vi.mock('@/stores/settingsStore', () => ({
-  useSettingsStore: (selector: (s: unknown) => unknown) => selector({
-    reader: { fontFamily: 'serif', fontSize: 18 }, loaded: true, load: async () => {}, update: async () => {},
-  }),
-}));
-vi.mock('@/components/ArticleSettingsSheet', () => ({
-  ArticleSettingsSheet: ({ open }: { open: boolean }) => (open ? <div>阅读设置面板</div> : null),
-}));
 // 操作条用真的：点它不关工具栏靠的是它自己的 stopPropagation，桩掉就测了个寂寞
 vi.mock('@/components/TranslationBubble', () => ({ TranslationBubble: () => null }));
 vi.mock('@/services/translationService', () => ({ translate: vi.fn() }));
@@ -217,7 +208,7 @@ describe('正文面板的删除', () => {
 });
 
 describe('文档头（与资料阅读器同一只）', () => {
-  it('一行文档头：源名 · 发布时间 · 时长；正文里不再写标题；右侧删除 + 阅读设置，没有 ⤢（整页阅读不给专注）', () => {
+  it('一行文档头：源名 · 发布时间 · 时长；正文里不再写标题；右侧只有删除：没有阅读设置（正文是页面，字体跟页面走），也没有 ⤢（整页阅读不给专注）', () => {
     state.items = [item({ contentHtml: '<p>正文</p>', publishedAt: new Date(2026, 9, 10, 6, 48).getTime() })];
     renderPane();
     const head = document.querySelector<HTMLElement>('[data-reader-doc-head]')!;
@@ -226,8 +217,7 @@ describe('文档头（与资料阅读器同一只）', () => {
     expect(screen.getAllByText('一篇文章')).toHaveLength(1);
     const tools = within(head).getByRole('toolbar', { name: '阅读工具' });
     expect(within(tools).getByRole('button', { name: '删除' })).toBeInTheDocument();
-    fireEvent.click(within(tools).getByRole('button', { name: '阅读设置' }));
-    expect(screen.getByText('阅读设置面板')).toBeInTheDocument();
+    expect(within(tools).queryByRole('button', { name: '阅读设置' })).not.toBeInTheDocument();
     expect(within(tools).queryByRole('button', { name: '整屏阅读' })).not.toBeInTheDocument();
   });
 

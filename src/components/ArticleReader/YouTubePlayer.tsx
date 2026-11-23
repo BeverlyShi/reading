@@ -24,7 +24,11 @@ import { Progress } from '@/components/ui/progress';
  * 交给自己的 <video> 放（嵌入被「请登录证明你不是机器人」拦住、或上传者禁止外站播放时用）。
  * 用户选过哪种，下次照用。
  */
-export function YouTubePlayer({ videoId }: { videoId: string }) {
+export function YouTubePlayer({ videoId, className }: {
+  videoId: string;
+  /** 外层留白：缺省是老版心（720 居中、上 32）；装在页面卡片里的给自己的 */
+  className?: string;
+}) {
   const { t } = useTranslation('reader');
   const desktop = isTauri();
   const [mode, setMode] = useState<YouTubePlayerMode>(() => (desktop ? getYouTubePlayerMode() : 'embed'));
@@ -56,7 +60,7 @@ export function YouTubePlayer({ videoId }: { videoId: string }) {
   );
 
   return (
-    <section aria-label={t('youtube.sectionLabel')} className="mx-auto max-w-[720px] px-8 pt-8">
+    <section aria-label={t('youtube.sectionLabel')} className={className ?? 'mx-auto max-w-[720px] px-8 pt-8'}>
       {mode === 'native' ? (
         <NativePlayer
           videoId={videoId}

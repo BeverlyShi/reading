@@ -10,18 +10,22 @@
 - **主题工作区的「原文」标签**（article / pdf / epub；转写稿仍是原文卡片）。
 - **主题页的专注态 = 整屏阅读**：同一个原文标签独占工作区，阅读器不重挂，只是外壳换了（见 state-navigation「主题工作区 · 专注态」）。
 - **原文阅读壳 `ReaderFocusPage`**（App 的 `reader` 路由）：主题工作区接不住的原文——未归类、转写稿、窄屏（<1024 没有标签页）。长相同主题页（2026-10-10 阅读页统一）：打开是普通态——面包屑「工作台 / 资料」（从主题进来是「主题 / 主题名」）、宽屏一个书名标签（`SingleTabStrip`，✕ = 回来时那一屏；窄屏没标签，书名接在面包屑末尾、另有返回钮）；文档头 ⤢ 进专注（`appTopBarStore.readerFocus`：藏标签、面包屑接「/ 书名 ⤢ Esc 退出」），⤢ / Esc 退出专注。侧栏任何状态下都不自动折。顶栏右侧只留「···」（放进主题 / 复制 ID / 删除资料）。转写稿在这里走 `TranscriptReaderPage`。
-- **订阅正文 `FeedItemReaderPane`** 用同一只文档头外壳（`ReaderDocHead.tsx` 导出的 `DocHeadBar` / `DocHeadSettingsButton` / `DocHeadFocusButton`）：左「源名 · 发布时间 · N 分钟」+ 收录分裂按钮（实心主色）/ 已收录到 X，右删除 · 阅读设置 · ⤢（只在速递标签里）；不套卡片、正文里不写标题；字体字号读同一份 `settingsStore.reader`（设置面板 `ArticleSettingsSheet`）。
+- **订阅正文 `FeedItemReaderPane`** 用同一只文档头外壳（`ReaderDocHead.tsx` 导出的 `DocHeadBar` / `DocHeadSettingsButton` / `DocHeadFocusButton`）：左「源名 · 发布时间 · N 分钟」+ 收录分裂按钮（实心主色）/ 已收录到 X，右删除 · ⤢（只在速递标签里）；正文与资料里的文章同一张页面（页面名 + 正文，见下「文章 = 页面」），没有阅读设置。
 
 `ReaderEmbedded = { focused?, onToggleFocus, topicRel?, onOpenTopic? }`：`focused` 是不是正处于专注态，`onToggleFocus` 是文档头 ⤢ 的进 / 出。
 
 - **一行文档头 `ReaderDocHead`**：钉在正文滚动容器上方（三种格式一样，不随正文滚走），**不写书名**（标签条 / 面包屑上已有）。
   左「作者 · 格式 · 所在主题」+ 主题 chip：最多两枚（`TOPIC_CHIP_LIMIT`），当前主题包含这本书时排第一、实底（`aria-current`），
   其余收进「…」开放进主题弹窗；不写「N 个主题」计数。书不在当前主题里给「放进「主题」」（setBooksTopics，toast 可撤销）；
-  没有当前主题又未归类时写「未归类」+「放进主题」。右三枚纯图标：目录（仅 EPUB）、阅读设置（EPUB / 文章）、⤢（专注态里按下态）。
+  没有当前主题又未归类时写「未归类」+「放进主题」。右三枚纯图标：目录（仅 EPUB）、阅读设置（仅 EPUB）、⤢（专注态里按下态）。
   旧的顶部工具行 `EmbeddedToolbar` 与 PDF 的 `header` 插槽已删；文章的 `header` 插槽只剩收件箱条目在用。
 - **不沉浸**：`useReaderChrome({ immersiveEnabled: false })`，`immersive` 恒为 false。全局 `appTopBarStore.immersive` 已删；`readerFocus` 只记原文阅读壳的专注态（顶栏据此画面包屑）。全局侧栏任何页面都不自动折起，开合只听用户（折叠钮 / ⌘B）。
 - **Esc 链**（`useKeyboardShortcuts` 的嵌入分支，window 捕获阶段）：关选区条 / 气泡 → 关目录 → 专注态时退出专注（`onExitFocus`）；用掉了就截断传播，承载页的 Esc（关标签）收不到；都没有就放行。键盘翻页只在 `active` 为真时生效。
-- **设置面板**：EPUB 的 `EpubSettingsSheet`、文章的 Sheet 都是受控、没有自己的触发器，文档头的「阅读设置」开；目录与设置互斥。EPUB 目录浮层 `TocPanel contained` 落在阅读区容器内。
+- **文章 = 页面**（2026-11-23）：`ArticleReader` 外壳照总结页的 `DocCardFrame`（`components/wiki/docLayout.ts` 的 DOC_WRAP / DOC / DOC_CARD），
+  页面名 `DOC_H1` + 元信息 `DOC_META`（作者、原链接 chip，系统浏览器打开）+ YouTube 播放器 + 正文；正文排版同 WikiEditor（`prose-sm wiki-lists wiki-headings`，链接 `--link` 蓝）。
+  没有字体 / 字号设置、没有进度胶囊（进度照记照恢复，只是不显示）。页头在 `<article>` 外，`para:N` 编号不变，书角标、摘录位置、复制带出处照旧。
+  底子仍是 `content_raw`，不读 wiki 里的 `.md` 快照（快照只在导入时写一次、不同步，段落也对不上 `para:N`）。
+- **设置面板**：只剩 EPUB 的 `EpubSettingsSheet`，受控、没有自己的触发器，右上角「阅读设置」开；目录与设置互斥。EPUB 目录浮层 `TocPanel contained` 落在阅读区容器内。
 - **进入阅读的副作用**：`enterReading(bookId)`。App 的 `openBookFromSidebar` 在导航前调；阅读器挂上后 `useEnterReadingOnce` 再补一次（同一实例同一本书不重复）。
 
 **进度**：没有「当前书」单例，所有实例读写同一份 `bookStore.saveProgress`，打开时从 `book.progress` 恢复。两条防抖落库（EPUB 的 `useSaveProgress`、PDF / 文章的 `useNonEpubProgress`，均 2s）**卸载时若还有没到期的那一笔就立刻写**。进出专注态不重挂阅读器，所以不再需要「先 flush 再走」。`saveProgress` 同步先改内存、`loadBooks` 整份重读前先等没写完的进度落定（写失败也不挡读），否则重读可能读到旧进度并盖回内存。

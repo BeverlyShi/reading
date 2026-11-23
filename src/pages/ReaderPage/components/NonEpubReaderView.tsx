@@ -1,49 +1,61 @@
 import { useTranslation } from 'react-i18next';
-import { Sheet, SheetContent } from '@/components/ui/sheet';
-import { SettingsContent } from '@/components/SettingsContent';
 import { PlainTextReader } from '@/components/PlainTextReader';
 import { PdfReader } from '@/components/PdfReader';
 import { ArticleReader } from '@/components/ArticleReader';
+import { ExternalLink } from '@/components/ui/icons';
+import { CHIP_LINK } from '@/components/wiki/docLayout';
+import { openUrl } from '@/platform';
+import type { Book } from '@/types/book';
 import { SelectionOverlay } from './SelectionOverlay';
-import { ReaderCornerTools } from './ReaderDocHead';
 import type { ReaderViewProps } from '../viewTypes';
 
+/** 原链接显示成站点名（去掉 www.）；解析不了就原样 */
+function siteLabel(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+/** 文章页头的元信息行：作者 + 原链接（点开用系统浏览器），照总结页的 DOC_META 摆法 */
+function ArticleMeta({ book }: { book: Book }) {
+  const { t } = useTranslation('reader');
+  const sourceUrl = book.sourceUrl;
+  if (!book.author && !sourceUrl) return null;
+  return (
+    <>
+      {book.author && <span className="text-meta text-muted-foreground">{book.author}</span>}
+      {sourceUrl && (
+        <button
+          type="button"
+          title={sourceUrl}
+          aria-label={t('article.openSource')}
+          className={CHIP_LINK}
+          onClick={() => { void openUrl(sourceUrl).catch(() => {}); }}
+        >
+          <ExternalLink aria-hidden="true" className="size-2.5" />
+          <span className="truncate">{siteLabel(sourceUrl)}</span>
+        </button>
+      )}
+    </>
+  );
+}
+
 /**
- * PDF / 文章 / 纯文本分支。没有文档头；文章的设置面板受控渲染在这儿，入口是正文右上角浮着的「阅读设置」
- * （ReaderCornerTools，不随正文滚走）。PDF / 纯文本没有设置、没有目录，右上角什么也不出。
+ * PDF / 文章 / 纯文本分支。没有文档头。
+ * 文章打开就是一张页面：页面名 + 元信息 + 正文，排版与总结页一致，没有字体设置与进度胶囊（进度照记，只是不显示）。
+ * PDF 保留页码 / 进度胶囊。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
   const { t } = useTranslation('reader');
   const { book } = vm;
 
-  /* 文章的字体 / 字号设置：受控，由文档头的「阅读设置」打开 */
-  const articleSettings = book.format === 'article' && (
-    <Sheet open={vm.settingsOpen} onOpenChange={vm.setSettingsOpen}>
-      <SheetContent>
-        <SettingsContent
-          fontFamily={vm.readerSettings.fontFamily}
-          fontSize={vm.readerSettings.fontSize}
-          apiKeyDraft={vm.apiKeyDraft}
-          proxyTokenDraft={vm.proxyTokenDraft}
-          onFontFamily={f => vm.updateSettings({ fontFamily: f })}
-          onFontSize={s => vm.updateSettings({ fontSize: s })}
-          onApiKeyDraft={vm.setApiKeyDraft}
-          onSaveApiKey={vm.handleSaveApiKey}
-          onProxyTokenDraft={vm.setProxyTokenDraft}
-          onSaveProxyToken={vm.handleSaveProxyToken}
-        />
-      </SheetContent>
-    </Sheet>
-  );
-
   return (
     // 阅读栏：尺寸一律撑满父容器
     <div className="flex flex-col h-full bg-background text-foreground">
-      {articleSettings || null}
-
       {/* ── Content area ───────────────────────────────────────────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
-        <ReaderCornerTools onOpenSettings={book.format === 'article' ? () => vm.setSettingsOpen(true) : undefined} />
         <div className="min-w-0 overflow-hidden relative flex-1">
           {book.format === 'pdf' && (
             <PdfReader
@@ -57,7 +69,8 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
             <ArticleReader
               ref={vm.nonEpubReaderRef}
               book={book}
-              settings={vm.readerSettings}
+              title={book.title}
+              meta={<ArticleMeta book={book} />}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
             />
@@ -66,20 +79,21 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
             <PlainTextReader book={book} />
           )}
 
-          {/* Progress pill */}
-          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
-            <div className="rounded-full px-4 py-1.5 text-center bg-background/80 backdrop-blur-sm border border-border-soft shadow-sm">
-              {book.format === 'pdf' && vm.nonEpubCurPage > 0 && (
-                <p className="text-meta truncate max-w-[16rem] leading-none text-fg-2">
-
-                  {t('pdf.pageN', { page: vm.nonEpubCurPage })}
+          {/* Progress pill：只给 PDF / 纯文本，文章是页面不出 */}
+          {book.format !== 'article' && (
+            <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-10 pointer-events-none">
+              <div className="rounded-full px-4 py-1.5 text-center bg-background/80 backdrop-blur-sm border border-border-soft shadow-sm">
+                {book.format === 'pdf' && vm.nonEpubCurPage > 0 && (
+                  <p className="text-meta truncate max-w-[16rem] leading-none text-fg-2">
+                    {t('pdf.pageN', { page: vm.nonEpubCurPage })}
+                  </p>
+                )}
+                <p className="text-meta tabular-nums leading-none mt-0.5 text-muted-foreground">
+                  {vm.nonEpubProgress > 0 ? `${vm.nonEpubProgress}%` : '--'}
                 </p>
-              )}
-              <p className="text-meta tabular-nums leading-none mt-0.5 text-muted-foreground">
-                {vm.nonEpubProgress > 0 ? `${vm.nonEpubProgress}%` : '--'}
-              </p>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Selection action bar + Translation bubble */}
           <SelectionOverlay vm={vm} sizeRef={vm.contentAreaRef} />

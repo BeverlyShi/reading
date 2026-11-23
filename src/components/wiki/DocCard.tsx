@@ -19,14 +19,8 @@ import { useBookStore } from '@/stores/bookStore';
 import { Button } from '@/components/ui/button';
 import { BookInfoBar } from '@/components/materials/BookInfoBar';
 import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
+import { DOC_WRAP, DOC, DOC_CARD, CHIP_LINK } from './docLayout';
 
-/** .doc-wrap：滚动容器。标签条到页面标题的留白 = 这里的顶 12 + DOC_CARD 的顶 14 = 26（2026-11-04 从 52 减半） */
-export const DOC_WRAP = 'h-full min-h-0 overflow-y-auto bg-background px-7 pt-3 pb-[110px]';
-/** .doc */
-/** 正文列不封顶：跟着可用宽度走，两侧只留 DOC_WRAP / DOC_CARD 的内边距（2026-10-19 拍板） */
-export const DOC = 'mx-auto w-full';
-/** .doc-card：只留版心内边距，不带外框 */
-export const DOC_CARD = 'min-w-0 px-9 pt-3.5 pb-10';
 /**
  * 卡片左边并排一列目录：目录贴着内容区左边（-ml-4 让它和第一个标签的左边对齐），展开 148 宽、收起成小横线 28 宽；
  * 卡片占满剩下的宽度（版心不封顶）。展开时目录到正文只留 30（不加栏间距，卡片左内边距从 36 收到 30，见 OUTLINE_OPEN_CARD）。
@@ -43,17 +37,8 @@ export const OUTLINE_ASIDE = 'sticky top-0 z-20 -ml-4 min-w-0 pt-3.5';
 export const OUTLINE_FLOAT_BELOW = 720;
 /** 放批注的版心：版心已不封顶，留着这个名字给批注态的调用方，不再额外放宽 */
 export const DOC_WIDE = 'max-w-none';
-/** .doc h1：页面名是整页最大的字，比正文一级标题（18，见 App.css .wiki-headings）大一档 */
-// design-token-exception: 页面名 22，正文标题三级之上
-export const DOC_H1 = 'mb-2.5 text-[22px] leading-[1.35] font-semibold break-words';
-/** .doc .meta */
-export const DOC_META = 'mb-5 flex flex-wrap items-center gap-1.5';
-/** .chip */
-export const CHIP = 'inline-flex h-[22px] max-w-[240px] shrink-0 items-center gap-[5px] rounded-full bg-muted px-2 text-meta whitespace-nowrap text-fg-2';
-/** .chip.link */
-export const CHIP_LINK = cn(CHIP, 'cursor-pointer hover:bg-foreground/8 hover:text-foreground');
-/** .chip.brand */
-export const CHIP_BRAND = cn(CHIP, 'bg-primary/10 text-primary');
+
+export { DOC_WRAP, DOC, DOC_CARD, DOC_H1, DOC_META, CHIP, CHIP_LINK, CHIP_BRAND } from './docLayout';
 
 /** 工作区里「原文」标签的哨兵 rel：`book:<id>`（阅读器正文标签同一套写法） */
 export const BOOK_TAB_PREFIX = 'book:';
