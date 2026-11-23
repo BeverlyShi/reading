@@ -7,10 +7,12 @@
  * 「跟着播放滚动」默认开，播放中用户自己滚动就关掉，底部浮出「回到正在播放的位置」。
  * 划选文字出阅读器统一的选中工具条（复制带出处角标 · AI 伴读 · 摘录）；出处位置用时间 `t:<ms>`（红线②：不套 CFI）。
  * 进度用播放时间持久化。
+ * YouTube 资料（sourceUrl 是 YouTube）播在线视频流（主进程 yt-dlp 取直链，见 YouTubeStream）：不算波形、不下载；
+ * 地址约 6 小时过期，放着放着断了就重取一次、接着原来的时间。为转写下到本地的音频只给转写用，播放照旧走在线流。
  */
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
-import { convertFileSrc, invoke } from '@/platform';
+import { convertFileSrc, invoke, openUrl } from '@/platform';
 import { ArrowDown, CalendarDays, Clock, File, Link2, TriangleAlert } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
@@ -22,6 +24,7 @@ import { isTauri } from '@/services/env';
 import { getExtension, getFileName } from '@/services/fileService';
 import { translate } from '@/services/translationService';
 import { getContentRawText } from '@/services/contentRawService';
+import { canonicalYouTubeUrl, youTubeVideoIdOf } from '@/services/youtube';
 import { TIME_CFI_PREFIX } from '@/services/transcriptIndexService';
 import { sourceHost } from '@/services/library/materialsFilter';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
@@ -47,6 +50,7 @@ import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { MediaPlayer, PLAYBACK_RATES, type MediaEvents } from '@/components/transcript/MediaPlayer';
 import { useWaveformPeaks } from '@/components/transcript/useWaveformPeaks';
 import { DOC_H1 } from '@/components/wiki/DocCard';
+import { useYouTubeStream, YouTubeStreamStatus } from '@/components/ArticleReader/YouTubeStream';
 import type { MediaTruncation } from '@reading/core/transcribe';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
@@ -54,6 +58,8 @@ const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 const FOLLOW_THROTTLE_MS = 600;
 /** 半截文件最多跳到真实音频结尾前这么多毫秒：跳到数据之外播放器会直接报错 */
 const TRUNCATED_SEEK_MARGIN_MS = 500;
+/** YouTube 流报错后重取地址的最小间隔：重取来的地址还是放不了就不再重取，报放不了 */
+const YOUTUBE_REFRESH_GAP_MS = 60_000;
 
 /** 说话人编号 → 展示名（BEV-250 diarization）。0 基转 1 基，更符合人类阅读。 */
 function speakerLabel(id: number): string {
@@ -359,15 +365,21 @@ export function TranscriptReaderPage({
   const lastFollowRef = useRef(0);
   const curSegRef = useRef(-1);
   curSegRef.current = curSeg;
+  const currentMsRef = useRef(0);
+  currentMsRef.current = currentMs;
   const playingRef = useRef(false);
   playingRef.current = playing;
 
-  const isVideo = book?.mediaPath ? VIDEO_EXTS.includes(getExtension(book.mediaPath).toLowerCase()) : false;
+  const youTubeId = book ? youTubeVideoIdOf(book) : null;
+  // YouTube 播在线流（桌面版才取得到）；本地下的音频只给转写用
+  const youTube = useYouTubeStream(youTubeId && isTauri() ? youTubeId : null);
+  const localMediaPath = youTubeId ? undefined : book?.mediaPath;
+  const isVideo = youTubeId ? true : localMediaPath ? VIDEO_EXTS.includes(getExtension(localMediaPath).toLowerCase()) : false;
   // ⑤ asset 作用域已收窄为空：播放前先对这一个文件动态授权，授权后再生成可播 URL
   const [mediaUrl, setMediaUrl] = useState('');
   useEffect(() => {
     let cancelled = false;
-    const path = book?.mediaPath;
+    const path = localMediaPath;
     setMediaError(false);
     setFileMissing(false);
     setTruncation(null);
@@ -388,10 +400,15 @@ export function TranscriptReaderPage({
       if (!cancelled) setMediaUrl(convertFileSrc(path));
     })();
     return () => { cancelled = true; };
-  }, [book?.mediaPath]);
+  }, [localMediaPath]);
+  const playUrl = youTubeId ? (youTube.state.kind === 'ready' ? youTube.state.url : '') : mediaUrl;
+  // 事件回调里要读最新的那份
+  const youTubeRef = useRef({ id: youTubeId, stream: youTube, lastRefreshAt: 0 });
+  youTubeRef.current.id = youTubeId;
+  youTubeRef.current.stream = youTube;
 
   // 播客音频还没下到本地（导入时的下载失败了 / 重启过）：打开就补下
-  const needsDownload = !!book && book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
+  const needsDownload = !!book && !youTubeId && book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
   // 补下发起之前的那一帧也算「下载中」，下载失败后才落到「源文件不可用」
   const [downloadKicked, setDownloadKicked] = useState(false);
   useEffect(() => {
@@ -556,7 +573,18 @@ export function TranscriptReaderPage({
     },
     onPlay: () => setPlaying(true),
     onPause: () => setPlaying(false),
-    onError: () => setMediaError(true),
+    onError: () => {
+      const yt = youTubeRef.current;
+      if (!yt.id) { setMediaError(true); return; }
+      setPlaying(false);
+      // 流地址过期 / 换了网络：重取一次，接着放到的地方（loadedmetadata 时跳过去）
+      const now = Date.now();
+      if (now - yt.lastRefreshAt < YOUTUBE_REFRESH_GAP_MS) { yt.stream.fail('playback'); return; }
+      yt.lastRefreshAt = now;
+      const at = Math.max(mediaRef.current ? mediaRef.current.currentTime * 1000 : 0, currentMsRef.current);
+      if (at > 0) pendingSeekRef.current = at;
+      yt.stream.refresh();
+    },
     // rate 只在 loadedmetadata 时读一次（换源时恢复速度），不必让事件对象跟着变
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [applyTime, bookId, saveProgress]);
@@ -583,18 +611,36 @@ export function TranscriptReaderPage({
       : fileName && fileName.replace(/\.[^.]+$/, '') !== book.title ? fileName : null
     : null;
 
-  const unavailable = downloading || (needsDownload && !downloadKicked) ? (
+  const watchUrl = youTubeId ? canonicalYouTubeUrl(youTubeId) : '';
+  const youTubeUnavailable = youTubeId && isTauri() && youTube.state.kind !== 'ready' ? (
+    <YouTubeStreamStatus
+      stream={youTube}
+      frameClassName="aspect-video w-full rounded-md bg-hover"
+      onDecline={() => youTube.fail('login-needed')}
+      openOnYouTube={(
+        <a
+          href={watchUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline"
+          onClick={event => { event.preventDefault(); void openUrl(watchUrl).catch(() => {}); }}
+        >{t('youtube.openOnYouTubeStandalone')}</a>
+      )}
+    />
+  ) : null;
+
+  const unavailable = youTubeUnavailable ?? (downloading || (needsDownload && !downloadKicked) ? (
     <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">
       {t('transcript.downloading')}
     </div>
-  ) : book?.mediaPath && isTauri() && !mediaUrl && !mediaError ? (
+  ) : localMediaPath && isTauri() && !mediaUrl && !mediaError ? (
     <div className="h-12" />
-  ) : mediaError || !mediaUrl ? (
+  ) : mediaError || !playUrl ? (
     <div className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
       <TriangleAlert className="size-3 shrink-0" />
-      {fileMissing || !mediaUrl ? t('transcript.mediaMissing') : t('transcript.mediaUnplayable')}
+      {fileMissing || !playUrl ? t('transcript.mediaMissing') : t('transcript.mediaUnplayable')}
     </div>
-  ) : undefined;
+  ) : undefined);
 
   const truncatedNotice = truncation ? (
     <div data-truncated-notice="" className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
@@ -634,7 +680,7 @@ export function TranscriptReaderPage({
           {intro && <TranscriptIntro text={intro} onSeek={seekTo} />}
 
           <MediaPlayer
-            src={mediaUrl}
+            src={playUrl}
             isVideo={isVideo}
             mediaRef={setMediaEl}
             events={events}
@@ -673,7 +719,7 @@ export function TranscriptReaderPage({
                     className="data-checked:bg-foreground"
                   />
                 </label>
-                {book && <TranscribeButton book={book} />}
+                {book && <TranscribeButton book={book} knownDurationMs={durationMs || null} />}
                 </div>
               )}
             </div>
@@ -706,7 +752,7 @@ export function TranscriptReaderPage({
               ) : (
                 <div className="flex flex-col items-center gap-3 py-12 text-center">
                   <div className="text-xs text-muted-foreground">{t('transcript.empty')}</div>
-                  {book && <TranscribeButton book={book} variant="primary" />}
+                  {book && <TranscribeButton book={book} variant="primary" knownDurationMs={durationMs || null} />}
                 </div>
               )
             ) : (

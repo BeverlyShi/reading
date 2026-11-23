@@ -1,6 +1,7 @@
 /**
  * TranscriptReaderPage.test.tsx — 音视频原文页能在 jsdom 里验的部分：页头元信息与 AI 转写小标、简介时间点、
- * 按说话人分段、点句跳播（currentTime 被设、play 被调）、播放器收起成迷你播放条、播客下载中状态。
+ * 按说话人分段、点句跳播（currentTime 被设、play 被调）、播放器收起成迷你播放条、播客下载中状态；
+ * YouTube 资料播在线流（不下载、不读本地音频）、流地址放不了时重取一次并接着原来的时间。
  * 波形解码、跟随滚动、sticky 贴顶在 jsdom 里测不了。
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -33,6 +34,8 @@ vi.mock('@/services/env', () => ({ isTauri: () => state.tauri }));
 vi.mock('@/platform', () => ({
   invoke: vi.fn(async () => ({ mtimeMs: null })),
   convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
+  openUrl: vi.fn(async () => {}),
+  listen: vi.fn(async () => () => {}),
 }));
 vi.mock('@/services/contentRawService', () => ({ getContentRawText: async () => state.intro }));
 vi.mock('@/services/transcriptReadService', async orig => ({
@@ -227,6 +230,70 @@ describe('音视频原文页', () => {
       const { audio } = await renderWithAudio();
       fireEvent.error(audio);
       expect(await screen.findByText(/被移动或删除/)).toBeTruthy();
+    });
+  });
+
+  describe('YouTube 资料', () => {
+    const STREAM = 'https://rr1---sn-x.googlevideo.com/videoplayback?expire=1795209599&itag=18';
+    const STREAM2 = 'https://rr2---sn-x.googlevideo.com/videoplayback?expire=1795230000&itag=18';
+
+    beforeEach(() => {
+      state.book = {
+        id: 'b1', filePath: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', title: '一个视频', author: '某频道', language: '',
+        format: 'transcript', createdAt: 1, transcriptReady: true,
+        sourceUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        // 为转写下过的音频：播放不用它
+        mediaPath: '/cache/yt/audio.m4a',
+      };
+      const urls = [STREAM, STREAM2];
+      vi.mocked(invoke).mockClear();
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'youtube_stream_tool_ready') return true;
+        if (cmd === 'youtube_stream_resolve') return { ok: true, url: urls.shift() ?? STREAM2, quality: '360p', expiresAt: 0, usedLogin: false };
+        return { mtimeMs: null };
+      });
+    });
+
+    it('播在线视频流：页头写「视频」，不补下载、不放行本地音频', async () => {
+      const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe(STREAM));
+      expect(container.querySelector('[data-transcript-meta]')!.textContent).toContain('视频');
+      expect(container.querySelector('[data-transcript-meta]')!.textContent).toContain('某频道');
+      expect(state.downloadMedia).not.toHaveBeenCalled();
+      expect(vi.mocked(invoke).mock.calls.map(c => c[0])).not.toContain('allow_media_file');
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith('youtube_stream_resolve', { videoId: 'dQw4w9WgXcQ', allowChromeLogin: false });
+    });
+
+    it('流地址放不了（过期）：跳过缓存重取一次，接着原来的时间', async () => {
+      const { container } = render(<TranscriptReaderPage bookId="b1" />);
+      await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe(STREAM));
+      const video = container.querySelector('video')!;
+      Object.defineProperty(video, 'duration', { configurable: true, value: 600 });
+      fireEvent.loadedMetadata(video);
+      video.currentTime = 123;
+      fireEvent.timeUpdate(video);
+      fireEvent.error(video);
+      await waitFor(() => expect(container.querySelector('video')?.getAttribute('src')).toBe(STREAM2));
+      expect(vi.mocked(invoke)).toHaveBeenCalledWith('youtube_stream_resolve', { videoId: 'dQw4w9WgXcQ', allowChromeLogin: false, fresh: true });
+      const next = container.querySelector('video')!;
+      Object.defineProperty(next, 'duration', { configurable: true, value: 600 });
+      fireEvent.loadedMetadata(next);
+      expect(next.currentTime).toBe(123);
+      // 重取来的地址马上又放不了：不再重取，报放不了、给重试
+      fireEvent.error(next);
+      expect(await screen.findByText('视频加载失败，可能是地址过期了，点重试。')).toBeTruthy();
+    });
+
+    it('要求登录：播放器那块问要不要借 Chrome 登录', async () => {
+      vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+        if (cmd === 'youtube_stream_tool_ready') return true;
+        if (cmd === 'youtube_stream_resolve') return { ok: false, code: 'login-needed' };
+        return { mtimeMs: null };
+      });
+      render(<TranscriptReaderPage bookId="b1" />);
+      expect(await screen.findByRole('button', { name: '借用 Chrome 登录播放' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '取消' }));
+      expect(await screen.findByText('YouTube 要求登录才能播放。')).toBeTruthy();
     });
   });
 });

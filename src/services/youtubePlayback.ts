@@ -61,8 +61,9 @@ export function grantChromeLoginConsent(): void {
   write(CHROME_LOGIN_KEY, 'granted');
 }
 
-export function resolveYouTubeStream(videoId: string, allowChromeLogin: boolean): Promise<YouTubeStreamResult> {
-  return invoke<YouTubeStreamResult>('youtube_stream_resolve', { videoId, allowChromeLogin });
+/** fresh：手上的地址放不了了（约 6 小时过期 / 换了网络），跳过主进程的缓存重新取 */
+export function resolveYouTubeStream(videoId: string, allowChromeLogin: boolean, fresh = false): Promise<YouTubeStreamResult> {
+  return invoke<YouTubeStreamResult>('youtube_stream_resolve', { videoId, allowChromeLogin, ...(fresh ? { fresh: true } : {}) });
 }
 
 /** 播放组件（yt-dlp）装好没有：没装的话第一次要先下载，加载文案不同 */

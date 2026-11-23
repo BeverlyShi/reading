@@ -1,23 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { invoke, openUrl } from '@/platform';
 import { useTranslation } from 'react-i18next';
 import { isTauri } from '@/services/env';
 import { checkYouTubeEmbeddable } from '@/services/youtubeEmbed';
-import {
-  getYouTubePlayerMode,
-  grantChromeLoginConsent,
-  hasChromeLoginConsent,
-  isYouTubeToolReady,
-  resolveYouTubeStream,
-  setYouTubePlayerMode,
-  watchYouTubeToolProgress,
-  type YouTubePlayerMode,
-  type YouTubeToolProgress,
-  type YouTubeStreamFailure,
-} from '@/services/youtubePlayback';
+import { getYouTubePlayerMode, setYouTubePlayerMode, type YouTubePlayerMode } from '@/services/youtubePlayback';
 import { LoadingVeil } from '@/components/LoadingVeil';
-import { Button } from '@/components/ui/button';
-import { Progress } from '@/components/ui/progress';
+import { useYouTubeStream, YouTubeStreamStatus } from './YouTubeStream';
 
 /**
  * YouTube 视频：默认用 YouTube 嵌入播放器；桌面版另有「在 app 里播放」——主进程用 yt-dlp 取视频直链，
@@ -156,116 +144,35 @@ function EmbedPlayer({ videoId, openOnYouTube, playInApp }: {
   );
 }
 
-type NativeState =
-  | { kind: 'loading'; firstRun: boolean }
-  | { kind: 'consent' }
-  | { kind: 'ready'; url: string; quality: string | null }
-  | { kind: 'error'; code: YouTubeStreamFailure | 'playback' };
-
 function NativePlayer({ videoId, openOnYouTube, onUseEmbed }: {
   videoId: string;
   openOnYouTube: ReactNode;
   onUseEmbed: () => void;
 }) {
   const { t } = useTranslation('reader');
-  const [state, setState] = useState<NativeState>({ kind: 'loading', firstRun: false });
-  const [attempt, setAttempt] = useState(0);
-  const [progress, setProgress] = useState<YouTubeToolProgress | null>(null);
-  const firstRun = state.kind === 'loading' && state.firstRun;
-
-  // 第一次装播放组件：听主进程推的进度
-  useEffect(() => {
-    if (!firstRun) return;
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    void watchYouTubeToolProgress(p => { if (!cancelled) setProgress(p); }).then(fn => {
-      if (cancelled) fn();
-      else unlisten = fn;
-    });
-    return () => {
-      cancelled = true;
-      unlisten?.();
-    };
-  }, [firstRun]);
-
-  useEffect(() => {
-    let cancelled = false;
-    setState({ kind: 'loading', firstRun: false });
-    void (async () => {
-      const ready = await isYouTubeToolReady();
-      if (cancelled) return;
-      if (!ready) setState({ kind: 'loading', firstRun: true });
-      let result;
-      try {
-        result = await resolveYouTubeStream(videoId, hasChromeLoginConsent());
-      } catch {
-        result = { ok: false as const, code: 'failed' as const };
-      }
-      if (cancelled) return;
-      if (result.ok) setState({ kind: 'ready', url: result.url, quality: result.quality });
-      else if (result.code === 'login-needed') setState({ kind: 'consent' });
-      else setState({ kind: 'error', code: result.code });
-    })();
-    return () => { cancelled = true; };
-  }, [videoId, attempt]);
-
-  const retry = useCallback(() => setAttempt(n => n + 1), []);
-
-  let body: ReactNode;
-  if (state.kind === 'ready') {
-    body = (
-      <video
-        key={state.url}
-        src={state.url}
-        controls
-        preload="metadata"
-        title={t('youtube.playerTitle')}
-        className="aspect-video min-h-[200px] w-full rounded-lg bg-black"
-        onError={() => setState({ kind: 'error', code: 'playback' })}
-      />
-    );
-  } else if (state.kind === 'loading' && state.firstRun) {
-    body = (
-      <div className="flex aspect-video min-h-[200px] w-full items-center justify-center rounded-lg bg-hover">
-        <ToolInstallProgress progress={progress} />
-      </div>
-    );
-  } else if (state.kind === 'loading') {
-    body = (
-      <div className="relative aspect-video min-h-[200px] w-full overflow-hidden rounded-lg bg-hover">
-        <LoadingVeil label={t('youtube.nativeLoading')} />
-      </div>
-    );
-  } else if (state.kind === 'consent') {
-    body = (
-      <div role="status" className="rounded-lg bg-muted p-4 text-ui text-muted-foreground">
-        <p>{t('youtube.consentBody')}</p>
-        <div className="mt-3 flex gap-2">
-          <Button
-            onClick={() => {
-              grantChromeLoginConsent();
-              retry();
-            }}
-          >{t('youtube.consentAccept')}</Button>
-          <Button variant="ghost" onClick={onUseEmbed}>{t('youtube.consentCancel')}</Button>
-        </div>
-      </div>
-    );
-  } else {
-    body = (
-      <div role="status" className="rounded-lg bg-muted p-4 text-ui text-muted-foreground">
-        <p>{t(`youtube.nativeErrors.${state.code}`)}</p>
-        <div className="mt-3 flex items-center gap-2">
-          <Button variant="outline" onClick={retry}>{t('youtube.retry')}</Button>
-          <span className="text-meta">{openOnYouTube}</span>
-        </div>
-      </div>
-    );
-  }
+  const stream = useYouTubeStream(videoId);
+  const { state } = stream;
 
   return (
     <>
-      {body}
+      {state.kind === 'ready' ? (
+        <video
+          key={state.url}
+          src={state.url}
+          controls
+          preload="metadata"
+          title={t('youtube.playerTitle')}
+          className="aspect-video min-h-[200px] w-full rounded-lg bg-black"
+          onError={() => stream.fail('playback')}
+        />
+      ) : (
+        <YouTubeStreamStatus
+          stream={stream}
+          openOnYouTube={openOnYouTube}
+          onDecline={onUseEmbed}
+          frameClassName="aspect-video min-h-[200px] w-full rounded-lg bg-hover"
+        />
+      )}
       <p className="mt-2 text-meta text-muted-foreground">
         {state.kind === 'ready' && state.quality
           ? t('youtube.nativeHintQuality', { quality: state.quality })
@@ -274,28 +181,5 @@ function NativePlayer({ videoId, openOnYouTube, onUseEmbed }: {
         {t('youtube.networkHintAfter')}
       </p>
     </>
-  );
-}
-
-const formatMB = (bytes: number) => (bytes / 1024 / 1024).toFixed(1);
-
-/** 第一次在 app 里播放：下载播放组件的进度（下载有百分比，后面几步只报阶段） */
-function ToolInstallProgress({ progress }: { progress: YouTubeToolProgress | null }) {
-  const { t } = useTranslation('reader');
-  const downloading = !progress || progress.phase === 'download';
-  const percent = progress && progress.total > 0 ? Math.min(100, Math.round((progress.received / progress.total) * 100)) : null;
-  let detail: string;
-  if (!progress) detail = t('youtube.toolStarting');
-  else if (progress.phase === 'download') {
-    detail = progress.total > 0
-      ? t('youtube.toolDownloading', { received: formatMB(progress.received), total: formatMB(progress.total), percent })
-      : t('youtube.toolDownloadingBytes', { received: formatMB(progress.received) });
-  } else detail = t(`youtube.toolPhase.${progress.phase}`);
-  return (
-    <div role="status" className="flex w-64 flex-col gap-2 text-center">
-      <p className="text-ui text-muted-foreground">{t('youtube.nativeFirstRun')}</p>
-      <Progress value={downloading ? percent : null} aria-label={t('youtube.nativeFirstRun')} />
-      <p className="text-meta text-muted-foreground tabular-nums">{detail}</p>
-    </div>
   );
 }

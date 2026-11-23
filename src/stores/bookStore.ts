@@ -2,11 +2,13 @@ import { create } from 'zustand';
 import i18n from '@/i18n';
 import * as svc from '@/services/bookService';
 import { isTauri } from '@/services/env';
+import { youTubeVideoIdOf } from '@/services/youtube';
 import { toast } from 'sonner';
 import {
   downloadPodcastMedia,
   startTranscription,
   startPodcastTranscription,
+  startYouTubeTranscription,
   type TranscribeOptions,
   type TranscribeProgress,
 } from '@/services/transcriptionService';
@@ -186,8 +188,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
         }
         // 导入不再自动分类：书直接进列表、落「未整理」，不进「分类中」暂存区
         set(s => ({ books: [book, ...s.books] }));
-        // 播客：后台把音频下载到本地（不转写），没转写也能播放；转写由用户在阅读页点「提取文字」触发
-        if (book.format === 'transcript' && !book.mediaPath && book.sourceUrl) {
+        // 播客：后台把音频下载到本地（不转写），没转写也能播放；转写由用户在阅读页点「提取文字」触发。
+        // YouTube 不下：播放用在线流，音频只在没有字幕、要语音识别时才下
+        if (book.format === 'transcript' && !book.mediaPath && book.sourceUrl && !youTubeVideoIdOf(book)) {
           void get().downloadMedia(book);
         }
         results.push({ filePath: source.path, book });
@@ -339,8 +342,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
     });
     try {
       // BEV-250：还没下载到本地的播客（transcript + 无本地文件 + 有来源链接）先下载再识别；
-      // 有本地文件（含已下载的播客）走本地链路。
-      const isPodcast = book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
+      // 有本地文件（含已下载的播客）走本地链路。YouTube 另走一条：先拿字幕，没有才下纯音频识别（下过的音频也在那条里复用）。
+      const isYouTube = !!youTubeVideoIdOf(book);
+      const isPodcast = !isYouTube && book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
       // BEV-298 P1：卡死兜底——15 分钟收不到任何进度事件视为挂起，中止等待走 catch
       // 收走「转写中」状态（否则 UI 永久显示转写中）。每个进度事件重置计时；长播客
       // 远端 ASR 排队阶段也有 phase 事件，正常链路不会误伤。Rust 侧「在飞去重 +
@@ -368,9 +372,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
         });
       };
       armWatchdog();
-      const run = isPodcast
-        ? startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }), runOpts)
-        : startTranscription(book, onProgress, runOpts);
+      const run = isYouTube
+        ? startYouTubeTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }), runOpts)
+        : isPodcast
+          ? startPodcastTranscription(book, onProgress, path => get().patchBook(id, { mediaPath: path }), runOpts)
+          : startTranscription(book, onProgress, runOpts);
       run.catch(() => {}); // watchdog 中止后迟到的 rejection 不落成 unhandled
       let result: Awaited<typeof run> | undefined;
       try {
@@ -427,7 +433,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
   // BEV-216：失败后重试（命中缓存秒回）
   downloadMedia: async book => {
     const id = book.id;
-    if (book.format !== 'transcript' || book.mediaPath || !book.sourceUrl) return;
+    if (book.format !== 'transcript' || book.mediaPath || !book.sourceUrl || youTubeVideoIdOf(book)) return;
     if (get().downloadingIds.has(id)) return;
     set(s => ({ downloadingIds: new Set(s.downloadingIds).add(id) }));
     try {

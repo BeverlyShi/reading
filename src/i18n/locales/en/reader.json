@@ -151,6 +151,8 @@
       "service": "Service: {{name}}",
       "over2h": "Longer than two hours, so speakers won't be separated",
       "truncated": "This file is incomplete: its header says {{declared}}, but it holds only {{actual}} of audio. It may not have finished downloading. If you continue, only those {{actual}} will be transcribed.",
+      "youtubeSubtitlesFirst": "Uses the video's own captions first (free). Only if there are none is the audio downloaded for speech recognition, billed by the length below.",
+      "youtubeNoKey": "No Model Studio API key yet: if the video has no captions, extraction will fail.",
       "force": "Force a fresh transcription",
       "forceDesc": "Ignore the previous result and recognize again (billed again)",
       "start": "Start",
