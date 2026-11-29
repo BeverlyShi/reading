@@ -47,9 +47,10 @@ export function YouTubePoster({ videoId, cover, loading, durationMs, onPlay }: {
           'flex size-14 items-center justify-center rounded-full bg-black/60 transition-transform',
           !loading && 'group-hover:scale-105',
         )}>
-          {loading
-            ? <LoaderCircle aria-hidden="true" className="size-6 animate-spin" />
-            : <Play aria-hidden="true" className="ml-0.5 size-6 fill-current" />}
+          {/* design-token-exception: 封面中央播放钮，56px 圆底配 24px 图标，比工具栏档位大 */}
+          {loading && <LoaderCircle aria-hidden="true" className="size-6 animate-spin" />}
+          {/* design-token-exception: 同上 */}
+          {!loading && <Play aria-hidden="true" className="ml-0.5 size-6 fill-current" />}
         </span>
         {loading && <span className="rounded-sm bg-black/60 px-2 py-0.5 text-meta">{t('youtube.connecting')}</span>}
       </span>
