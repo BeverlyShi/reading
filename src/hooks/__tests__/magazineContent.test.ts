@@ -72,3 +72,12 @@ describe('styleMagazineDocument', () => {
     expect(doc.body.querySelector('[style]')).toBeNull();
   });
 });
+
+describe('trimImageWhitespace', () => {
+  it('太小或还没载入的图不碰', async () => {
+    const { trimImageWhitespace } = await import('../epub/magazineContent');
+    const img = document.createElement('img');
+    expect(trimImageWhitespace(img)).toBe(false);
+    expect(img.hasAttribute('data-wenji-trimmed')).toBe(false);
+  });
+});

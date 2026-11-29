@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import {
-  MAGAZINE_TREE_API, isMagazineFeedUrl, magazineDirOf, magazineFeedUrl, magazineIssueFormat, parseMagazineTree,
+  MAGAZINE_TREE_API, isMagazineFeedUrl, isMagazineIssueBook, magazineDirOf, magazineFeedUrl, magazineIssueFormat, parseMagazineTree,
 } from '../../src/services/feed/magazineFeeds';
 import { fetchFeedDocument, resolvePlatformFeed } from '../../src/services/feed/platformFeeds';
 import { saveToLibrary } from '../../src/services/feed/saveToLibrary';
@@ -121,8 +121,22 @@ describe('收录一期', () => {
     const result = await saveToLibrary(ITEM, FEED, { downloadEbook, importBook, updateBookMeta, markSaved });
     expect(downloadEbook).toHaveBeenCalledWith(ITEM.link);
     expect(importBook).toHaveBeenCalledWith({ type: 'path', path: '/data/ebooks/abc.epub' }, undefined, undefined, undefined, 'feed-1');
-    expect(updateBookMeta).toHaveBeenCalledWith('book-1', { title: 'The Economist 2026.11.28', author: '经济学人' });
+    expect(updateBookMeta).toHaveBeenCalledWith('book-1', { title: 'The Economist 2026.11.28', author: '经济学人', sourceUrl: ITEM.link });
     expect(markSaved).toHaveBeenCalledWith('item-1', 'book-1');
     expect(result).toEqual({ bookId: 'book-1', created: true });
+  });
+});
+
+describe('isMagazineIssueBook：库里的外刊一期在主题里也用杂志模式', () => {
+  it('来源是这个仓库里的 epub 才算；PDF、别处的 epub 不算', () => {
+    expect(isMagazineIssueBook({ format: 'epub', title: 'x', sourceUrl: `${RAW}/01_economist/te_2026.11.28/a.epub` })).toBe(true);
+    expect(isMagazineIssueBook({ format: 'pdf', title: 'x', sourceUrl: `${RAW}/01_economist/te_2026.11.28/a.pdf` })).toBe(false);
+    expect(isMagazineIssueBook({ format: 'epub', title: 'The Economist 2026.11.28', sourceUrl: 'https://example.com/a.epub' })).toBe(false);
+  });
+
+  it('更早收录、没记来源的：书名是「登记过的刊名 日期」才算', () => {
+    expect(isMagazineIssueBook({ format: 'epub', title: 'The New Yorker 2026.11.30' })).toBe(true);
+    expect(isMagazineIssueBook({ format: 'epub', title: 'Some Novel 2026.11.30' })).toBe(false);
+    expect(isMagazineIssueBook({ format: 'epub', title: 'The New Yorker' })).toBe(false);
   });
 });

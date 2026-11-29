@@ -28,6 +28,7 @@ import { useCoverPhase } from './hooks/useCoverPhase';
 import { useSaveProgress } from './hooks/useSaveProgress';
 import { useEnterReadingOnce } from './hooks/useEnterReadingOnce';
 import { useReaderLocate } from './hooks/useReaderLocate';
+import { isMagazineIssueBook } from '@/services/feed/magazineFeeds';
 
 export interface UseReaderPageParams {
   bookId: string;
@@ -72,6 +73,8 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   const storeBook    = useBookStore(s => (transient ? undefined : s.books.find(b => b.id === bookId)));
   const book         = transient?.book ?? storeBook;
   const isTransient  = !!transient;
+  // 杂志模式：订阅里点开的外刊一期，或收录进库的外刊一期（主题里打开也一样排）
+  const magazine     = transient ? !!transient.magazine : !!book && isMagazineIssueBook(book);
   const storeSaveProgress = useBookStore(s => s.saveProgress);
   const saveProgress = isTransient ? NOOP_SAVE_PROGRESS : storeSaveProgress;
 
@@ -164,7 +167,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     setFontFamily, setFontSize,
     addHighlight, getBook,
     reflowNow,
-  } = useEpub(source, transient?.startHref ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, !!transient?.magazine);
+  } = useEpub(source, transient?.startHref ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, magazine);
 
   // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
   const { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation } =

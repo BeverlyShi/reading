@@ -69,6 +69,17 @@ export function magazineIssueFormat(link: string | null | undefined): 'epub' | '
   return m ? (m[1].toLowerCase() as 'epub' | 'pdf') : null;
 }
 
+/**
+ * 库里这本是不是收录进来的外刊一期（epub）：在主题里打开时也用杂志模式。
+ * 收录时来源记的是这一期的下载地址；更早收录、还没记来源的，认书名是「登记过的刊名 yyyy.mm.dd」。
+ */
+export function isMagazineIssueBook(book: { format: string; sourceUrl?: string; title: string }): boolean {
+  if (book.format !== 'epub') return false;
+  if (book.sourceUrl) return magazineIssueFormat(book.sourceUrl) === 'epub';
+  const m = /^(.+?)\s+\d{4}\.\d{2}\.\d{2}$/.exec(book.title.trim());
+  return !!m && Object.values(MAGAZINE_NAMES).includes(m[1]);
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;

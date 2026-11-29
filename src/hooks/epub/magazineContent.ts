@@ -200,3 +200,53 @@ export function fitMagazineImages(doc: Document, pageWidth: number): boolean {
   }
   return changed;
 }
+
+/** 图边上这么白（0–255，三个通道都不低于它）或几乎透明的整行整列，算图自带的留白 */
+const TRIM_WHITE = 244;
+/** 留白合起来超过图高（宽）的这个比例才裁，零星一两行不动 */
+const TRIM_MIN = 0.06;
+/** 太小的图（图标、分隔花饰）不裁 */
+const TRIM_MIN_NATURAL = 120;
+
+/**
+ * 裁掉图片文件自带的白边（外刊的题图常是一张方图、下半截是白底，排进页面就是图下一大块空白）：
+ * 缩小采样读像素，找出四周整行整列的白边，用 object-view-box 只显示有内容的部分。
+ * 不改图片文件、不动 DOM，图的占位按裁过的比例算。几乎全白的图（线稿、浅色插画）不裁；读不了像素就算了。
+ * 返回是否裁过。图要已经载入（naturalWidth 有值）；同一张只看一次。
+ */
+export function trimImageWhitespace(img: HTMLImageElement): boolean {
+  if (img.hasAttribute('data-wenji-trimmed')) return false;
+  if (img.naturalWidth < TRIM_MIN_NATURAL || img.naturalHeight < TRIM_MIN_NATURAL) return false;
+  img.setAttribute('data-wenji-trimmed', '');
+  const w = 96;
+  const h = Math.max(1, Math.round((img.naturalHeight / img.naturalWidth) * w));
+  const canvas = img.ownerDocument.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  let data: Uint8ClampedArray;
+  try {
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.drawImage(img, 0, 0, w, h);
+    data = ctx.getImageData(0, 0, w, h).data;
+  } catch {
+    return false;
+  }
+  const blankAt = (x: number, y: number) => {
+    const i = (y * w + x) * 4;
+    return data[i + 3] < 16 || (data[i] >= TRIM_WHITE && data[i + 1] >= TRIM_WHITE && data[i + 2] >= TRIM_WHITE);
+  };
+  const rowBlank = (y: number) => { for (let x = 0; x < w; x++) if (!blankAt(x, y)) return false; return true; };
+  const colBlank = (x: number, y0: number, y1: number) => { for (let y = y0; y <= y1; y++) if (!blankAt(x, y)) return false; return true; };
+  let top = 0; while (top < h - 1 && rowBlank(top)) top++;
+  let bottom = h - 1; while (bottom > top && rowBlank(bottom)) bottom--;
+  let left = 0; while (left < w - 1 && colBlank(left, top, bottom)) left++;
+  let right = w - 1; while (right > left && colBlank(right, top, bottom)) right--;
+  if (bottom - top < h * 0.3 || right - left < w * 0.3) return false;
+  const t = top / h, b = (h - 1 - bottom) / h, l = left / w, r = (w - 1 - right) / w;
+  const vertical = t + b >= TRIM_MIN, horizontal = l + r >= TRIM_MIN;
+  if (!vertical && !horizontal) return false;
+  const pct = (v: number, on: boolean) => (on ? `${(v * 100).toFixed(1)}%` : '0');
+  img.style.setProperty('object-view-box', `inset(${pct(t, vertical)} ${pct(r, horizontal)} ${pct(b, vertical)} ${pct(l, horizontal)})`);
+  return true;
+}

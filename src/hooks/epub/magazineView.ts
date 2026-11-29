@@ -9,10 +9,11 @@
  * 这里换掉 epub.js 默认的 IframeView：
  *   - load：iframe 文档一载入，认角色、换杂志版式（styleMagazineDocument）；
  *   - render：epub.js 分好栏之后，先写上阅读设置（字体、字号、行距、边距，本来是 hooks.content 才写到 body 上的），
- *     等图片解码（最多等 IMAGE_WAIT_MS），按当页剩余空间缩图（fitMagazineImages），最后重量一次宽度。
+ *     等图片解码（最多等 IMAGE_WAIT_MS），裁掉图自带的白边（trimImageWhitespace），按当页剩余空间缩图
+ *     （fitMagazineImages），最后重量一次宽度。
  * 这两步都在这一章亮出来、定位之前，所以亮出来就是最终的样子，定位也按最终的版式算。
  */
-import { fitMagazineImages, styleMagazineDocument } from './magazineContent';
+import { fitMagazineImages, styleMagazineDocument, trimImageWhitespace } from './magazineContent';
 
 /** 图片解码最多等这么久：本地 epub 里的图一般几十毫秒就好，坏图不该把整章卡住 */
 const IMAGE_WAIT_MS = 1500;
@@ -51,6 +52,8 @@ export async function createMagazineView(getThemes: () => ThemesLike | undefined
           getThemes()?.overrides?.(this.contents);
         } catch { /* hooks.content 里还会再写一遍 */ }
         await waitForImages(doc);
+        // 先裁掉图自带的白边，再按裁过的尺寸缩图
+        doc.querySelectorAll('img').forEach(img => trimImageWhitespace(img));
         const pageWidth = this.layout?.delta;
         if (pageWidth) fitMagazineImages(doc, pageWidth);
         this.expand();

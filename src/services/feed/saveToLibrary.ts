@@ -47,7 +47,7 @@ export interface SaveToLibraryDeps {
   /** 外刊一期：把电子书文件下到本地（默认 remoteEbook.downloadRemoteEbook，同一期与阅读共用一份缓存） */
   downloadEbook?: (url: string) => Promise<string>;
   /** 外刊一期导入后改书名 / 作者（epub 自带的元数据是生成工具填的，如「TheEconomist.2026.11.28」「Kovid Goyal」） */
-  updateBookMeta?: (id: string, data: { title?: string; author?: string }) => Promise<void>;
+  updateBookMeta?: (id: string, data: { title?: string; author?: string; sourceUrl?: string }) => Promise<void>;
   importEpisode?: ImportEpisodeFn;
   importYouTube?: ImportYouTubeFn;
   findBookBySourceUrl?: (url: string) => Promise<{ id: string } | null>;
@@ -172,8 +172,10 @@ export async function saveToLibrary(
       const importBook = deps.importBook ?? (await import('../bookService')).importBook;
       bookId = (await importBook({ type: 'path', path }, undefined, undefined, undefined, feed.id)).id;
       const updateBookMeta = deps.updateBookMeta ?? (await import('../bookService')).updateBookMeta;
-      // 书名用条目标题（「The Economist 2026.11.28」），作者用源名；改不动不影响收录
-      await updateBookMeta(bookId, { title: item.title, author: feed.title }).catch(err => console.warn('[saveToLibrary] updateBookMeta', err));
+      // 书名用条目标题（「The Economist 2026.11.28」），作者用源名；来源记这一期的下载地址——
+      // 在主题里打开时据此认出是外刊、用杂志模式（magazineFeeds.isMagazineIssueBook），重复收录也靠它认回已有那本。
+      // 改不动不影响收录
+      await updateBookMeta(bookId, { title: item.title, author: feed.title, sourceUrl: plan.url }).catch(err => console.warn('[saveToLibrary] updateBookMeta', err));
     } else {
       const importBook = deps.importBook ?? (await import('../bookService')).importBook;
       bookId = (await importBook(plan.source, undefined, undefined, undefined, feed.id)).id;
