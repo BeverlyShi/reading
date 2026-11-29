@@ -46,6 +46,10 @@ export interface UseReaderPageParams {
    * 只看不留痕——不存进度、不记阅读时长、不算「打开过」、不读不写划线翻译，选中文字也不弹操作条。
    */
   transient?: TransientBook;
+  /** 从这里开始读（epub 内的 href 或 CFI），盖过存下的进度：订阅里已收录的外刊一期从本期目录点进某篇时给 */
+  startAt?: string;
+  /** 读到哪了（每次翻页的起点 CFI）：订阅里外刊一期收录那一刻，换成库里那本时接着这个位置读 */
+  onPositionChange?: (cfi: string) => void;
 }
 
 export interface TransientBook {
@@ -69,7 +73,7 @@ const NOOP_SAVE_PROGRESS = () => {};
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = true, embedded, locate, onLocated, transient }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = true, embedded, locate, onLocated, transient, startAt, onPositionChange }: UseReaderPageParams): ReaderViewModel {
   const storeBook    = useBookStore(s => (transient ? undefined : s.books.find(b => b.id === bookId)));
   const book         = transient?.book ?? storeBook;
   const isTransient  = !!transient;
@@ -167,7 +171,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     setFontFamily, setFontSize,
     addHighlight, getBook,
     reflowNow,
-  } = useEpub(source, transient?.startHref ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, magazine);
+  } = useEpub(source, transient?.startHref ?? startAt ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, magazine);
 
   // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
   const { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation } =
@@ -201,6 +205,12 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   useEffect(() => {
     closeBubble();
   }, [location?.cfi, closeBubble]);
+
+  const onPositionChangeRef = useRef(onPositionChange);
+  onPositionChangeRef.current = onPositionChange;
+  useEffect(() => {
+    if (location?.cfi) onPositionChangeRef.current?.(location.cfi);
+  }, [location?.cfi]);
 
   // Load saved highlights when book is ready（按书查询，不做全表 IO）
   useEffect(() => {

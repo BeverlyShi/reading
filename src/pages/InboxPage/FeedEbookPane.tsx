@@ -6,6 +6,8 @@
  * 和主题里的 epub 同一套外壳（右上角目录 / 阅读设置、分页、底部进度条），但只看不留痕——
  * 不存进度、不弹选中操作条，也没有订阅正文那条「源名 · 时间」文档头。
  * 收录按钮（收录 ⌄ / 已收录到 X）挂在阅读器右上角那一组图标的最前面，收录后的提示与订阅正文同一套。
+ * 已收录的一期改读库里那一本（和主题里打开一样：选中文字有操作条、划线和进度都记在那本上）；
+ * 正读着点了收录，阅读器换成库里那本、接着刚才的位置读。
  *
  * 杂志模式：epub 先到「本期目录」首页（MagazineIssueHome：封面、按栏目分组的文章），点哪篇从那篇进阅读器；
  * 阅读器里每章换成统一的杂志版式（hooks/epub/magazineContent），右上角多一枚「本期目录」回到首页。
@@ -14,7 +16,7 @@
  * 下载中画进度条（主进程推进度，见 services/feed/remoteEbook）；下完解析时显示「正在打开」。
  * 打开即已看，与订阅正文一致。下载或解析失败给原因、重试和「在浏览器里下载」。
  */
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { LayoutGrid } from '@/components/ui/icons';
 import { DOC_HEAD_ICON_BTN } from '@/pages/ReaderPage/components/ReaderDocHead';
 import type { IssueContents } from '@/services/feed/magazineIssue';
@@ -29,6 +31,7 @@ import { magazineIssueFormat } from '@/services/feed/magazineFeeds';
 import { downloadRemoteEbook } from '@/services/feed/remoteEbook';
 import { formatBytes } from '@/services/feed/magazineFeeds';
 import { watchRemoteEbookProgress, type RemoteEbookProgress } from '@/services/feed/remoteEbook';
+import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore } from '@/stores/inboxStore';
 import type { FeedItem } from '@/services/feed/types';
 import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
@@ -133,6 +136,10 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
   /** null = 本期目录首页；有值 = 在阅读器里（href 不给就从头读，nonce 让同一篇再点也重新定位） */
   const [reading, setReading] = useState<{ href?: string; nonce: number } | null>(null);
   const [lastRead, setLastRead] = useState<{ title: string; href: string } | null>(null);
+  // 已收录：阅读器换成库里那一本（选中文字有操作条、划线和进度都记在那本上），不再是只看不留痕的临时书
+  const savedBook = useBookStore(s => (item?.savedBookId ? s.books.find(b => b.id === item.savedBookId) : undefined));
+  /** 阅读器当前读到的位置；收录那一刻换成库里那本时接着这里读（点某篇时清掉，改从那篇开头） */
+  const positionRef = useRef<string | null>(null);
 
   useEffect(() => { void markSeen(itemId); }, [itemId, markSeen]);
 
@@ -187,6 +194,7 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
 
   const contents = state.phase === 'ready' ? state.contents : null;
   const openArticle = (href?: string) => {
+    positionRef.current = null;
     setReading(prev => ({ href, nonce: (prev?.nonce ?? 0) + 1 }));
     const hit = href ? contents?.sections.flatMap(s => s.articles).find(a => a.href === href) : undefined;
     if (hit) setLastRead({ title: hit.title, href: hit.href });
@@ -259,13 +267,26 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
         )}
         {state.phase === 'ready' && (!state.contents || reading) && (
           <Suspense fallback={null}>
-            <ReaderPage
-              key={`${state.transient.book.id}#${reading?.nonce ?? 0}`}
-              bookId={state.transient.book.id}
-              transient={reading?.href ? { ...state.transient, startHref: reading.href } : state.transient}
-              active={active}
-              embedded={{ focused: focus?.focused, onToggleFocus: focus?.onToggle ?? NOOP, cornerTools: readerCornerTools }}
-            />
+            {savedBook ? (
+              <ReaderPage
+                key={`${savedBook.id}#${reading?.nonce ?? 0}`}
+                bookId={savedBook.id}
+                // 刚收录：接着刚才读到的地方；点某篇：从那篇开头；「从头读」：本期第一篇（不给就会回到库里存的进度）
+                startAt={positionRef.current ?? reading?.href ?? contents?.sections[0]?.articles[0]?.href}
+                onPositionChange={cfi => { positionRef.current = cfi; }}
+                active={active}
+                embedded={{ focused: focus?.focused, onToggleFocus: focus?.onToggle ?? NOOP, cornerTools: readerCornerTools }}
+              />
+            ) : (
+              <ReaderPage
+                key={`${state.transient.book.id}#${reading?.nonce ?? 0}`}
+                bookId={state.transient.book.id}
+                transient={reading?.href ? { ...state.transient, startHref: reading.href } : state.transient}
+                onPositionChange={cfi => { positionRef.current = cfi; }}
+                active={active}
+                embedded={{ focused: focus?.focused, onToggleFocus: focus?.onToggle ?? NOOP, cornerTools: readerCornerTools }}
+              />
+            )}
           </Suspense>
         )}
       </div>

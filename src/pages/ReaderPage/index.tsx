@@ -26,6 +26,10 @@ export function ReaderPage(props: {
   onLocated?: () => void;
   /** 不在库里的书（订阅里外刊的一期）：书与文件来源直接给，只看不留痕，见 useReaderPage */
   transient?: TransientBook;
+  /** 从这里开始读（epub 内的 href 或 CFI），盖过存下的进度 */
+  startAt?: string;
+  /** 读到哪了（每次翻页的起点 CFI） */
+  onPositionChange?: (cfi: string) => void;
 }) {
   const { t } = useTranslation('reader');
   const vm = useReaderPage(props);
