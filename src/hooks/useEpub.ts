@@ -4,6 +4,7 @@ import type { ParseSource } from '@/services/parsers/base';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { attachSelectionListeners } from './epub/selection/attachSelectionListeners';
+import { tidyEpubDocument } from './epub/tidyEpubContent';
 
 
 export interface EpubLocation {
@@ -223,12 +224,9 @@ export function useEpub(
 
         applyStyles(rendition, fontSizeRef.current, fontFamilyRef.current);
 
-        // calibre 生成的封面页是一张 preserveAspectRatio="none" 的 SVG，铺满分页时会被拉变形
-        // （外刊 epub 都是这样）；改成等比居中，和系统「图书」一样
-        rendition.hooks?.content?.register((contents: any) => {
-          contents.document?.querySelectorAll?.('svg[preserveAspectRatio="none"]').forEach((svg: Element) => {
-            svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-          });
+        // 每一章装进来先收拾浏览器默认样式（亮蓝链接、7px 小字、拉变形的封面），见 tidyEpubContent
+        rendition.hooks?.content?.register((contents: { document?: Document }) => {
+          if (contents.document) tidyEpubDocument(contents.document);
         });
 
         // Selection arbiter instance (assigned when the rendered event attaches
