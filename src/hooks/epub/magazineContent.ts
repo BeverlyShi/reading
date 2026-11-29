@@ -4,7 +4,7 @@
  * 这些 epub 是 calibre / ebooklib 抓网页转的，标题、导语、署名、图注都只是一堆没含义的 class
  * （calibre_1、calibre6…），照书自带的样式排就是浏览器默认的老样子。这里分两步：
  *
- * 1. styleMagazineDocument（章节刚载入，hooks.content）：
+ * 1. styleMagazineDocument（章节刚载入，见 magazineView 的 load）：
  *    先按原书样式「看」每一段——字号、粗细、斜体——认出角色写到 data-mag 上：
  *      kicker 栏目名（紧挨标题前的短行）/ title 标题（字号 ≥ 正文 1.3 倍的短段）/ dek 导语（标题后一段）/
  *      byline 署名（By 开头）/ caption 图注（图后整段斜体）/ credit 图片署名（Photograph by…）/ date 日期行；
@@ -12,7 +12,7 @@
  *    （那几项是 epub.js 直接写在 body 上的）。
  *    只改属性、加样式，不增删 body 里的节点，CFI 不受影响。
  *
- * 2. fitMagazineImages（排好版、图片解码后，rendered）：
+ * 2. fitMagazineImages（分好栏、图片解码后，这一章亮出来之前，见 magazineView 的 render）：
  *    分页是 CSS 多栏，一张图放不进当页剩余空间，浏览器就把整张图挪到下一页，当页底部空一大块。
  *    这里把这种图缩到刚好放进上一页剩下的空间（不小于页高 22%）；图注被挤到下一页的，也把图缩到图注放得下。
  */
@@ -32,7 +32,7 @@ a:link, a:visited { color: inherit; text-decoration: underline; text-decoration-
 ul, ol { padding-left: 1.2em; }
 li { margin: 0.25em 0; }
 hr { border: 0; border-top: 1px solid #e5e5e5; margin: 1.2em 0 0.8em; }
-img { display: block; max-width: 100% !important; width: auto !important; height: auto !important; max-height: 45vh !important; margin: 0.8em auto 0.4em; object-fit: contain; }
+body img { display: block; max-width: 100% !important; width: auto !important; height: auto !important; max-height: 45vh !important; margin: 0.8em auto 0.4em; object-fit: contain; }
 blockquote { margin: 1em 0; padding-left: 1em; border-left: 2px solid #e5e5e5; color: #444; }
 [${ROLE}=kicker] { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif; font-size: 0.72em; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: #b3261e; margin: 0 0 0.6em; line-height: 1.4; }
 [${ROLE}=kicker] a, [${ROLE}=title] a, [${ROLE}=byline] a { text-decoration: none; }

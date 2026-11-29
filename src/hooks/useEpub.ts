@@ -5,7 +5,7 @@ import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { attachSelectionListeners } from './epub/selection/attachSelectionListeners';
 import { tidyEpubDocument } from './epub/tidyEpubContent';
-import { fitMagazineImages, styleMagazineDocument } from './epub/magazineContent';
+import { styleMagazineDocument } from './epub/magazineContent';
 
 
 export interface EpubLocation {
@@ -63,11 +63,20 @@ export interface UseEpubResult {
 }
 
 
+/** 算好的整本位置表（locations.save() 的 JSON），按文件记最近几本 */
+const LOCATIONS_CACHE_MAX = 8;
+const locationsCache = new Map<string, string>();
+function rememberLocations(key: string, json: string) {
+  locationsCache.delete(key);
+  locationsCache.set(key, json);
+  while (locationsCache.size > LOCATIONS_CACHE_MAX) locationsCache.delete(locationsCache.keys().next().value as string);
+}
+
 /** 阅读区底色/字色：只有一套浅色值（App 不做深色模式）。 */
 const READER_BG = '#ffffff';
 const READER_FG = '#1a1a1a';
 
-function applyStyles(rendition: any, fontSize: number, fontFamily: string) {
+function applyStyles(rendition: any, fontSize: number, fontFamily: string, magazine = false) {
   rendition.themes.override('background', READER_BG);
   rendition.themes.override('color', READER_FG);
   rendition.themes.override('font-family', fontFamily);
@@ -77,7 +86,9 @@ function applyStyles(rendition: any, fontSize: number, fontFamily: string) {
   // Left/right padding reduced from 3em → 1em → 0.5em as the sensing strips
   // (now 40px each side) handle all hover detection for page-turn buttons,
   // leaving only a minimal breathing margin inside the epub body.
-  rendition.themes.override('padding', '0 0.5em');
+  // 杂志模式不覆盖：epub.js 分栏时自己往 body 上写左右边距（!important），这一条和它谁后写谁生效，
+  // 一章亮出来之后两边来回改，边距一变整章重排（闪）；杂志模式就只用分栏的边距，始终一个样
+  if (!magazine) rendition.themes.override('padding', '0 0.5em');
   // WKWebView treats sandboxed-iframe text as user-select:none by default.
   // Explicitly enable selection so the translation bubble can trigger.
   rendition.themes.override('user-select', 'text');
@@ -215,7 +226,16 @@ export function useEpub(
         const book = ePub(buffer);
         bookRef.current = book;
 
+        // 杂志模式换成自己的章节视图：版式、缩图都在一章亮出来、定位之前做完，见 epub/magazineView
+        let magazineView: unknown;
+        if (magazine) {
+          const { createMagazineView } = await import('./epub/magazineView');
+          magazineView = await createMagazineView(() => (renditionRef.current as any)?.themes);
+          if (cancelled || !containerRef.current) return;
+        }
+
         const rendition = book.renderTo(el, {
+          ...(magazineView ? { view: magazineView as any } : {}),
           width: el.offsetWidth,
           height: el.offsetHeight,
           flow: 'paginated',
@@ -225,32 +245,15 @@ export function useEpub(
         });
         renditionRef.current = rendition;
 
-        applyStyles(rendition, fontSizeRef.current, fontFamilyRef.current);
+        applyStyles(rendition, fontSizeRef.current, fontFamilyRef.current, magazine);
 
         // 每一章装进来先收拾浏览器默认样式（亮蓝链接、7px 小字、拉变形的封面），见 tidyEpubContent；
-        // 杂志模式整章换成统一的杂志版式（magazineContent）
+        // 杂志模式的版式在章节视图里就换好了（magazineView），这里只是兜底，已换过的不会再动
         rendition.hooks?.content?.register((contents: { document?: Document }) => {
           if (!contents.document) return;
           if (magazine) styleMagazineDocument(contents.document);
           else tidyEpubDocument(contents.document);
         });
-
-        if (magazine) {
-          // 排好版、图片解码后，把挪到下一页的大图缩回当页，免得一篇文章中间空一大块；
-          // 改了尺寸让 epub.js 重算这一章的页数（不然章末会多出空白页）
-          const fitImages = async (view: any) => {
-            const doc: Document | undefined = view?.document ?? view?.contents?.document;
-            if (!doc) return;
-            await Promise.all(Array.from(doc.images).map(img => img.decode().catch(() => {})));
-            if (cancelled) return;
-            const pageWidth = (rendition as any).manager?.layout?.delta ?? el.offsetWidth;
-            if (fitMagazineImages(doc, pageWidth)) view?.expand?.();
-          };
-          rendition.on('rendered', (_: unknown, view: any) => { void fitImages(view); });
-          rendition.on('resized', () => {
-            for (const view of (rendition as any).manager?.views?.all?.() ?? []) void fitImages(view);
-          });
-        }
 
         // Selection arbiter instance (assigned when the rendered event attaches
         // listeners). Used by the click handler to guard against misidentifying
@@ -476,7 +479,16 @@ export function useEpub(
         }
 
         // Background location generation for accurate percentage
-        book.locations.generate(1024).then(() => {
+        // 整本切位置要把每一章解析一遍（外刊一期 4～10 秒、全在主线程），算过的按文件记下来，
+        // 同一本再打开（外刊从本期目录换一篇就是重新打开）直接用，不再边读边卡
+        const locationsKey = src.type === 'file' ? `${src.file.name}:${src.file.size}:${src.file.lastModified}` : `${src.type}:${src.path}`;
+        const cachedLocations = locationsCache.get(locationsKey);
+        const locationsReady = cachedLocations
+          ? Promise.resolve().then(() => { book.locations.load(cachedLocations); })
+          : book.locations.generate(1024).then(() => {
+              if (!cancelled) rememberLocations(locationsKey, book.locations.save());
+            });
+        locationsReady.then(() => {
           if (cancelled) return;
           const cfi = renditionRef.current?.location?.start?.cfi;
           if (!cfi) return;
@@ -745,18 +757,18 @@ export function useEpub(
     setFontFamilyState(family);
     const rendition = renditionRef.current;
     if (!rendition) return;
-    applyStyles(rendition, fontSizeRef.current, family);
+    applyStyles(rendition, fontSizeRef.current, family, magazine);
     reflowAfterStyle();
-  }, [reflowAfterStyle]);
+  }, [reflowAfterStyle, magazine]);
 
   const setFontSize = useCallback((size: number) => {
     fontSizeRef.current = size;
     setFontSizeState(size);
     const rendition = renditionRef.current;
     if (!rendition) return;
-    applyStyles(rendition, size, fontFamilyRef.current);
+    applyStyles(rendition, size, fontFamilyRef.current, magazine);
     reflowAfterStyle();
-  }, [reflowAfterStyle]);
+  }, [reflowAfterStyle, magazine]);
 
   const addHighlight = useCallback((cfiRange: string, id: string) => {
     try {
