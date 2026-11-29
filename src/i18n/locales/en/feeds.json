@@ -241,7 +241,10 @@
   "stream": {
     "onlyThisFeed": "Show only this feed",
     "saved": "Saved",
-    "markUnseen": "Mark as unseen"
+    "markUnseen": "Mark as unseen",
+    "markDaySeen": "Mark day as seen",
+    "markDaySeenAria": "Mark everything from {{day}} as seen",
+    "issue": "Magazine issue"
   },
   "picker": {
     "newName": "New folder name",
