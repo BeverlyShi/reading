@@ -196,6 +196,9 @@
     "openInBrowser": "在浏览器打开原文",
     "ebookDownloading": "正在下载这一期…",
     "ebookFailed": "这一期打不开：{{reason}}",
+    "ebookOpening": "正在打开…",
+    "ebookProgress": "{{received}} / {{total}} · {{pct}}%",
+    "ebookReceived": "已下载 {{received}}",
     "ebookRetry": "重试",
     "ebookOpenInBrowser": "在浏览器里下载"
   },

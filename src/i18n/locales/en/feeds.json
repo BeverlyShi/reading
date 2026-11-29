@@ -198,6 +198,9 @@
     "openInBrowser": "Open original in browser",
     "ebookDownloading": "Downloading this issue…",
     "ebookFailed": "Couldn't open this issue: {{reason}}",
+    "ebookOpening": "Opening…",
+    "ebookProgress": "{{received}} / {{total}} · {{pct}}%",
+    "ebookReceived": "{{received}} downloaded",
     "ebookRetry": "Retry",
     "ebookOpenInBrowser": "Download in browser"
   },

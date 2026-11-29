@@ -131,6 +131,7 @@ export function FeedItemReaderPane(props: FeedItemReaderPaneProps) {
         focus={props.focus}
         listLabel={props.listLabel}
         onOpenInbox={props.onOpenInbox}
+        onOpenBook={props.onOpenBook}
       />
     );
   }

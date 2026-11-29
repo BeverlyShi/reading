@@ -223,6 +223,14 @@ export function useEpub(
 
         applyStyles(rendition, fontSizeRef.current, fontFamilyRef.current);
 
+        // calibre 生成的封面页是一张 preserveAspectRatio="none" 的 SVG，铺满分页时会被拉变形
+        // （外刊 epub 都是这样）；改成等比居中，和系统「图书」一样
+        rendition.hooks?.content?.register((contents: any) => {
+          contents.document?.querySelectorAll?.('svg[preserveAspectRatio="none"]').forEach((svg: Element) => {
+            svg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+          });
+        });
+
         // Selection arbiter instance (assigned when the rendered event attaches
         // listeners). Used by the click handler to guard against misidentifying
         // a selection-drag as a blank click (replaces the old selectionPending flag).

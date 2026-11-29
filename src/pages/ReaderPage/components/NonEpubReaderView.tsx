@@ -6,6 +6,7 @@ import { ExternalLink } from '@/components/ui/icons';
 import { CHIP_LINK } from '@/components/wiki/docLayout';
 import { openUrl } from '@/platform';
 import type { Book } from '@/types/book';
+import { ReaderCornerTools } from './ReaderDocHead';
 import { SelectionOverlay } from './SelectionOverlay';
 import type { ReaderViewProps } from '../viewTypes';
 
@@ -62,6 +63,8 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
         // 点它们不会关；按下即关旧的，松开新选区再弹
         onMouseDown={() => { if (vm.bubble.visible || vm.bubble.showActionBar) vm.closeBubble(); }}
       >
+        {/* PDF 没有目录 / 设置图标；外刊一期（PDF 兜底）的「收录 ⌄」照样挂在右上角 */}
+        {book.format === 'pdf' && <ReaderCornerTools extra={vm.embedded.cornerTools} />}
         <div className="min-w-0 overflow-hidden relative flex-1">
           {book.format === 'pdf' && (
             <PdfReader

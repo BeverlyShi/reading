@@ -27,6 +27,7 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
       {/* ── Content area（对话已升级为全局浮层，阅读区独占）───────────── */}
       <div ref={vm.contentAreaRef} className="relative flex flex-1 min-h-0 overflow-hidden">
         <ReaderCornerTools
+          extra={vm.embedded.cornerTools}
           toc={{ open: vm.tocOpen, onToggle: () => { vm.setTocOpen(open => !open); vm.setSettingsOpen(false); } }}
           onOpenSettings={() => { vm.setSettingsOpen(true); vm.setTocOpen(false); }}
         />

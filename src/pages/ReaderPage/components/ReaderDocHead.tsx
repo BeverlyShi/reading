@@ -63,14 +63,16 @@ export function DocHeadFocusButton({ focused, onToggle }: { focused?: boolean; o
 export const DOC_HEAD_ICON_BTN = ICON_BTN;
 
 /** 文章 / EPUB 正文右上角浮着的图标：目录（只有 EPUB 给）、阅读设置。不成一条横条，放在阅读区（relative）里 */
-export function ReaderCornerTools({ toc, onOpenSettings }: {
+export function ReaderCornerTools({ toc, onOpenSettings, extra }: {
+  /** 排在最前面的额外控件（外刊一期的「收录 ⌄」，见 ReaderEmbedded.cornerTools） */
+  extra?: ReactNode;
   /** 目录开关：只有 EPUB 给 */
   toc?: { open: boolean; onToggle: () => void };
   /** 打开阅读设置：没有设置面板的格式（PDF / 纯文本）不给 */
   onOpenSettings?: () => void;
 }) {
   const { t } = useTranslation('reader');
-  if (!toc && !onOpenSettings) return null;
+  if (!toc && !onOpenSettings && !extra) return null;
   return (
     <div
       role="toolbar"
@@ -78,6 +80,7 @@ export function ReaderCornerTools({ toc, onOpenSettings }: {
       data-reader-corner-tools=""
       className="absolute top-2 right-5 z-10 flex items-center gap-0.5 rounded-md bg-background/90"
     >
+      {extra && <div className="mr-1.5 flex items-center">{extra}</div>}
       {toc && (
         <Button
           variant="ghost"

@@ -7,6 +7,9 @@
  * 落盘位置 <数据目录>/ebooks/<网址哈希>.<epub|pdf>：同一网址永远落同一个文件，已存在且非空就直接返回，
  * 第二次打开同一期是秒开。下完先校验文件头（epub 是 zip：PK\x03\x04；PDF：%PDF-），
  * 不对就删掉报错，半截文件不会占住正式文件名。
+ *
+ * 下载中按 remote-ebook-progress 事件推进度（{url, received, total}，total 不知道时为 null），
+ * 最多每 200ms 一次，开头和下完各补一次，界面上画进度条用。
  */
 
 import { createHash } from 'node:crypto';
@@ -15,11 +18,15 @@ import path from 'node:path';
 import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
+import { emit } from './ipc';
 
 // 从发请求到整个文件下完一起算，几十 MB 的月刊在慢网上要留够
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 const MAX_EBOOK_BYTES = 300 * 1024 * 1024;
 const USER_AGENT = 'Wenji/1.0';
+const PROGRESS_INTERVAL_MS = 200;
+
+export const REMOTE_EBOOK_PROGRESS = 'remote-ebook-progress';
 
 type EbookExt = 'epub' | 'pdf';
 
@@ -81,7 +88,17 @@ registerCommand('download_remote_ebook', async a => {
     `文件过大（超过 ${MAX_EBOOK_BYTES / 1024 / 1024} MB）`,
     `File too large (over ${MAX_EBOOK_BYTES / 1024 / 1024} MB)`,
   ));
-  if (Number(res.headers.get('content-length') ?? 0) > MAX_EBOOK_BYTES) throw tooLarge();
+  const declared = Number(res.headers.get('content-length') ?? 0);
+  if (declared > MAX_EBOOK_BYTES) throw tooLarge();
+  const total = declared > 0 ? declared : null;
+  let lastEmit = 0;
+  const report = (received: number, force = false) => {
+    const now = Date.now();
+    if (!force && now - lastEmit < PROGRESS_INTERVAL_MS) return;
+    lastEmit = now;
+    emit(REMOTE_EBOOK_PROGRESS, { url, received, total });
+  };
+  report(0, true);
 
   const magic = MAGIC[ext];
   const notEbook = () => new Error(tr('下载到的不是电子书文件', 'The downloaded file is not an ebook'));
@@ -109,7 +126,9 @@ registerCommand('download_remote_ebook', async a => {
         }
       }
       await handle.write(value);
+      report(size);
     }
+    report(size, true);
     if (size === 0 || !startsWith(head, magic)) throw notEbook();
   } catch (e) {
     await handle.close().catch(() => {});
