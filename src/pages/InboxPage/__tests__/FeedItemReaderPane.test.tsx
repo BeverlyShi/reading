@@ -235,3 +235,18 @@ describe('文档头（与资料阅读器同一只）', () => {
     expect(onToggle).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('外刊整本', () => {
+  const ISSUE = 'https://raw.githubusercontent.com/hehonghui/awesome-english-ebooks/master/01_economist/te_2026.11.28/TheEconomist.2026.11.28.epub';
+
+  it('条目是一期 epub：不走文章正文（没有收录 / 删除那条文档头），下载失败给原因、重试和在浏览器里下载', async () => {
+    state.items = [item({ title: 'The Economist 2026.11.28', link: ISSUE })];
+    renderPane();
+    expect(screen.queryByRole('button', { name: '收录' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '删除' })).not.toBeInTheDocument();
+    // 测试环境不是桌面端，下载直接失败
+    expect(await screen.findByRole('alert')).toHaveTextContent('这一期打不开');
+    expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '在浏览器里下载' })).toBeInTheDocument();
+  });
+});

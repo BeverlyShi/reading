@@ -193,7 +193,14 @@
     "audioPlayer": "单集音频",
     "audioFailed": "音频加载不出来，可以去原文页收听",
     "titleOnly": "这个源只给了标题，正文要到原文去看。",
-    "openInBrowser": "在浏览器打开原文"
+    "openInBrowser": "在浏览器打开原文",
+    "ebookDownloading": "正在下载这一期…",
+    "ebookFailed": "这一期打不开：{{reason}}",
+    "ebookOpening": "正在打开…",
+    "ebookProgress": "{{received}} / {{total}} · {{pct}}%",
+    "ebookReceived": "已下载 {{received}}",
+    "ebookRetry": "重试",
+    "ebookOpenInBrowser": "在浏览器里下载"
   },
   "manage": {
     "folderChipAria": "所在分类：{{name}}，点击切换",
@@ -320,5 +327,13 @@
     "importAsMaterial": "导入为资料",
     "importOpml": "从 OPML 文件导入",
     "exportOpml": "导出 OPML"
+  },
+  "magazine": {
+    "issueDate": "{{date}}刊",
+    "issueCount": "本期 {{count}} 篇 · {{sections}} 个栏目",
+    "issueCountPlain": "本期 {{count}} 篇",
+    "startReading": "从头读",
+    "continueReading": "接着读：{{title}}",
+    "backToIssue": "本期目录"
   }
 }

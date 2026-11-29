@@ -786,7 +786,7 @@ export async function removeBook(id: string): Promise<void> {
 
 export async function updateBookMeta(
   id: string,
-  data: Partial<Pick<Book, 'title' | 'author'>>
+  data: Partial<Pick<Book, 'title' | 'author' | 'sourceUrl'>>
 ): Promise<void> {
   if (!isTauri()) return;
   const db = await getDb();
@@ -794,6 +794,7 @@ export async function updateBookMeta(
   const values: unknown[] = [];
   if (data.title !== undefined) { fields.push('title = ?'); values.push(data.title); }
   if (data.author !== undefined) { fields.push('author = ?'); values.push(data.author); }
+  if (data.sourceUrl !== undefined) { fields.push('source_url = ?'); values.push(data.sourceUrl); }
   if (!fields.length) return;
   values.push(id);
   await db.execute(`UPDATE books SET ${fields.join(', ')} WHERE id = ?`, values);

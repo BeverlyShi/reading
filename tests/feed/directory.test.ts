@@ -13,8 +13,8 @@ const directory = loadFeedDirectory();
 const allFeeds = directory.categories.flatMap(c => c.feeds);
 
 describe('内置目录的结构', () => {
-  it('13 个分类，每个分类都有 id、标题、说明和源', () => {
-    expect(directory.categories).toHaveLength(13);
+  it('14 个分类（含外刊书籍），每个分类都有 id、标题、说明和源', () => {
+    expect(directory.categories).toHaveLength(14);
     for (const category of directory.categories) {
       expect(category.id).toBeTruthy();
       expect(category.title).toBeTruthy();

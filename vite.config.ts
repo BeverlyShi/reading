@@ -42,7 +42,9 @@ export default defineConfig(async () => ({
   // 自定义模块的编译器（reactModuleCompiler）是点「显示」时才懒加载的，它的依赖启动时扫不到；
   // 第一次用才被发现会触发重新预构建，正在进行的那次 import 拿到 504，报「Importing a module script failed」
   optimizeDeps: {
-    include: ["sucrase", "tailwindcss"],
+    // epub.js 的章节视图是杂志模式用时才 import 的子路径（hooks/epub/magazineView）：先预构建好，
+    // 不然开发版第一次打开外刊时 Vite 现去优化依赖、整页重载一次
+    include: ["sucrase", "tailwindcss", "epubjs/src/managers/views/iframe"],
   },
   define: {
     "import.meta.env.VITE_GIT_BRANCH": JSON.stringify(currentGitBranch()),

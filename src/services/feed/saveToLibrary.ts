@@ -9,12 +9,16 @@
  * 是已知平台的单集页（如小宇宙）就按链接导入，否则拿音频直链当来源（转写前从来源重新解析音频，
  * 直链由 directAudio 适配器认）；条目链接是 YouTube 视频的落成音视频资料（bookService.importYouTubeVideo，简介转纯文本）。
  *
+ * 外刊的一期（批 4）：条目链接是这一期的 epub / PDF，先下到本地缓存（和点开阅读共用一份），再按本地电子书导入，
+ * 书名改成条目标题。
+ *
  * 幂等是硬要求：阅读页的「收录」和「一划即收」可能先后打到同一条上，已经 saved 的
  * 直接把旧 bookId 还回去，不重复导入。
  */
 import i18n from '@/i18n';
 import * as feedRepo from './feedRepo';
 import { feedAudioUrl, stripFeedAudio } from './feedMedia';
+import { magazineIssueFormat } from './magazineFeeds';
 import { canonicalYouTubeUrl, getYouTubeVideoId } from '../youtube';
 import { isAudioFileUrl, isPodcastUrl } from '../podcast';
 import { htmlToPlainText } from '../podcast/util';
@@ -40,6 +44,10 @@ type ImportYouTubeFn = (video: YouTubeVideoInput, feedId: string) => Promise<{ i
 
 export interface SaveToLibraryDeps {
   importBook?: ImportBookFn;
+  /** 外刊一期：把电子书文件下到本地（默认 remoteEbook.downloadRemoteEbook，同一期与阅读共用一份缓存） */
+  downloadEbook?: (url: string) => Promise<string>;
+  /** 外刊一期导入后改书名 / 作者（epub 自带的元数据是生成工具填的，如「TheEconomist.2026.11.28」「Kovid Goyal」） */
+  updateBookMeta?: (id: string, data: { title?: string; author?: string; sourceUrl?: string }) => Promise<void>;
   importEpisode?: ImportEpisodeFn;
   importYouTube?: ImportYouTubeFn;
   findBookBySourceUrl?: (url: string) => Promise<{ id: string } | null>;
@@ -64,7 +72,8 @@ function itemPath(item: FeedItem, feed: Feed): string {
 type SavePlan =
   | { kind: 'source'; source: ParseSource; identity: string }
   | { kind: 'episode'; episode: ResolvedEpisode; identity: string }
-  | { kind: 'youtube'; video: YouTubeVideoInput; identity: string };
+  | { kind: 'youtube'; video: YouTubeVideoInput; identity: string }
+  | { kind: 'ebook'; url: string; identity: string };
 
 export function planSave(item: FeedItem, feed: Feed): SavePlan {
   // ① 播客单集：落成音视频书（转写要能从 source_url 重新解析出音频）
@@ -105,7 +114,11 @@ export function planSave(item: FeedItem, feed: Feed): SavePlan {
       },
     };
   }
-  // ③ 其余照旧
+  // ③ 外刊的一期：条目链接就是这一期的 epub / PDF，下到本地按本地电子书导入
+  if (magazineIssueFormat(item.link)) {
+    return { kind: 'ebook', url: item.link!, identity: item.link! };
+  }
+  // ④ 其余照旧
   return { kind: 'source', source: buildSource(item, feed), identity: itemPath(item, feed) };
 }
 
@@ -153,6 +166,16 @@ export async function saveToLibrary(
     } else if (plan.kind === 'youtube') {
       const importYouTube = deps.importYouTube ?? (await import('../bookService')).importYouTubeVideo;
       bookId = (await importYouTube(plan.video, feed.id)).id;
+    } else if (plan.kind === 'ebook') {
+      const downloadEbook = deps.downloadEbook ?? (await import('./remoteEbook')).downloadRemoteEbook;
+      const path = await downloadEbook(plan.url);
+      const importBook = deps.importBook ?? (await import('../bookService')).importBook;
+      bookId = (await importBook({ type: 'path', path }, undefined, undefined, undefined, feed.id)).id;
+      const updateBookMeta = deps.updateBookMeta ?? (await import('../bookService')).updateBookMeta;
+      // 书名用条目标题（「The Economist 2026.11.28」），作者用源名；来源记这一期的下载地址——
+      // 在主题里打开时据此认出是外刊、用杂志模式（magazineFeeds.isMagazineIssueBook），重复收录也靠它认回已有那本。
+      // 改不动不影响收录
+      await updateBookMeta(bookId, { title: item.title, author: feed.title, sourceUrl: plan.url }).catch(err => console.warn('[saveToLibrary] updateBookMeta', err));
     } else {
       const importBook = deps.importBook ?? (await import('../bookService')).importBook;
       bookId = (await importBook(plan.source, undefined, undefined, undefined, feed.id)).id;
