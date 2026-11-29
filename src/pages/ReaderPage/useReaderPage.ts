@@ -50,6 +50,10 @@ export interface UseReaderPageParams {
 export interface TransientBook {
   book: Book;
   source: ParseSource;
+  /** 杂志模式：统一的杂志版式、图片按当页剩余空间缩（订阅里外刊的一期） */
+  magazine?: boolean;
+  /** 从哪一章开始（epub 内的 href，本期目录首页点进某篇时给） */
+  startHref?: string;
 }
 
 /** 阅读器不再有「离开这一屏」：Esc 链的最后一步是退出专注（见 useKeyboardShortcuts 的 onExitFocus） */
@@ -160,7 +164,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     setFontFamily, setFontSize,
     addHighlight, getBook,
     reflowNow,
-  } = useEpub(source, book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId);
+  } = useEpub(source, transient?.startHref ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, !!transient?.magazine);
 
   // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
   const { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation } =

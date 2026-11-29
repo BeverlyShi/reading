@@ -5,6 +5,7 @@ import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { attachSelectionListeners } from './epub/selection/attachSelectionListeners';
 import { tidyEpubDocument } from './epub/tidyEpubContent';
+import { fitMagazineImages, styleMagazineDocument } from './epub/magazineContent';
 
 
 export interface EpubLocation {
@@ -98,6 +99,8 @@ export function useEpub(
   onSelectionCleared?: () => void,
   /** 这本书的 id：复制原文时剪贴板要带的出处（见 lib/readerCopy） */
   bookId?: string,
+  /** 杂志模式（订阅里外刊的一期）：换成统一的杂志版式、图片按当页剩余空间缩，见 epub/magazineContent */
+  magazine = false,
 ): UseEpubResult {
   const containerRef   = useRef<HTMLDivElement>(null);
   const renditionRef   = useRef<any>(null);
@@ -224,10 +227,30 @@ export function useEpub(
 
         applyStyles(rendition, fontSizeRef.current, fontFamilyRef.current);
 
-        // 每一章装进来先收拾浏览器默认样式（亮蓝链接、7px 小字、拉变形的封面），见 tidyEpubContent
+        // 每一章装进来先收拾浏览器默认样式（亮蓝链接、7px 小字、拉变形的封面），见 tidyEpubContent；
+        // 杂志模式整章换成统一的杂志版式（magazineContent）
         rendition.hooks?.content?.register((contents: { document?: Document }) => {
-          if (contents.document) tidyEpubDocument(contents.document);
+          if (!contents.document) return;
+          if (magazine) styleMagazineDocument(contents.document);
+          else tidyEpubDocument(contents.document);
         });
+
+        if (magazine) {
+          // 排好版、图片解码后，把挪到下一页的大图缩回当页，免得一篇文章中间空一大块；
+          // 改了尺寸让 epub.js 重算这一章的页数（不然章末会多出空白页）
+          const fitImages = async (view: any) => {
+            const doc: Document | undefined = view?.document ?? view?.contents?.document;
+            if (!doc) return;
+            await Promise.all(Array.from(doc.images).map(img => img.decode().catch(() => {})));
+            if (cancelled) return;
+            const pageWidth = (rendition as any).manager?.layout?.delta ?? el.offsetWidth;
+            if (fitMagazineImages(doc, pageWidth)) view?.expand?.();
+          };
+          rendition.on('rendered', (_: unknown, view: any) => { void fitImages(view); });
+          rendition.on('resized', () => {
+            for (const view of (rendition as any).manager?.views?.all?.() ?? []) void fitImages(view);
+          });
+        }
 
         // Selection arbiter instance (assigned when the rendered event attaches
         // listeners). Used by the click handler to guard against misidentifying
@@ -659,7 +682,11 @@ export function useEpub(
     const rendition = renditionRef.current;
     if (!rendition) return;
     const cfi = rendition.location?.start?.cfi;
-    rendition.display(cfi || undefined);
+    // 还没定位到任何位置（首次 display 还在路上，比如刚打开时阅读设置同步过来）就不重排：
+    // 主题样式已经写进 rendition，首次渲染自会用上；这时 display(undefined) 会把书拉回开头，
+    // 冲掉要去的位置（本期目录里点进某篇、上次读到的地方）
+    if (!cfi) return;
+    rendition.display(cfi);
   }, []);
 
   const setResizePaused = useCallback((paused: boolean) => {

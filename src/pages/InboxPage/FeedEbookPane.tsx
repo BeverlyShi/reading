@@ -7,14 +7,23 @@
  * 不存进度、不弹选中操作条，也没有订阅正文那条「源名 · 时间」文档头。
  * 收录按钮（收录 ⌄ / 已收录到 X）挂在阅读器右上角那一组图标的最前面，收录后的提示与订阅正文同一套。
  *
+ * 杂志模式：epub 先到「本期目录」首页（MagazineIssueHome：封面、按栏目分组的文章），点哪篇从那篇进阅读器；
+ * 阅读器里每章换成统一的杂志版式（hooks/epub/magazineContent），右上角多一枚「本期目录」回到首页。
+ * 目录取不出来（不是栏目 → 文章的结构）就直接进阅读器。PDF 没有这些，直接读。
+ *
  * 下载中画进度条（主进程推进度，见 services/feed/remoteEbook）；下完解析时显示「正在打开」。
  * 打开即已看，与订阅正文一致。下载或解析失败给原因、重试和「在浏览器里下载」。
  */
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { LayoutGrid } from '@/components/ui/icons';
+import { DOC_HEAD_ICON_BTN } from '@/pages/ReaderPage/components/ReaderDocHead';
+import type { IssueContents } from '@/services/feed/magazineIssue';
+import { MagazineIssueHome } from './MagazineIssueHome';
 import { useTranslation } from 'react-i18next';
 import { openUrl } from '@/platform';
 import { Breadcrumb } from '@/components/Breadcrumb';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 import type { TransientBook } from '@/pages/ReaderPage/useReaderPage';
 import { magazineIssueFormat } from '@/services/feed/magazineFeeds';
 import { downloadRemoteEbook } from '@/services/feed/remoteEbook';
@@ -32,11 +41,11 @@ const ReaderPage = lazy(() => import('@/pages/ReaderPage').then(m => ({ default:
 type LoadState =
   | { phase: 'downloading'; progress: RemoteEbookProgress | null }
   | { phase: 'opening' }
-  | { phase: 'ready'; transient: TransientBook }
+  | { phase: 'ready'; transient: TransientBook; contents: IssueContents | null }
   | { phase: 'error'; reason: string };
 
 /** 下载并解析出阅读器要的那本临时书（`feed:` 前缀是它的身份证，绝不落库） */
-async function loadIssue(item: FeedItem, onDownloaded: () => void): Promise<TransientBook> {
+async function loadIssue(item: FeedItem, onDownloaded: () => void): Promise<{ transient: TransientBook; contents: IssueContents | null }> {
   const format = magazineIssueFormat(item.link);
   if (!item.link || !format) throw new Error('Not an ebook');
   const path = await downloadRemoteEbook(item.link);
@@ -45,8 +54,9 @@ async function loadIssue(item: FeedItem, onDownloaded: () => void): Promise<Tran
   // 解析器拖着 pdfjs 等一整套，真要打开时才现取
   const { getParser } = await import('@/services/parsers');
   const parsed = await getParser(source).quickParse(source);
-  return {
+  const transient: TransientBook = {
     source,
+    magazine: format === 'epub',
     book: {
       id: `feed:${item.id}`,
       filePath: path,
@@ -59,6 +69,20 @@ async function loadIssue(item: FeedItem, onDownloaded: () => void): Promise<Tran
       createdAt: Date.now(),
     },
   };
+  let contents: IssueContents | null = null;
+  if (format === 'epub') {
+    try {
+      const { loadIssueContents } = await import('@/services/feed/magazineIssue');
+      contents = await loadIssueContents(source, parsed.toc);
+      if (contents.articleCount === 0) {
+        contents.dispose();
+        contents = null;
+      }
+    } catch (e) {
+      console.warn('[feed] issue contents failed', e);
+    }
+  }
+  return { transient, contents };
 }
 
 /** 下载进度：知道总大小画进度条和百分比，不知道就只报已下多少 */
@@ -106,6 +130,9 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
   const savedLabel = useSavedTopicLabel();
   const [state, setState] = useState<LoadState>({ phase: 'downloading', progress: null });
   const [attempt, setAttempt] = useState(0);
+  /** null = 本期目录首页；有值 = 在阅读器里（href 不给就从头读，nonce 让同一篇再点也重新定位） */
+  const [reading, setReading] = useState<{ href?: string; nonce: number } | null>(null);
+  const [lastRead, setLastRead] = useState<{ title: string; href: string } | null>(null);
 
   useEffect(() => { void markSeen(itemId); }, [itemId, markSeen]);
 
@@ -119,11 +146,18 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
         if (!cancelled) setState(prev => (prev.phase === 'downloading' ? { phase: 'downloading', progress } : prev));
       })
       : () => {};
+    let loaded: IssueContents | null = null;
+    setReading(null);
+    setLastRead(null);
     loadIssue(item, () => { stopWatching(); if (!cancelled) setState({ phase: 'opening' }); }).then(
-      transient => { if (!cancelled) setState({ phase: 'ready', transient }); },
+      ({ transient, contents }) => {
+        if (cancelled) { contents?.dispose(); return; }
+        loaded = contents;
+        setState({ phase: 'ready', transient, contents });
+      },
       (e: unknown) => { if (!cancelled) setState({ phase: 'error', reason: e instanceof Error ? e.message : String(e) }); },
     );
-    return () => { cancelled = true; stopWatching(); };
+    return () => { cancelled = true; stopWatching(); loaded?.dispose(); };
     // 只认条目与链接：store 里这一条的状态（已看 / 已收录）变了不必重下重解析
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemId, link, attempt]);
@@ -150,6 +184,28 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
       onCollectTo={() => void collectTo(item.id)}
     />
   );
+
+  const contents = state.phase === 'ready' ? state.contents : null;
+  const openArticle = (href?: string) => {
+    setReading(prev => ({ href, nonce: (prev?.nonce ?? 0) + 1 }));
+    const hit = href ? contents?.sections.flatMap(s => s.articles).find(a => a.href === href) : undefined;
+    if (hit) setLastRead({ title: hit.title, href: hit.href });
+  };
+  const readerCornerTools = contents ? (
+    <>
+      {collectControl}
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={t('magazine.backToIssue')}
+        title={t('magazine.backToIssue')}
+        className={cn(DOC_HEAD_ICON_BTN, 'ml-1.5')}
+        onClick={() => setReading(null)}
+      >
+        <LayoutGrid className="size-3" />
+      </Button>
+    </>
+  ) : collectControl;
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background">
@@ -191,14 +247,24 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
             </div>
           </div>
         )}
-        {state.phase === 'ready' && (
+        {state.phase === 'ready' && state.contents && !reading && (
+          <MagazineIssueHome
+            title={item.title}
+            cover={state.transient.book.coverData}
+            contents={state.contents}
+            lastRead={lastRead}
+            cornerTools={collectControl}
+            onOpen={openArticle}
+          />
+        )}
+        {state.phase === 'ready' && (!state.contents || reading) && (
           <Suspense fallback={null}>
             <ReaderPage
-              key={state.transient.book.id}
+              key={`${state.transient.book.id}#${reading?.nonce ?? 0}`}
               bookId={state.transient.book.id}
-              transient={state.transient}
+              transient={reading?.href ? { ...state.transient, startHref: reading.href } : state.transient}
               active={active}
-              embedded={{ focused: focus?.focused, onToggleFocus: focus?.onToggle ?? NOOP, cornerTools: collectControl }}
+              embedded={{ focused: focus?.focused, onToggleFocus: focus?.onToggle ?? NOOP, cornerTools: readerCornerTools }}
             />
           </Suspense>
         )}

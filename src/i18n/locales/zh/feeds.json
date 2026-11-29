@@ -327,5 +327,13 @@
     "importAsMaterial": "导入为资料",
     "importOpml": "从 OPML 文件导入",
     "exportOpml": "导出 OPML"
+  },
+  "magazine": {
+    "issueDate": "{{date}}刊",
+    "issueCount": "本期 {{count}} 篇 · {{sections}} 个栏目",
+    "issueCountPlain": "本期 {{count}} 篇",
+    "startReading": "从头读",
+    "continueReading": "接着读：{{title}}",
+    "backToIssue": "本期目录"
   }
 }

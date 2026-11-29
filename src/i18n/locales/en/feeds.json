@@ -333,5 +333,13 @@
     "importAsMaterial": "Import as source",
     "importOpml": "Import OPML file",
     "exportOpml": "Export OPML"
+  },
+  "magazine": {
+    "issueDate": "{{date}} issue",
+    "issueCount": "{{count}} articles · {{sections}} sections",
+    "issueCountPlain": "{{count}} articles",
+    "startReading": "Start reading",
+    "continueReading": "Continue: {{title}}",
+    "backToIssue": "Issue contents"
   }
 }
