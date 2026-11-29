@@ -86,10 +86,12 @@ export function formatDayHeading(ts: number, now: number = Date.now()): DayHeadi
   const en = currentUiLanguage() === 'en';
   const locale = en ? 'en' : 'zh-CN';
   const withYear = d.getFullYear() !== today.getFullYear();
-  // zh 自己拼「2025年11月」：Intl 的 zh-CN 年月会给出「2025/11」
-  const month = en
-    ? new Intl.DateTimeFormat(locale, { year: withYear ? 'numeric' : undefined, month: 'short' }).format(d)
-    : `${withYear ? `${d.getFullYear()}年` : ''}${d.getMonth() + 1}月`;
+  // zh 的月份写法 Intl 要分情况给：单月 numeric 出「11月」（long 会出「十一月」），带年份 long 出「2025年11月」（numeric 会出「2025/11」）
+  const zhMonth = withYear ? 'long' : 'numeric';
+  const month = new Intl.DateTimeFormat(locale, {
+    year: withYear ? 'numeric' : undefined,
+    month: en ? 'short' : zhMonth,
+  }).format(d);
   const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d);
   const relative = isSameDay(d, today) ? i18n.t('time:todayLabel') : isSameDay(d, yesterday) ? i18n.t('time:yesterdayLabel') : null;
   return {
