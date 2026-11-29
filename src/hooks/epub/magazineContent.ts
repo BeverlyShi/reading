@@ -21,8 +21,8 @@ const STYLE_ID = 'wenji-magazine';
 const ROLE = 'data-mag';
 const FIT_MIN_RATIO = 0.22;
 
+// body 顶上让出一行：右上角浮着收录 / 本期目录 / 目录 / 设置一排按钮，正文不钻到按钮底下
 const MAGAZINE_CSS = `
-/* 右上角浮着收录 / 本期目录 / 目录 / 设置一排按钮：每一页顶上让出一行，正文不钻到按钮底下 */
 body { padding-top: 40px !important; }
 p { margin: 0 0 0.9em; }
 h1, h2, h3, h4 { line-height: 1.25; margin: 1.2em 0 0.5em; break-after: avoid; }
@@ -34,9 +34,9 @@ li { margin: 0.25em 0; }
 hr { border: 0; border-top: 1px solid #e5e5e5; margin: 1.2em 0 0.8em; }
 body img { display: block; max-width: 100% !important; width: auto !important; height: auto !important; max-height: 45vh !important; margin: 0.8em auto 0.4em; object-fit: contain; }
 blockquote { margin: 1em 0; padding-left: 1em; border-left: 2px solid #e5e5e5; color: #444; }
-[${ROLE}=kicker] { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif; font-size: 0.72em; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: #b3261e; margin: 0 0 0.6em; line-height: 1.4; }
+[${ROLE}=kicker] { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif; font-size: 0.72em; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #b3261e; margin: 0 0 0.6em; line-height: 1.4; }
 [${ROLE}=kicker] a, [${ROLE}=title] a, [${ROLE}=byline] a { text-decoration: none; }
-[${ROLE}=title] { font-size: 1.9em; font-weight: 700; line-height: 1.18; letter-spacing: -0.01em; margin: 0 0 0.45em; text-align: left; break-after: avoid; }
+[${ROLE}=title] { font-size: 1.9em; font-weight: 600; line-height: 1.18; letter-spacing: -0.01em; margin: 0 0 0.45em; text-align: left; break-after: avoid; }
 [${ROLE}=dek] { font-size: 1.12em; line-height: 1.5; color: #555; margin: 0 0 0.9em; text-align: left; }
 [${ROLE}=byline] { font-family: -apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", sans-serif; font-size: 0.78em; color: #666; margin: 0 0 1.3em; line-height: 1.5; }
 [${ROLE}=byline] a { color: #1a1a1a; font-weight: 600; }

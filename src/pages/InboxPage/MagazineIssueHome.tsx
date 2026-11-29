@@ -10,6 +10,7 @@
 import type { ReactNode, SyntheticEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
+import { DOC_H1 } from '@/components/wiki/docLayout';
 import { cn } from '@/lib/utils';
 import { trimImageWhitespace } from '@/hooks/epub/magazineContent';
 import type { IssueArticle, IssueContents, IssueSection } from '@/services/feed/magazineIssue';
@@ -39,7 +40,7 @@ function LeadArticle({ article, onOpen }: { article: IssueArticle; onOpen: (href
         <img src={article.image} alt="" onLoad={trimOnLoad} className="aspect-[16/10] w-full rounded-md bg-muted object-cover" />
       )}
       <div className={cn('min-w-0 self-center', !article.image && 'sm:col-span-2')}>
-        <div className="text-[20px] leading-tight font-semibold group-hover:underline" style={{ fontFamily: SERIF }}>
+        <div className="text-base leading-tight font-semibold group-hover:underline" style={{ fontFamily: SERIF }}>
           {article.title}
         </div>
         {article.dek && <p className="mt-2 line-clamp-4 text-ui leading-relaxed text-fg-2">{article.dek}</p>}
@@ -53,11 +54,11 @@ function ArticleRow({ article, onOpen }: { article: IssueArticle; onOpen: (href:
   return (
     <button
       type="button"
-      className="group flex w-full cursor-pointer gap-4 border-t border-border/70 py-3.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
+      className="group flex w-full cursor-pointer gap-4 border-t border-border-soft py-3.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
       onClick={() => onOpen(article.href)}
     >
       <div className="min-w-0 flex-1">
-        <div className="text-[15px] leading-snug font-semibold group-hover:underline" style={{ fontFamily: SERIF }}>
+        <div className="text-sm leading-snug font-semibold group-hover:underline" style={{ fontFamily: SERIF }}>
           {article.title}
         </div>
         {article.dek && <p className="mt-1 line-clamp-2 text-ui leading-relaxed text-fg-2">{article.dek}</p>}
@@ -79,6 +80,7 @@ function IssueSectionBlock({ section, onOpen }: { section: IssueSection; onOpen:
   return (
     <section className="pt-7" aria-label={section.title || undefined}>
       {section.title && (
+        // design-token-exception: 栏目名用杂志红，和阅读器里文章顶上的栏目名（magazineContent 的 kicker）一致
         <h2 className="mb-1 flex items-baseline gap-2 text-meta font-semibold tracking-wide text-[#b3261e] uppercase">
           {section.title}
           <span className="font-normal text-fg-4 normal-case">{section.articles.length}</span>
@@ -128,7 +130,7 @@ export function MagazineIssueHome({ title, cover, contents, lastRead, cornerTool
             )}
             <div className="flex min-w-0 flex-col pt-1">
               <div className="text-meta tracking-wide text-muted-foreground uppercase">{name}</div>
-              <h1 className="mt-1 text-[24px] leading-tight font-semibold">{dateLabel}</h1>
+              <h1 className={cn(DOC_H1, 'mt-1 mb-0')}>{dateLabel}</h1>
               <div className="mt-2 text-ui text-muted-foreground">
                 {namedSections > 0
                   ? t('magazine.issueCount', { count: contents.articleCount, sections: namedSections })

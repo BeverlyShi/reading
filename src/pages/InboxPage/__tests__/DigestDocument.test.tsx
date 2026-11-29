@@ -161,7 +161,8 @@ describe('审查：用户改过的速递被 AI 重写', () => {
     expect(await screen.findByText('有 AI 改动待确认')).toBeInTheDocument();
     // 批注态下正文仍是常驻编辑器
     expect(screen.getByRole('textbox', { name: '正文' })).toBeInTheDocument();
-    expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('dirty');
+    // 审查态是渲染后在 effect 里推给 store 的：批注先画出来、effect 稍后才跑（CI 机器忙时能差出一拍），等它落定
+    await waitFor(() => expect(useWikiIndexStore.getState().reviewStates.get(REL)).toBe('dirty'));
 
     fireEvent.click(screen.getByRole('button', { name: '全部保留' }));
     await waitFor(() => expect(review.rows.get(REL)?.snapshot).toBe(ai));

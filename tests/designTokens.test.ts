@@ -85,6 +85,7 @@ const ALLOWED_FILES: Record<string, { rules: string[]; reason: string }> = {
   'src/data/moduleComponents.ts': { rules: ['font-size'], reason: '内置组件源码（插入后是用户内容）' },
   'src/lib/cover.ts': { rules: ['color'], reason: '没有封面时生成的书封配色，属内容' },
   'src/hooks/useEpub.ts': { rules: ['color'], reason: 'EPUB 正文在独立 iframe 里，读不到 app 的 CSS 变量' },
+  'src/hooks/epub/magazineContent.ts': { rules: ['color'], reason: '外刊杂志版式写进 EPUB 正文的独立 iframe，读不到 app 的 CSS 变量' },
   'src/components/ui/chart.tsx': { rules: ['color'], reason: 'shadcn 图表用 recharts 自带的 #ccc / #fff 选择器做覆盖' },
   'src/components/SelectionActionBar/index.tsx': { rules: ['color'], reason: '划词浮条的毛玻璃材质（半透明白 + 阴影），不是界面色' },
   'src/pages/ReaderPage/glass.ts': { rules: ['color'], reason: '阅读器浮动工具条的毛玻璃材质' },
