@@ -190,14 +190,14 @@ describe('bookStore YouTube 转写', () => {
     expect(useBookStore.getState().books[0]).toMatchObject({ mediaPath: '/cache/yt/audio.m4a', transcriptReady: true });
   });
 
-  it('YouTube 要求登录：失败提示说清要先在播放器里借 Chrome 登录', async () => {
+  it('YouTube 要求登录：失败提示说清可以借用 Chrome 里的登录', async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === 'youtube_subtitles_transcribe') throw new Error("Error invoking remote method: Error: [YOUTUBE:login-needed] YouTube asked to sign in.");
       return undefined;
     });
     useBookStore.setState({ books: [youTubeBook] });
     await useBookStore.getState().runTranscription(youTubeBook, { cleanup: false });
-    expect(useBookStore.getState().transcribeErrors.yt).toContain('借用 Chrome 登录播放');
+    expect(useBookStore.getState().transcribeErrors.yt).toContain('借用你在 Chrome 里已登录的 YouTube 账号');
     expect(commands()).not.toContain('youtube_download_audio');
   });
 });
