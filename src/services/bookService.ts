@@ -9,6 +9,9 @@ import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
 import { isPodcastUrl, isUnsupportedPodcastUrl, probeMediaEpisode, resolvePodcastEpisode, type ResolvedEpisode } from './podcast';
 import { RemotePdfError, arxivIdOf, fetchArxivMeta, looksLikePdfUrl, normalizeArxivUrl, type ArxivMeta } from './remotePdf';
+import { htmlToPlainText } from './podcast/util';
+import { canonicalYouTubeUrl, getYouTubeVideoId } from './youtube';
+import { fetchYouTubeCover, fetchYouTubeMeta } from './youtubeMeta';
 import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
 import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
@@ -193,12 +196,30 @@ const BOOK_COLUMNS =
  */
 export async function findBookBySourceUrl(url: string): Promise<Book | null> {
   if (!isTauri()) return null;
+  // YouTube 按视频认：库里存的是规范链接，传进来的可能带 &list=、&t= 或是 youtu.be 短链
+  const videoId = getYouTubeVideoId(url);
+  if (videoId) return findYouTubeBook(videoId);
   const db = await getDb();
   const rows = await db.select<BookRow[]>(
     `SELECT ${BOOK_COLUMNS} FROM books WHERE source_url = ? ORDER BY created_at DESC LIMIT 1`,
     [url],
   );
   return rows.length > 0 ? toBook(rows[0]) : null;
+}
+
+/**
+ * 库里这个 YouTube 视频的那本（同一视频只认一本）：source_url / file_path 里认得出同一个视频 ID 的都算，
+ * 兼容早先带 &list= 等参数存进来的老链接。先按 ID 子串粗筛，再逐条解析网址精确比对。
+ */
+export async function findYouTubeBook(videoId: string): Promise<Book | null> {
+  if (!isTauri()) return null;
+  const db = await getDb();
+  const rows = await db.select<BookRow[]>(
+    `SELECT ${BOOK_COLUMNS} FROM books WHERE instr(source_url, ?) > 0 OR instr(file_path, ?) > 0 ORDER BY created_at DESC`,
+    [videoId, videoId],
+  );
+  const hit = rows.find(row => getYouTubeVideoId(row.source_url) === videoId || getYouTubeVideoId(row.file_path) === videoId);
+  return hit ? toBook(hit) : null;
 }
 
 /**
@@ -335,6 +356,18 @@ export async function importBook(
   opts: ImportBookOptions = {},
 ): Promise<Book> {
   const inputPath = source.path;
+  // YouTube 视频：粘贴链接、助手、插件都从这里分流成音视频资料（订阅收录直接调 importYouTubeVideo）
+  const youTubeId = source.type === 'file' ? null : getYouTubeVideoId(inputPath);
+  if (youTubeId) {
+    const payload = source.type === 'extension' ? source.extensionPayload : null;
+    // 插件送来的站点名固定是「YouTube」，不是频道名，当没有
+    const channel = payload?.siteName?.trim() && payload.siteName.trim().toLowerCase() !== 'youtube' ? payload.siteName.trim() : undefined;
+    return importYouTubeVideo(
+      { videoId: youTubeId, title: payload?.title, channel, description: payload?.html, fetchMissing: true },
+      feedId,
+      opts,
+    );
+  }
   const isUrlSource = inputPath.startsWith('http://') || inputPath.startsWith('https://');
   const normalizedUrl = isUrlSource ? normalizeArxivUrl(inputPath) : inputPath;
 
@@ -578,6 +611,77 @@ export async function importResolvedPodcastEpisode(
     if (existing.length > 0) throw new DuplicateBookError(existing[0].id);
   }
   return importPodcastEpisode(episode.episodeUrl, episode, opts, feedId);
+}
+
+/** 一条 YouTube 视频的已知信息：订阅条目 / 插件送来的；缺的按 fetchMissing 联网补 */
+export interface YouTubeVideoInput {
+  videoId: string;
+  title?: string;
+  /** 频道名（订阅收录时是订阅源名），落 author */
+  channel?: string;
+  /** 视频简介：HTML 或纯文本，入库前一律转纯文本（音视频页的「简介」按纯文本显示，时间点可点） */
+  description?: string;
+  /** 缺标题 / 频道 / 简介时联网补（粘贴链接、插件导入）；订阅条目自带，不补 */
+  fetchMissing?: boolean;
+}
+
+/**
+ * YouTube 视频导入：落一本 format='transcript' 的音视频资料（同播客单集，media_path 为空），音视频页用在线流播放，
+ * 「提取文字」先拿字幕、没有再下纯音频识别（见 transcriptionService.startYouTubeTranscription）。
+ * source_url 与 file_path 都存规范链接 `https://www.youtube.com/watch?v=<id>`；查重按视频 ID（findYouTubeBook）。
+ */
+export async function importYouTubeVideo(
+  input: YouTubeVideoInput,
+  feedId?: string | null,
+  opts: ImportBookOptions = {},
+): Promise<Book> {
+  const { videoId } = input;
+  const url = canonicalYouTubeUrl(videoId);
+  if (isTauri()) {
+    const existing = await findYouTubeBook(videoId);
+    if (existing) throw new DuplicateBookError(existing.id);
+  }
+  let description = input.description ? htmlToPlainText(input.description) : '';
+  let title = input.title?.trim() ?? '';
+  let channel = input.channel?.trim() ?? '';
+  const [meta, coverData] = await Promise.all([
+    input.fetchMissing && (!title || !channel || !description)
+      ? fetchYouTubeMeta(videoId, { title: !title, channel: !channel, description: !description })
+      : Promise.resolve({} as Awaited<ReturnType<typeof fetchYouTubeMeta>>),
+    fetchYouTubeCover(videoId),
+  ]);
+  title = title || meta.title || '';
+  channel = channel || meta.channel || '';
+  description = description || meta.description || '';
+
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const finalTitle = clampTitle(title || `YouTube ${videoId}`);
+  if (isTauri()) {
+    const db = await getDb();
+    await db.execute(
+      `INSERT INTO books
+         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?, ?)`,
+      [id, url, finalTitle, channel, '', coverData, now, url, feedId ?? null],
+    );
+    // 简介只当阅读页的「简介」；文字稿另在 transcript_segments
+    if (description) {
+      await db.execute('INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)', [id, description])
+        .catch(err => console.warn('[content_raw youtube]', err));
+    }
+  }
+  const book = toBook({
+    id, file_path: url, title: finalTitle,
+    author: channel, language: '',
+    cover_data: coverData, format: 'transcript',
+    media_path: null, source_url: url,
+    total_chars: null, toc: '[]', created_at: now,
+    ai_summary: null, tags: null, topic_id: null, topic_source: null,
+    first_opened_at: null,
+  });
+  // 新布局：先落一份只有页头与来源的转写稿，提取文字后原地重写（refreshTranscriptFile）
+  return folderRoot() ? placeImported(book, opts.destDir, opts.quiet) : book;
 }
 
 async function importPodcastEpisode(

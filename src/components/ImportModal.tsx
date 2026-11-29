@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useBookStore } from '@/stores/bookStore';
 import { usePhotoStore } from '@/stores/photoStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { youTubeVideoIdOf } from '@/services/youtube';
 import { pickBookFiles, pickImportPaths, importSubDir, isSupportedImportPath, getExtension } from '@/services/fileService';
 import { importErrorText } from '@/services/importErrorMessages';
 import * as svc from '@/services/bookService';
@@ -459,8 +460,9 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
       );
       const result = results[0];
       if (result?.book) {
-        // BEV-250：播客单集落 transcript，导入即后台转写
-        toast.success(result.book.format === 'transcript' ? t('modal.podcastImported') : t('modal.articleImported'));
+        // BEV-250：播客单集落 transcript，导入即后台转写；YouTube 视频也落 transcript，文字要用户自己点「提取文字」
+        toast.success(youTubeVideoIdOf(result.book) ? t('modal.videoImported')
+          : result.book.format === 'transcript' ? t('modal.podcastImported') : t('modal.articleImported'));
         setUrl('');
         await notifyImported([result.book.id]);
         onOpenChange(false);

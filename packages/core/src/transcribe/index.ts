@@ -88,6 +88,76 @@ export function parseTranscriptionResult(v: unknown): TranscribeSegment[] {
   return out;
 }
 
+/** 音频文件不完整：文件头写的时长 vs 文件里实际有的音频时长（毫秒） */
+export interface MediaTruncation {
+  declaredMs: number;
+  actualMs: number;
+}
+
+/** 实际字节不到声明的这个比例才算不完整（文件尾标签、编码器的统计误差都在这之内） */
+const TRUNCATED_BYTES_RATIO = 0.98;
+/** 缺得比这还短不提示：很短的音频里几百字节的统计差异不算缺内容 */
+const TRUNCATED_MIN_GAP_MS = 3000;
+const MP3_SAMPLE_RATES: Record<number, number[]> = {
+  3: [44100, 48000, 32000], // MPEG1
+  2: [22050, 24000, 16000], // MPEG2
+  0: [11025, 12000, 8000], // MPEG2.5
+};
+
+/** MP3 开头 ID3v2 标签占的字节数（封面图常放这里）；没有标签返回 0。head 至少 10 字节 */
+export function id3v2TagSize(head: Uint8Array): number {
+  if (head.length < 10 || head[0] !== 0x49 || head[1] !== 0x44 || head[2] !== 0x33) return 0;
+  const size = ((head[6] & 0x7f) << 21) | ((head[7] & 0x7f) << 14) | ((head[8] & 0x7f) << 7) | (head[9] & 0x7f);
+  const footer = head[5] & 0x10 ? 10 : 0;
+  return 10 + size + footer;
+}
+
+/**
+ * 判断 MP3 是不是半截文件：第一帧的 Xing/Info 标签记着全曲帧数和字节数，和文件里实际的音频字节比。
+ * 没有这个标签的 MP3 无从判断，返回 null（这种文件浏览器按文件大小估时长，也不会跳到数据之外）。
+ *
+ * @param audio ID3 标签之后的开头若干字节（够装下第一帧即可）
+ * @param audioBytes ID3 标签之后到文件末尾的总字节数
+ */
+export function detectMp3Truncation(audio: Uint8Array, audioBytes: number): MediaTruncation | null {
+  for (let i = 0; i + 4 <= audio.length; i++) {
+    if (audio[i] !== 0xff || (audio[i + 1] & 0xe0) !== 0xe0) continue;
+    const version = (audio[i + 1] >> 3) & 3;
+    const layer = (audio[i + 1] >> 1) & 3;
+    const bitrate = audio[i + 2] >> 4;
+    const rateIndex = (audio[i + 2] >> 2) & 3;
+    if (version === 1 || layer !== 1 || bitrate === 0 || bitrate === 15 || rateIndex === 3) continue;
+    return truncationFromInfoTag(audio, i, audioBytes - i, version, rateIndex);
+  }
+  return null;
+}
+
+function truncationFromInfoTag(
+  audio: Uint8Array,
+  frameStart: number,
+  actualBytes: number,
+  version: number,
+  rateIndex: number,
+): MediaTruncation | null {
+  const isMpeg1 = version === 3;
+  const mono = ((audio[frameStart + 3] >> 6) & 3) === 3;
+  const tagAt = frameStart + (isMpeg1 ? (mono ? 21 : 36) : (mono ? 13 : 21));
+  if (tagAt + 16 > audio.length) return null;
+  const tag = String.fromCharCode(audio[tagAt], audio[tagAt + 1], audio[tagAt + 2], audio[tagAt + 3]);
+  if (tag !== 'Xing' && tag !== 'Info') return null;
+  const view = new DataView(audio.buffer, audio.byteOffset, audio.byteLength);
+  const flags = view.getUint32(tagAt + 4);
+  // 帧数和字节数都要有，比较才成立（第 0、1 位）
+  if ((flags & 3) !== 3) return null;
+  const frames = view.getUint32(tagAt + 8);
+  const declaredBytes = view.getUint32(tagAt + 12);
+  if (frames === 0 || declaredBytes === 0 || actualBytes >= declaredBytes * TRUNCATED_BYTES_RATIO) return null;
+  const samplesPerFrame = isMpeg1 ? 1152 : 576;
+  const declaredMs = Math.round((frames * samplesPerFrame * 1000) / MP3_SAMPLE_RATES[version][rateIndex]);
+  const actualMs = Math.round((declaredMs * actualBytes) / declaredBytes);
+  return declaredMs - actualMs < TRUNCATED_MIN_GAP_MS ? null : { declaredMs, actualMs };
+}
+
 /** 确认框的预估费用（元）：max(0.1, ceil(小时 × 单价 × 10) / 10) */
 export function estimateCostCny(durationMs: number): number {
   const hours = durationMs / 3_600_000;

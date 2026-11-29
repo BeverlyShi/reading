@@ -25,6 +25,9 @@
 
 ## Chrome YouTube 导入
 
+> **2026-11-23 起**：YouTube 视频（含插件收藏）落音视频资料 `format='transcript'`，不再走 article 导入，见 [阅读器](reader.md)「YouTube 来源文章播放」开头的说明；
+> 插件重复收藏同一视频只更新标题与纯文本简介。下面是改版前的记录。
+
 - `extension/content.js` 识别 YouTube watch / shorts / youtu.be 视频链接，提取标题与可用描述；没有描述也可保存。普通网页继续走 Readability。
 - `extension_server.rs` 与 `extensionImportService.ts` 只对有效 YouTube 视频 URL 放宽空正文校验，仍走既有 article 导入与同 URL 更新逻辑，不增加 schema 或新 format。
 - 原链接保留在 `books.source_url`；`ArticleReader` 根据来源 URL 显示独立播放器，旧 YouTube 文章也适用。文章 HTML 的消毒白名单不变。

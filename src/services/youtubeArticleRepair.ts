@@ -1,0 +1,120 @@
+/**
+ * youtubeArticleRepair — 存量 YouTube「文章」改成音视频资料（启动时跑一次，完成标记落 settings）。
+ *
+ * 以前 YouTube 视频导进来是 format='article'（正文只有简介，阅读器上方挂播放器）；现在是 format='transcript'
+ * 的音视频资料（见 bookService.importYouTubeVideo）。老的那几条逐条改：
+ *   · format 改 transcript；source_url / file_path 改成规范链接（file_path 有 UNIQUE，规范链接已被别的书占着就保留原值）；
+ *   · content_raw 里的简介 HTML 转纯文本（音视频页的简介按纯文本显示）；
+ *   · reading_progress 里文章阅读器记的 `para:N` 位置清掉（音视频的进度是播放时间，另存）；
+ *   · 新布局下文件夹里的 .md 快照按音视频快照重写（页头换成规范链接、正文是来源链接），指纹跟着更新。
+ * 全部改完才写完成标记；中途失败的那条下次启动再来（已改过的不再是 article，不会被重复处理）。
+ * 跑完调用方重读书库。不是 SQL 迁移：要解析网址、转 HTML，SQL 做不了。
+ */
+import { getDb } from './db';
+import { isTauri } from './env';
+import { htmlToPlainText } from './podcast/util';
+import { canonicalYouTubeUrl, getYouTubeVideoId } from './youtube';
+import type { PlaceableBook } from './sources/sourceFiles';
+import { useWikiStore } from '@/stores/wikiStore';
+
+export const YOUTUBE_ARTICLE_REPAIR_KEY = 'youtube_article_to_transcript_done';
+
+interface Row {
+  id: string;
+  file_path: string;
+  title: string;
+  source_url: string | null;
+  created_at: number;
+  rel_path: string | null;
+}
+
+export interface YouTubeArticleRepairPorts {
+  select: <T>(sql: string, params?: unknown[]) => Promise<T>;
+  execute: (sql: string, params?: unknown[]) => Promise<unknown>;
+  /** 新布局下重写这本书的快照（老布局 / 没落盘的不调） */
+  rewriteSnapshot: (book: PlaceableBook, rel: string) => Promise<void>;
+  /** 当前 wiki 根且已是新布局；不是返回 null */
+  folderRoot: () => string | null;
+}
+
+/** 改一轮，返回改过的书 id。已有完成标记直接返回空 */
+export async function repairYouTubeArticles(ports: YouTubeArticleRepairPorts): Promise<string[]> {
+  const done = await ports.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [YOUTUBE_ARTICLE_REPAIR_KEY]);
+  if (done[0]?.value) return [];
+  const rows = await ports.select<Row[]>(
+    `SELECT id, file_path, title, source_url, created_at, rel_path FROM books
+     WHERE format = 'article' AND (instr(source_url, 'youtu') > 0 OR instr(file_path, 'youtu') > 0)`,
+  );
+  const changed: string[] = [];
+  for (const row of rows) {
+    const videoId = getYouTubeVideoId(row.source_url) ?? getYouTubeVideoId(row.file_path);
+    if (!videoId) continue;
+    const url = canonicalYouTubeUrl(videoId);
+    const taken = await ports.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_path = ? AND id <> ? LIMIT 1', [url, row.id]);
+    const filePath = taken.length > 0 ? row.file_path : url;
+
+    const raw = await ports.select<Array<{ raw_text: string | null }>>('SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1', [row.id]);
+    if (raw.length > 0) {
+      await ports.execute('UPDATE content_raw SET raw_text = ? WHERE book_id = ?', [htmlToPlainText(raw[0].raw_text ?? ''), row.id]);
+    }
+    await ports.execute("UPDATE books SET format = 'transcript', source_url = ?, file_path = ? WHERE id = ?", [url, filePath, row.id]);
+    await ports.execute("UPDATE reading_progress SET cfi_position = NULL WHERE book_id = ? AND cfi_position LIKE 'para:%'", [row.id]);
+
+    const root = ports.folderRoot();
+    if (root && row.rel_path) {
+      await ports.rewriteSnapshot(
+        { id: row.id, title: row.title, format: 'transcript', filePath, createdAt: row.created_at, sourceUrl: url },
+        row.rel_path,
+      ).catch(err => console.warn('[youtubeArticleRepair] snapshot rewrite failed, skipped:', row.id, err));
+    }
+    changed.push(row.id);
+  }
+  await ports.execute(
+    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+    [YOUTUBE_ARTICLE_REPAIR_KEY, String(Date.now())],
+  );
+  return changed;
+}
+
+async function productionPorts(): Promise<YouTubeArticleRepairPorts> {
+  const db = await getDb();
+  const [{ folderLayoutRoot }, { rewriteTranscriptSnapshot }] = await Promise.all([
+    import('./sources/bookFolders'),
+    import('./sources/sourceFiles'),
+  ]);
+  return {
+    select: (sql, params) => db.select(sql, params),
+    execute: (sql, params) => db.execute(sql, params),
+    folderRoot: folderLayoutRoot,
+    rewriteSnapshot: (book, rel) => rewriteTranscriptSnapshot(folderLayoutRoot()!, book, rel),
+  };
+}
+
+/**
+ * 启动时跑一次：等 wiki 根读完（快照要按新布局重写），改到了就重读书库、刷新文件树与索引。
+ * 返回的函数取消（还没开始就不开始）。失败只记日志，下次启动再来。
+ */
+export function startYouTubeArticleRepair(onChanged: () => Promise<void> | void): () => void {
+  if (!isTauri()) return () => {};
+  let cancelled = false;
+  let unsubscribe: (() => void) | null = null;
+  const run = () => {
+    unsubscribe?.();
+    unsubscribe = null;
+    if (cancelled) return;
+    void (async () => {
+      try {
+        const changed = await repairYouTubeArticles(await productionPorts());
+        if (changed.length > 0 && !cancelled) await onChanged();
+      } catch (err) {
+        console.warn('[youtubeArticleRepair]', err);
+      }
+    })();
+  };
+  if (useWikiStore.getState().rootLoaded) run();
+  else unsubscribe = useWikiStore.subscribe(state => { if (state.rootLoaded) run(); });
+  return () => {
+    cancelled = true;
+    unsubscribe?.();
+  };
+}

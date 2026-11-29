@@ -55,6 +55,14 @@
 
 ## YouTube 来源文章播放
 
+> **2026-11-23 起 YouTube 视频不再存成文章**：粘贴 / 助手 / 插件 / 订阅四个入口都在 `bookService.importBook` 开头按视频 ID 分流到
+> `importYouTubeVideo`，落 `format='transcript'`（规范链接 `watch?v=<id>`、按视频 ID 查重、简介转纯文本进 `content_raw`），
+> 打开走音视频页 `TranscriptReaderPage`：一律当视频、播 yt-dlp 取的在线流（播放器复用 `ArticleReader/YouTubeStream.tsx` 的同意 / 安装 / 错误界面），
+> 流过期报错时跳过缓存重取、跳回原时间。「提取文字」先拿视频字幕（主进程 `youtube/media.ts` + `subtitles.ts`：原语言、人工优先、
+> 自动字幕去重合并成句，直接写 `transcript_segments`），没有字幕才下纯 m4a 音频到转写缓存再走百炼。存量 YouTube 文章由
+> `services/youtubeArticleRepair.ts` 启动时改一次（settings `youtube_article_to_transcript_done`）。
+> 下面是文章内播放器的老说明，`ArticleReader` 里的播放器还留着给漏网的老文章兜底。
+
 - `ArticleReader` 用 `services/youtube.ts` 从 `sourceUrl` 识别视频 ID，在正文上方挂独立的 `YouTubePlayer`；切换资料通过 key 卸载旧播放器，不把 iframe 写进正文。
 - 桌面 app 通过 `get_youtube_player_url` 获取本地 HTTP 包装页地址；`packages/desktop/src/localServer.ts` 的 `/youtube/<id>` 只接收合法视频 ID，返回固定 HTML，内嵌官方 YouTube 播放器。HTTP 包装页让 WebView 自动提供 Referer，避免直接从 `app://` 页面嵌入缺少来源；浏览器预览直接使用官方 embed。
 - 复用本地插件服务端口 17872–17876，主应用 CSP 仅为 frame-src 增加这五个回环地址。包装页有独立 CSP，无 App IPC、导入 token 或用户正文。播放器不自动播放，提供 YouTube 原链接；服务失败不阻塞阅读，YouTube 自身的登录或禁嵌提示由官方播放器显示。

@@ -7,10 +7,12 @@
  * 「跟着播放滚动」默认开，播放中用户自己滚动就关掉，底部浮出「回到正在播放的位置」。
  * 划选文字出阅读器统一的选中工具条（复制带出处角标 · AI 伴读 · 摘录）；出处位置用时间 `t:<ms>`（红线②：不套 CFI）。
  * 进度用播放时间持久化。
+ * YouTube 资料（sourceUrl 是 YouTube）播在线视频流（主进程 yt-dlp 取直链，见 YouTubeStream）：不算波形、不下载；
+ * 地址约 6 小时过期，放着放着断了就重取一次、接着原来的时间。为转写下到本地的音频只给转写用，播放照旧走在线流。
  */
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
-import { convertFileSrc, invoke } from '@/platform';
+import { convertFileSrc, invoke, openUrl } from '@/platform';
 import { ArrowDown, CalendarDays, Clock, File, Link2, TriangleAlert } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
@@ -22,6 +24,7 @@ import { isTauri } from '@/services/env';
 import { getExtension, getFileName } from '@/services/fileService';
 import { translate } from '@/services/translationService';
 import { getContentRawText } from '@/services/contentRawService';
+import { canonicalYouTubeUrl, youTubeVideoIdOf } from '@/services/youtube';
 import { TIME_CFI_PREFIX } from '@/services/transcriptIndexService';
 import { sourceHost } from '@/services/library/materialsFilter';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
@@ -47,10 +50,18 @@ import { TranscribeButton } from '@/components/transcript/TranscribeAction';
 import { MediaPlayer, PLAYBACK_RATES, type MediaEvents } from '@/components/transcript/MediaPlayer';
 import { useWaveformPeaks } from '@/components/transcript/useWaveformPeaks';
 import { DOC_H1 } from '@/components/wiki/DocCard';
+import { useYouTubeStream, YouTubeStreamStatus } from '@/components/ArticleReader/YouTubeStream';
+import { YouTubePoster } from '@/components/transcript/YouTubePoster';
+import { grantChromeLoginConsent, hasChromeLoginConsent } from '@/services/youtubePlayback';
+import type { MediaTruncation } from '@reading/core/transcribe';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 /** 跟随滚动的节流间隔 */
 const FOLLOW_THROTTLE_MS = 600;
+/** 半截文件最多跳到真实音频结尾前这么多毫秒：跳到数据之外播放器会直接报错 */
+const TRUNCATED_SEEK_MARGIN_MS = 500;
+/** YouTube 流报错后重取地址的最小间隔：重取来的地址还是放不了就不再重取，报放不了 */
+const YOUTUBE_REFRESH_GAP_MS = 60_000;
 
 /** 说话人编号 → 展示名（BEV-250 diarization）。0 基转 1 基，更符合人类阅读。 */
 function speakerLabel(id: number): string {
@@ -336,6 +347,11 @@ export function TranscriptReaderPage({
   const [rate, setRate] = useState<number>(1);
   const [collapsed, setCollapsed] = useState(false);
   const [mediaError, setMediaError] = useState(false);
+  /** 放行时就找不到文件（真的被移动或删除了）；文件在但放不了是 mediaError */
+  const [fileMissing, setFileMissing] = useState(false);
+  const [truncation, setTruncation] = useState<MediaTruncation | null>(null);
+  /** 半截文件里真实音频的长度（毫秒），正常文件是 Infinity；事件回调里要读最新值，所以放 ref */
+  const playableMsRef = useRef(Infinity);
   const [mtimeMs, setMtimeMs] = useState<number | null>(null);
   // 跟随滚动：follow = 开关；detached = 播放中被用户自己滚走了（浮出「回到正在播放的位置」）
   const [follow, setFollow] = useState(true);
@@ -351,29 +367,59 @@ export function TranscriptReaderPage({
   const lastFollowRef = useRef(0);
   const curSegRef = useRef(-1);
   curSegRef.current = curSeg;
+  const currentMsRef = useRef(0);
+  currentMsRef.current = currentMs;
   const playingRef = useRef(false);
   playingRef.current = playing;
 
-  const isVideo = book?.mediaPath ? VIDEO_EXTS.includes(getExtension(book.mediaPath).toLowerCase()) : false;
+  const youTubeId = book ? youTubeVideoIdOf(book) : null;
+  // YouTube 播在线流（桌面版才取得到）；本地下的音频只给转写用。
+  // 打开不取：先摆封面，点播放 / 点某一句才取（取一次十来秒，还可能要借登录）
+  const youTube = useYouTubeStream(youTubeId && isTauri() ? youTubeId : null, { autoStart: false });
+  const localMediaPath = youTubeId ? undefined : book?.mediaPath;
+  const isVideo = youTubeId ? true : localMediaPath ? VIDEO_EXTS.includes(getExtension(localMediaPath).toLowerCase()) : false;
   // ⑤ asset 作用域已收窄为空：播放前先对这一个文件动态授权，授权后再生成可播 URL
   const [mediaUrl, setMediaUrl] = useState('');
   useEffect(() => {
     let cancelled = false;
-    const path = book?.mediaPath;
+    const path = localMediaPath;
     setMediaError(false);
+    setFileMissing(false);
+    setTruncation(null);
+    playableMsRef.current = Infinity;
     if (!path || !isTauri()) { setMediaUrl(''); return; }
     void (async () => {
       try {
-        const info = await invoke<{ mtimeMs?: number | null } | undefined>('allow_media_file', { path });
-        if (!cancelled) setMtimeMs(info?.mtimeMs ?? null);
-      } catch { /* 授权失败仍尝试，至多走 mediaError */ }
+        const info = await invoke<{ mtimeMs?: number | null; truncation?: MediaTruncation | null } | undefined>('allow_media_file', { path });
+        if (!cancelled) {
+          setMtimeMs(info?.mtimeMs ?? null);
+          setTruncation(info?.truncation ?? null);
+          playableMsRef.current = info?.truncation?.actualMs ?? Infinity;
+        }
+      } catch {
+        // 授权失败仍尝试，至多走 mediaError
+        if (!cancelled) setFileMissing(true);
+      }
       if (!cancelled) setMediaUrl(convertFileSrc(path));
     })();
     return () => { cancelled = true; };
-  }, [book?.mediaPath]);
+  }, [localMediaPath]);
+  const playUrl = youTubeId ? (youTube.state.kind === 'ready' ? youTube.state.url : '') : mediaUrl;
+  // 事件回调里要读最新的那份
+  const youTubeRef = useRef({ id: youTubeId, stream: youTube, lastRefreshAt: 0 });
+  youTubeRef.current.id = youTubeId;
+  youTubeRef.current.stream = youTube;
+  // 点了封面 / 某一句才开始取流的：取到、元数据就绪后接着放
+  const autoPlayRef = useRef(false);
+  const startYouTube = useCallback(() => {
+    const yt = youTubeRef.current;
+    if (!yt.id || yt.stream.state.kind !== 'idle') return;
+    autoPlayRef.current = true;
+    yt.stream.start();
+  }, []);
 
   // 播客音频还没下到本地（导入时的下载失败了 / 重启过）：打开就补下
-  const needsDownload = !!book && book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
+  const needsDownload = !!book && !youTubeId && book.format === 'transcript' && !book.mediaPath && !!book.sourceUrl;
   // 补下发起之前的那一帧也算「下载中」，下载失败后才落到「源文件不可用」
   const [downloadKicked, setDownloadKicked] = useState(false);
   useEffect(() => {
@@ -448,13 +494,19 @@ export function TranscriptReaderPage({
 
   const seek = useCallback((ms: number, play: boolean) => {
     const m = mediaRef.current;
-    if (!m) { pendingSeekRef.current = ms; return; }
-    const max = Number.isFinite(m.duration) && m.duration > 0 ? m.duration * 1000 : Infinity;
-    const target = Math.min(Math.max(0, ms), max);
+    if (!m) {
+      // 还没有播放器（YouTube 没开始取流）：记下位置，要放的话顺手开始取
+      pendingSeekRef.current = ms;
+      if (play) startYouTube();
+      return;
+    }
+    const elementMax = Number.isFinite(m.duration) && m.duration > 0 ? m.duration * 1000 : Infinity;
+    const max = Math.min(elementMax, playableMsRef.current - TRUNCATED_SEEK_MARGIN_MS);
+    const target = Math.max(0, Math.min(ms, max));
     m.currentTime = target / 1000;
     applyTime(target);
     if (play) void m.play().catch(() => {});
-  }, [applyTime]);
+  }, [applyTime, startYouTube]);
 
   const seekTo = useCallback((ms: number) => seek(ms, true), [seek]);
 
@@ -483,14 +535,14 @@ export function TranscriptReaderPage({
 
   const togglePlay = useCallback(() => {
     const m = mediaRef.current;
-    if (!m) return;
+    if (!m) { startYouTube(); return; }
     if (m.paused) void m.play().catch(() => {});
     else m.pause();
-  }, []);
+  }, [startYouTube]);
 
   const skip = useCallback((delta: number) => {
     const m = mediaRef.current;
-    if (m) seek(m.currentTime * 1000 + delta, false);
+    if (m) seek(Math.min(m.currentTime * 1000, playableMsRef.current) + delta, false);
   }, [seek]);
 
   const cycleRate = useCallback(() => {
@@ -504,37 +556,55 @@ export function TranscriptReaderPage({
   const events = useMemo<MediaEvents>(() => ({
     onTimeUpdate: (e: SyntheticEvent<HTMLMediaElement>) => {
       const m = e.currentTarget;
-      const ms = m.currentTime * 1000;
+      // 半截文件播完时浏览器会把时间直接跳到文件头写的总长
+      const ms = Math.min(m.currentTime * 1000, playableMsRef.current);
       applyTime(ms);
       // 节流持久化播放进度（红线②：时间，不用 CFI）
       const now = Date.now();
       if (now - lastSaveRef.current > 3000) {
         lastSaveRef.current = now;
         void saveTranscriptPosition(bookId, ms);
-        if (m.duration > 0) {
-          void saveProgress(bookId, { progressPercent: Math.round((ms / 1000 / m.duration) * 100), lastReadAt: now });
+        const totalMs = Math.min(m.duration * 1000, playableMsRef.current);
+        if (totalMs > 0) {
+          void saveProgress(bookId, { progressPercent: Math.round((ms / totalMs) * 100), lastReadAt: now });
         }
       }
     },
     onLoadedMetadata: (e: SyntheticEvent<HTMLMediaElement>) => {
       const m = e.currentTarget;
       m.playbackRate = rate;
-      if (Number.isFinite(m.duration)) setDurationMs(m.duration * 1000);
+      const totalMs = Math.min(m.duration * 1000, playableMsRef.current);
+      if (Number.isFinite(totalMs)) setDurationMs(totalMs);
       const pending = pendingSeekRef.current;
       pendingSeekRef.current = null;
       const pos = pending ?? restoreMsRef.current;
-      if (pos > 0 && pos / 1000 < m.duration - 1) {
+      if (pos > 0 && pos < totalMs - 1000) {
         m.currentTime = pos / 1000;
         applyTime(pos);
       }
+      if (autoPlayRef.current) {
+        autoPlayRef.current = false;
+        void m.play().catch(() => {});
+      }
     },
     onDurationChange: (e: SyntheticEvent<HTMLMediaElement>) => {
-      const d = e.currentTarget.duration;
-      if (Number.isFinite(d) && d > 0) setDurationMs(d * 1000);
+      const d = Math.min(e.currentTarget.duration * 1000, playableMsRef.current);
+      if (Number.isFinite(d) && d > 0) setDurationMs(d);
     },
     onPlay: () => setPlaying(true),
     onPause: () => setPlaying(false),
-    onError: () => setMediaError(true),
+    onError: () => {
+      const yt = youTubeRef.current;
+      if (!yt.id) { setMediaError(true); return; }
+      setPlaying(false);
+      // 流地址过期 / 换了网络：重取一次，接着放到的地方（loadedmetadata 时跳过去）
+      const now = Date.now();
+      if (now - yt.lastRefreshAt < YOUTUBE_REFRESH_GAP_MS) { yt.stream.fail('playback'); return; }
+      yt.lastRefreshAt = now;
+      const at = Math.max(mediaRef.current ? mediaRef.current.currentTime * 1000 : 0, currentMsRef.current);
+      if (at > 0) pendingSeekRef.current = at;
+      yt.stream.refresh();
+    },
     // rate 只在 loadedmetadata 时读一次（换源时恢复速度），不必让事件对象跟着变
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [applyTime, bookId, saveProgress]);
@@ -545,7 +615,7 @@ export function TranscriptReaderPage({
   useEffect(() => {
     return () => {
       const m = mediaRef.current;
-      if (m && m.currentTime > 0) void saveTranscriptPosition(bookId, m.currentTime * 1000);
+      if (m && m.currentTime > 0) void saveTranscriptPosition(bookId, Math.min(m.currentTime * 1000, playableMsRef.current));
     };
   }, [bookId]);
 
@@ -561,18 +631,61 @@ export function TranscriptReaderPage({
       : fileName && fileName.replace(/\.[^.]+$/, '') !== book.title ? fileName : null
     : null;
 
-  const unavailable = downloading || (needsDownload && !downloadKicked) ? (
+  const watchUrl = youTubeId ? canonicalYouTubeUrl(youTubeId) : '';
+  const youTubeState = youTube.state;
+  const youTubeUnavailable = !youTubeId || !isTauri() || youTubeState.kind === 'ready' ? null
+    : youTubeState.kind === 'idle' || (youTubeState.kind === 'loading' && !youTubeState.firstRun) ? (
+    <YouTubePoster
+      videoId={youTubeId}
+      cover={book?.coverData}
+      loading={youTubeState.kind === 'loading'}
+      durationMs={totalMs}
+      onPlay={startYouTube}
+    />
+  ) : (
+    <YouTubeStreamStatus
+      stream={youTube}
+      frameClassName="aspect-video w-full rounded-md bg-hover"
+      onDecline={() => youTube.fail('login-needed')}
+      openOnYouTube={(
+        <a
+          href={watchUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline"
+          onClick={event => { event.preventDefault(); void openUrl(watchUrl).catch(() => {}); }}
+        >{t('youtube.openOnYouTubeStandalone')}</a>
+      )}
+    />
+  );
+
+  const unavailable = youTubeUnavailable ?? (downloading || (needsDownload && !downloadKicked) ? (
     <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">
       {t('transcript.downloading')}
     </div>
-  ) : book?.mediaPath && isTauri() && !mediaUrl && !mediaError ? (
+  ) : localMediaPath && isTauri() && !mediaUrl && !mediaError ? (
     <div className="h-12" />
-  ) : mediaError || !mediaUrl ? (
+  ) : mediaError || !playUrl ? (
     <div className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
       <TriangleAlert className="size-3 shrink-0" />
-      {t('transcript.mediaMissing')}
+      {fileMissing || !playUrl ? t('transcript.mediaMissing') : t('transcript.mediaUnplayable')}
+    </div>
+  ) : undefined);
+
+  const truncatedNotice = truncation ? (
+    <div data-truncated-notice="" className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">
+      <TriangleAlert className="size-3 shrink-0" />
+      {t('transcript.mediaTruncated', { actual: formatClock(truncation.actualMs), declared: formatClock(truncation.declaredMs) })}
     </div>
   ) : undefined;
+
+  // YouTube 提取文字被要求登录、用户又还没同意借 Chrome 登录：报错里直接给「借用 Chrome 登录并重试」，
+  // 不用先去播放器里点一遍（这类网络每个视频都要登录，先点提取文字是常见路径）
+  const loginBlocked = !!youTubeId && transcribeError === i18n.t('import:transcribe.youtubeLoginNeeded') && !hasChromeLoginConsent();
+  const retryWithChromeLogin = () => {
+    grantChromeLoginConsent();
+    void retryTranscription(bookId);
+  };
 
   const showCapsule = detached && !follow && curSeg >= 0;
 
@@ -605,11 +718,12 @@ export function TranscriptReaderPage({
           {intro && <TranscriptIntro text={intro} onSeek={seekTo} />}
 
           <MediaPlayer
-            src={mediaUrl}
+            src={playUrl}
             isVideo={isVideo}
             mediaRef={setMediaEl}
             events={events}
             unavailable={unavailable}
+            notice={truncatedNotice}
             playing={playing}
             currentMs={currentMs}
             durationMs={durationMs}
@@ -643,7 +757,7 @@ export function TranscriptReaderPage({
                     className="data-checked:bg-foreground"
                   />
                 </label>
-                {book && <TranscribeButton book={book} />}
+                {book && <TranscribeButton book={book} knownDurationMs={durationMs || null} />}
                 </div>
               )}
             </div>
@@ -671,12 +785,16 @@ export function TranscriptReaderPage({
                     {t('transcript.failed')}
                   </div>
                   <p className="text-meta leading-prose break-all text-muted-foreground">{transcribeError}</p>
-                  <Button variant="outline" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
+                  {loginBlocked ? (
+                    <Button onClick={retryWithChromeLogin}>{t('transcript.retryWithChromeLogin')}</Button>
+                  ) : (
+                    <Button variant="outline" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
+                  )}
                 </div>
               ) : (
                 <div className="flex flex-col items-center gap-3 py-12 text-center">
                   <div className="text-xs text-muted-foreground">{t('transcript.empty')}</div>
-                  {book && <TranscribeButton book={book} variant="primary" />}
+                  {book && <TranscribeButton book={book} variant="primary" knownDurationMs={durationMs || null} />}
                 </div>
               )
             ) : (
@@ -685,7 +803,9 @@ export function TranscriptReaderPage({
                   <div className="mb-3 flex items-center gap-2 rounded-lg bg-destructive/10 px-3 py-2 text-meta text-muted-foreground">
                     <TriangleAlert className="size-3 shrink-0 text-destructive" />
                     <span className="min-w-0 flex-1 truncate" title={transcribeError}>{t('transcript.failed')} · {transcribeError}</span>
-                    <Button variant="ghost" size="sm" onClick={() => void retryTranscription(bookId)}>{t('transcript.retry')}</Button>
+                    <Button variant="ghost" size="sm" onClick={loginBlocked ? retryWithChromeLogin : () => void retryTranscription(bookId)}>
+                      {loginBlocked ? t('transcript.retryWithChromeLogin') : t('transcript.retry')}
+                    </Button>
                   </div>
                 )}
                 <div ref={transcriptRef} onClick={handleTranscriptClick} onCopy={handleCopy}>

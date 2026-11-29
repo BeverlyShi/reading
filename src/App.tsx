@@ -49,6 +49,7 @@ import { initExtensionImportListener } from '@/services/extensionImportService';
 import { initMcpBridgeListener } from '@/services/mcpBridgeService';
 import { startPdfPagesBackfill } from '@/services/pdfPagesBackfill';
 import { startBookTextBackfill } from '@/services/bookTextService';
+import { startYouTubeArticleRepair } from '@/services/youtubeArticleRepair';
 import { publishAppView } from '@/services/appContextService';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
@@ -163,6 +164,8 @@ function App() {
   useEffect(() => startPdfPagesBackfill(), []);
   // 存量 PDF / EPUB / 转写稿补文字版（给助手读，.reading/texts/）：每个 wiki 根只全量补一次（见 bookTextService）
   useEffect(() => startBookTextBackfill(), []);
+  // 存量 YouTube「文章」改成音视频资料：wiki 根读完后跑一次，改到了就重读书库（见 youtubeArticleRepair）
+  useEffect(() => startYouTubeArticleRepair(() => useBookStore.getState().loadBooks()), []);
 
   // 界面语言：启动语言已按本机缓存 / 系统语言同步定好（见 src/i18n），这里再对一次 settings 表里的显式选择。
   // 语言一变，下面整棵界面按 key 重挂（类似刷新）：memo 过的文案、非 hook 的时间格式化都换成新语言。

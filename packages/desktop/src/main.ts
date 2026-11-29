@@ -21,6 +21,7 @@ import './articleImages';
 import './photos';
 import './remotePdf';
 import './transcribe';
+import './youtube/media';
 import './zhihu';
 import { shutdownYouTubeStream } from './youtube/stream';
 import { stopWikiWatcher } from './wikiWatcher';

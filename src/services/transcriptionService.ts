@@ -6,7 +6,8 @@
  * 本层负责：① 取百炼 Key 并触发（导入不自动转写，用户在阅读页点「提取文字」才走到这里）；
  * ② 把 `transcribe-progress` 事件转交 UI（BEV-216 消费）；
  * ③ 可选 DeepSeek 清洗——**红线①：绝不改动 ASR 句子边界**，校验失败或任一环节出错即回退原始转写；
- * ④ 播客导入后只把音频下载到本地（download_media），未转写也能播放。
+ * ④ 播客导入后只把音频下载到本地（download_media），未转写也能播放；
+ * ⑤ YouTube 视频先拿自带字幕，没有字幕才下纯音频走本地链路（startYouTubeTranscription）。
  */
 import { invoke, listen, type Unlisten as UnlistenFn } from '@/platform';
 import { isTauri } from './env';
@@ -16,6 +17,8 @@ import { buildCleanupPrompt } from './prompts/transcript';
 import { getApiKey as getDeepSeekKey } from './translationService';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import { resolvePodcastEpisode } from './podcast';
+import { youTubeVideoIdOf } from './youtube';
+import { hasChromeLoginConsent } from './youtubePlayback';
 import { TRANSCRIBE_PROVIDER } from '@reading/core/transcribe';
 import type { Book } from '@/types/book';
 
@@ -171,6 +174,74 @@ export async function startPodcastTranscription(
       );
     }
     return { usage: result.usage, cached: result.cached === true };
+  } finally {
+    unlisten?.();
+  }
+}
+
+/** 主进程 YouTube 命令的报错带 `[YOUTUBE:<code>]`：换成界面语言的说法，其余原样 */
+export function youTubeErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const code = /\[YOUTUBE:([\w-]+)\]/.exec(raw)?.[1];
+  if (!code) return raw;
+  if (code === 'login-needed') return i18n.t('import:transcribe.youtubeLoginNeeded');
+  return raw.slice(raw.indexOf(']', raw.indexOf('[YOUTUBE:')) + 1).trim() || raw;
+}
+
+/**
+ * YouTube 视频提取文字：
+ *  ① 先拿视频自带的字幕（主进程 youtube_subtitles_transcribe，直接写 transcript_segments，不计费）；
+ *  ② 没有能用的字幕才要百炼 Key：只下纯音频到缓存（youtube_download_audio，写回 media_path，回调上层更新内存），
+ *     再照本地音视频走 transcribe_media。画面不下，播放仍用在线流。
+ * 被 YouTube 要求登录时沿用「在 app 里播放」里用户的同意（借 Chrome 登录）。清洗与本地链路同一套。
+ */
+export async function startYouTubeTranscription(
+  book: Book,
+  onProgress?: (p: TranscribeProgress) => void,
+  onMediaPath?: (path: string) => void,
+  opts: TranscribeOptions = {},
+): Promise<TranscribeResult> {
+  if (!isTauri()) return { cached: false };
+  const videoId = youTubeVideoIdOf(book);
+  if (!videoId) return { cached: false };
+  const allowChromeLogin = hasChromeLoginConsent();
+
+  let unlisten: UnlistenFn | undefined;
+  if (onProgress) {
+    unlisten = await listen<TranscribeProgress>('transcribe-progress', e => {
+      const p = e.payload as TranscribeProgress & { bookId?: string };
+      if (!p.bookId || p.bookId === book.id) onProgress(p);
+    });
+  }
+  try {
+    const subs = await invoke<{ found: boolean; segments?: TranscriptSegment[] }>('youtube_subtitles_transcribe', {
+      input: { bookId: book.id, videoId, allowChromeLogin },
+    }).catch(err => { throw new Error(youTubeErrorMessage(err)); });
+    if (subs.found && subs.segments?.length) {
+      if (opts.cleanup !== false) {
+        await cleanupTranscript(book.id, subs.segments).catch(err =>
+          console.warn('[youtube] cleanup skipped, keeping raw subtitles:', err),
+        );
+      }
+      return { cached: false };
+    }
+
+    const key = await getDashscopeKey();
+    if (!key) throw new Error(i18n.t('import:transcribe.youtubeNoSubtitlesNoKey'));
+    // 下过的音频在缓存里还在就直接用（主进程按视频认那个目录）；被系统清掉了就重下
+    const { mediaPath } = await invoke<{ mediaPath: string }>('youtube_download_audio', {
+      input: { bookId: book.id, videoId, allowChromeLogin },
+    }).catch(err => { throw new Error(youTubeErrorMessage(err)); });
+    if (mediaPath !== book.mediaPath) onMediaPath?.(mediaPath);
+    const out = await invoke<CommandOutput>('transcribe_media', {
+      input: { bookId: book.id, mediaPath, key, force: opts.force === true, durationMs: opts.durationMs ?? null },
+    });
+    if (opts.cleanup !== false) {
+      await cleanupTranscript(book.id, out.segments).catch(err =>
+        console.warn('[youtube] cleanup skipped, keeping raw transcript:', err),
+      );
+    }
+    return { usage: out.usage, cached: out.cached === true };
   } finally {
     unlisten?.();
   }

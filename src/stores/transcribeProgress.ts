@@ -24,9 +24,14 @@ export function deriveProgress(p: TranscribeProgress): TranscribeView {
     // BEV-258 本地链路：抽出的音频上传百炼临时存储（换 oss:// 链接喂带 diarization 的录音文件识别）
     case 'upload':
       return { phase: p.phase, percent: 8, label: i18n.t('import:transcribe.phase.upload') };
-    // BEV-250 播客远端链路：下载远端音频
+    // BEV-250 播客远端链路：下载远端音频；YouTube 下纯音频时带下载百分比（进度条停在抽音频之前，只在文案里报）
     case 'download':
-      return { phase: p.phase, percent: 8, label: i18n.t('import:transcribe.phase.download') };
+      return typeof p.percent === 'number'
+        ? { phase: p.phase, percent: 4, label: i18n.t('import:transcribe.phase.downloadPercent', { percent: p.percent }) }
+        : { phase: p.phase, percent: 8, label: i18n.t('import:transcribe.phase.download') };
+    // YouTube：先找视频自带的字幕
+    case 'subtitles':
+      return { phase: p.phase, percent: 3, label: i18n.t('import:transcribe.phase.subtitles') };
     case 'chunked':
       return { phase: p.phase, percent: 10, label: i18n.t('import:transcribe.phase.chunked', { count: n(p.segments) }) };
     case 'asr': {

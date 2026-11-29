@@ -16,7 +16,8 @@ const books = [
   book({ id: 'pod001aaaa', title: '一期播客', format: 'transcript', transcriptReady: false }),
   book({ id: 'pod002bbbb', title: '转好的播客', format: 'transcript', transcriptReady: true }),
   book({ id: 'art003cccc', title: '一篇文章', format: 'article' }),
-  book({ id: 'yt004dddd', title: 'CMU AI Agents 10', format: 'article', sourceUrl: 'https://www.youtube.com/watch?v=nKUBrXFQBUM' }),
+  book({ id: 'bv004dddd', title: '一期 B 站视频', format: 'article', sourceUrl: 'https://www.bilibili.com/video/BV1xx411c7mD' }),
+  book({ id: 'yt005eeee', title: 'CMU AI Agents 10', format: 'transcript', transcriptReady: false, sourceUrl: 'https://www.youtube.com/watch?v=nKUBrXFQBUM' }),
 ];
 
 const segments = [
@@ -49,11 +50,18 @@ describe('transcribe_media', () => {
 
   it('视频网站导进来的网页记录：说清 app 转写不了、不要自己下载或绕网站验证，直接告诉用户', async () => {
     const d = media();
-    const err = (await transcribeMedia({ book_id: 'b_yt004d' }, d).catch((e: unknown) => e)) as Error;
+    const err = (await transcribeMedia({ book_id: 'b_bv004d' }, d).catch((e: unknown) => e)) as Error;
     expect(err).toBeInstanceOf(McpToolError);
-    expect(err.message).toMatch(/从 youtube\.com 导进来的网页记录/);
+    expect(err.message).toMatch(/从 bilibili\.com 导进来的网页记录/);
     expect(err.message).toMatch(/不要自己去下载音视频[\s\S]*绕过网站的验证/);
     expect(d.startTranscription).not.toHaveBeenCalled();
+  });
+
+  it('YouTube 视频是音视频资料：照常开始转写（app 先拿字幕，没有再下音频）', async () => {
+    const d = media();
+    const result = await transcribeMedia({ book_id: 'b_yt005e' }, d) as Reply;
+    expect(result).toMatchObject({ book_id: 'b_yt005e', status: '已开始转写' });
+    expect(d.startTranscription).toHaveBeenCalledWith('yt005eeee', expect.objectContaining({ force: false }));
   });
 
   it('已转写且没传 force → 报时长、句数与前三句，指路读文字稿（不点名工具），不再转', async () => {
