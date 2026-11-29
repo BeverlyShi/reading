@@ -23,6 +23,7 @@ import {
   type MarkdownToken,
   type RenderContext,
 } from '@tiptap/react';
+import type { NodeType } from '@tiptap/pm/model';
 import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-list';
@@ -927,9 +928,9 @@ let schema: ReturnType<typeof getSchema> | null = null;
  * 这里把块容器里成串的行内节点包回一个段落；序列化出来仍是原来那一行，文件不变。
  */
 function wrapStrayInline(node: JSONContent): JSONContent {
-  if (!node.content?.length) return node;
   schema ??= getSchema(wikiMarkdownExtensions);
   const type = node.type ? schema.nodes[node.type] : undefined;
+  if (!node.content?.length) return fillEmptyContainer(node, type);
   const content = node.content.map(wrapStrayInline);
   if (!type || type.isTextblock || !type.contentMatch.matchType(schema.nodes.paragraph)) return { ...node, content };
   const isInline = (child: JSONContent) => child.type === 'text' || Boolean(child.type && schema!.nodes[child.type]?.isInline);
@@ -942,6 +943,17 @@ function wrapStrayInline(node: JSONContent): JSONContent {
     run.push(child);
   }
   return { ...node, content: wrapped };
+}
+
+/**
+ * 有序列表最后一项是空项（落盘为 `4. `）时，官方解析器给出一个没有子节点的 listItem。
+ * listItem 至少要一个段落，这样的项编辑器里点进去光标落不下、打不了字。
+ * 必须有内容却是空的块容器，补一个空段落；序列化出来仍是原来的 `4. `。
+ */
+function fillEmptyContainer(node: JSONContent, type: NodeType | undefined): JSONContent {
+  if (!type || type.isTextblock || type.isLeaf || type.contentMatch.validEnd) return node;
+  if (!type.contentMatch.matchType(schema!.nodes.paragraph)) return node;
+  return { ...node, content: [{ type: 'paragraph' }] };
 }
 
 /** 编辑器同款 schema（节点集合与 wikiEditorExtensions 一致，后者只多了 NodeView） */

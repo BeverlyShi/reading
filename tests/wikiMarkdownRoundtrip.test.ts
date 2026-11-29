@@ -9,7 +9,7 @@
  * 语法被破坏（含被转义成 `\[\[`、`\*` 之类）一律算不达标。
  */
 import { describe, it, expect } from 'vitest';
-import { Editor } from '@tiptap/react';
+import { Editor, getSchema } from '@tiptap/react';
 import {
   docToMarkdown,
   markdownToDoc,
@@ -530,6 +530,26 @@ describe('空段落', () => {
 
   it('只有空段落的文档序列化成空串', () => {
     expect(docToMarkdown({ type: 'doc', content: [{ type: 'paragraph' }] })).toBe('');
+  });
+});
+
+// ── 空列表项 ──────────────────────────────────────────────────────────────
+// 编辑器里回车新开的空项落盘是 `4. `。它是列表最后一项时，解析器读回来是一个连段落都没有的列表项，
+// 不合 schema（listItem 至少要一个段落），编辑器里点进去光标落不下、打不了字。
+describe('空列表项', () => {
+  const cases: [string, string][] = [
+    ['有序列表末尾的空项', '1. 甲\n2. 乙\n3. \n\n## 下一节'],
+    ['无序列表末尾的空项', '- 甲\n- \n\n正文'],
+    ['待办清单末尾的空项', '- [ ] 甲\n- [ ] \n\n正文'],
+  ];
+
+  it.each(cases)('%s：读回来补一个空段落，文档合 schema', (_name, src) => {
+    const node = getSchema(wikiMarkdownExtensions).nodeFromJSON(markdownToDoc(src));
+    expect(() => node.check()).not.toThrow();
+  });
+
+  it.each(cases)('%s：往返一字不差', (_name, src) => {
+    keepsBytes(src);
   });
 });
 
