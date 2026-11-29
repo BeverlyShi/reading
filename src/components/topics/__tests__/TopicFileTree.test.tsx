@@ -281,3 +281,30 @@ describe('TopicFileTree 新建与落点', () => {
     expect(moved.map(node => node.name)).toEqual(['甲', '乙']);
   });
 });
+
+describe('TopicFileTree 名字悬停提示', () => {
+  const hover = (name: string) => fireEvent.pointerEnter(screen.getByRole('button', { name }), { pointerType: 'mouse', buttons: 0 });
+
+  it('名字被截断时，停一会儿弹出全名；名字完整的不弹', async () => {
+    vi.useFakeTimers();
+    try {
+      setup({ nodes: [page('一个特别特别长的页面标题'), page('短')] });
+      const long = screen.getByRole('button', { name: '一个特别特别长的页面标题' }).querySelector('[data-tree-name]') as HTMLElement;
+      Object.defineProperty(long, 'scrollWidth', { configurable: true, value: 300 });
+      Object.defineProperty(long, 'clientWidth', { configurable: true, value: 120 });
+
+      hover('短');
+      await act(async () => { vi.advanceTimersByTime(600); });
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+
+      fireEvent.pointerLeave(screen.getByRole('button', { name: '短' }));
+      hover('一个特别特别长的页面标题');
+      await act(async () => { vi.advanceTimersByTime(200); });
+      expect(document.querySelector('[data-slot="tooltip-content"]')).toBeNull();
+      await act(async () => { vi.advanceTimersByTime(400); });
+      expect(document.querySelector('[data-slot="tooltip-content"]')?.textContent).toContain('一个特别特别长的页面标题');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

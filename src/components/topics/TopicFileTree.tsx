@@ -38,6 +38,7 @@ import { MENU_ITEM } from './TopicActionsMenu';
 import {
   applyTreeOp, canDropAllInto, filterTopicTree, flattenTopicTree, mergeTreeImports, planTreeMoves, treeBaseName, treeParentOf, type TopicTreeNode, type TreeImportRow, type TreeOptimisticOp,
 } from './topicTreeModel';
+import { useTreeNameTip } from './TreeNameTip';
 import { NO_SELECTION, selectAll, selectOne, selectRange, stepRange, toggleOne, topLevelNodes, type TreeSelection } from './topicTreeSelection';
 
 const EXPANDED_KEY = (topicDir: string) => `wenji.topicTreeOpen:${topicDir}`;
@@ -472,6 +473,7 @@ export function TopicFileTree({
 
   // 走到哪一行，滚到哪一行
   const treeRef = useRef<HTMLDivElement>(null);
+  const nameTip = useTreeNameTip();
   useEffect(() => {
     treeRef.current?.querySelector('[role="treeitem"][aria-selected="true"]')?.scrollIntoView?.({ block: 'nearest' });
   }, [activeRel]);
@@ -961,6 +963,7 @@ export function TopicFileTree({
             setTimeout(() => setMenuZone(zone => (zone === topicDir ? null : zone)), 450);
           }
         }}
+        onScroll={nameTip.hide}
         onDragOver={event => overTarget(event, topicDir)}
         onDragLeave={event => { if (event.currentTarget === event.target) setDropTarget(null); }}
         onDrop={event => dropOn(event, topicDir)}
@@ -1057,6 +1060,7 @@ export function TopicFileTree({
                 ) : (
                   <button
                     type="button"
+                    {...(pending ? {} : nameTip.bind(node.name, node.kind === 'book' && node.reference ? t('tree.alsoIn', { topic: node.fileRel.split('/')[0] }) : undefined))}
                     title={pending ? (pending.status === 'failed' ? pending.error : t(pending.status === 'queued' ? 'tree.importQueued' : 'tree.importing')) : undefined}
                     onClick={(event: MouseEvent) => {
                       if (pending) return;
@@ -1070,8 +1074,11 @@ export function TopicFileTree({
                     onDoubleClick={event => { if (node.kind !== 'folder' && !pending && !event.metaKey && !event.ctrlKey && !event.shiftKey) onOpen(node, true); }}
                     className={cn(
                       'flex h-full min-w-0 flex-1 items-center gap-1.5 pr-2 text-left text-ui outline-hidden rounded-md',
-                      // 文件夹悬停时行尾有「+」和「⋯」两个按钮，名字给它们让位
-                      node.kind === 'folder' && editable && 'group-hover:pr-[52px] group-has-[[data-popup-open]]:pr-[52px]',
+                      // 悬停时行尾浮出按钮（文件夹「+」「⋯」、文件「⋯」、导入中的重试 / 取消），名字截短给它们让位，不压字
+                      editable && (node.kind === 'folder'
+                        ? 'group-hover:pr-[52px] group-has-[[data-popup-open]]:pr-[52px]'
+                        : 'group-hover:pr-[30px] group-has-[[data-popup-open]]:pr-[30px]'),
+                      pending && pending.status !== 'importing' && pending.status !== 'scanning' && (pending.status === 'failed' ? 'group-hover:pr-[52px]' : 'group-hover:pr-[30px]'),
                       dropping ? 'text-link' : pending ? 'text-muted-foreground' : active ? 'text-foreground' : 'text-fg-2',
                     )}
                   >
@@ -1081,10 +1088,7 @@ export function TopicFileTree({
                         <NodeIcon node={node} dropping={dropping} wikiRoot={wikiRoot} />
                       </motion.span>
                     ) : <NodeIcon node={node} dropping={dropping} wikiRoot={wikiRoot} />}
-                    <span
-                      className="min-w-0 flex-1 truncate"
-                      title={node.kind === 'book' && node.reference ? t('tree.alsoIn', { topic: node.fileRel.split('/')[0] }) : undefined}
-                    >
+                    <span data-tree-name className="min-w-0 flex-1 truncate">
                       {node.name}
                     </span>
                     {/* 行尾标记一律靠右对齐；悬停时让位给「⋯」（同一个位置） */}
@@ -1204,6 +1208,7 @@ export function TopicFileTree({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      {nameTip.element}
     </aside>
   );
 }
