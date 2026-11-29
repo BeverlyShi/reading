@@ -60,22 +60,15 @@ export function useKeyboardShortcuts({
     if (tocOpen) return;
     if (isEditableTarget(e)) return;
 
+    // Only ArrowLeft / ArrowRight turn pages (Up/Down/PageUp/PageDown/Space no longer do).
     switch (e.key) {
       case 'ArrowRight':
-      case 'ArrowDown':
-      case 'PageDown':
         e.preventDefault();
         goNext();
         break;
       case 'ArrowLeft':
-      case 'ArrowUp':
-      case 'PageUp':
         e.preventDefault();
         goPrev();
-        break;
-      case ' ':
-        e.preventDefault();
-        if (e.shiftKey) goPrev(); else goNext();
         break;
     }
   }, [goPrev, goNext, onClose, tocOpen, immersive, bubble.showActionBar, bubble.visible, closeBubble, active, embedded]);
