@@ -59,6 +59,47 @@ export function formatAgo(ts: number, now: number = Date.now()): string {
   return i18n.t('time:monthsAgo', { count: Math.floor(diff / STALE_AFTER_MS) });
 }
 
+/** 时间线左列的钟点 HH:mm（哪一天由日期头说） */
+export function formatClock(ts: number): string {
+  const d = new Date(ts);
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** 时间线日期头的三段：大号日数字、主标题、灰字副标题 */
+export interface DayHeading {
+  /** 几号（「29」） */
+  day: string;
+  /** 今天 / 昨天说相对日；更早的说月份（zh「11月」/ en「Nov」，不在今年的带年份） */
+  title: string;
+  /** 今天 / 昨天补「月份 · 星期」；更早的只补星期 */
+  sub: string;
+  /** 读屏用的完整日期（zh「11月29日」） */
+  full: string;
+}
+
+/** ts 所在那一天的日期头说法；now 决定今天 / 昨天 / 是否跨年 */
+export function formatDayHeading(ts: number, now: number = Date.now()): DayHeading {
+  const d = new Date(ts);
+  const today = new Date(now);
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const en = currentUiLanguage() === 'en';
+  const locale = en ? 'en' : 'zh-CN';
+  const withYear = d.getFullYear() !== today.getFullYear();
+  // zh 自己拼「2025年11月」：Intl 的 zh-CN 年月会给出「2025/11」
+  const month = en
+    ? new Intl.DateTimeFormat(locale, { year: withYear ? 'numeric' : undefined, month: 'short' }).format(d)
+    : `${withYear ? `${d.getFullYear()}年` : ''}${d.getMonth() + 1}月`;
+  const weekday = new Intl.DateTimeFormat(locale, { weekday: 'short' }).format(d);
+  const relative = isSameDay(d, today) ? i18n.t('time:todayLabel') : isSameDay(d, yesterday) ? i18n.t('time:yesterdayLabel') : null;
+  return {
+    day: String(d.getDate()),
+    title: relative ?? month,
+    sub: relative ? `${month} · ${weekday}` : weekday,
+    full: monthDay(d, withYear),
+  };
+}
+
 /** 「最近一条发布于 10月3日」的日期部分（不在今年的带年份）。 */
 export function formatMonthDay(ts: number, now: number = Date.now()): string {
   const d = new Date(ts);

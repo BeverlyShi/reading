@@ -239,7 +239,10 @@
   "stream": {
     "onlyThisFeed": "只看这个源",
     "saved": "已收录",
-    "markUnseen": "标记未看"
+    "markUnseen": "标记未看",
+    "markDaySeen": "这天全部已看",
+    "markDaySeenAria": "把 {{day}} 的条目全部标为已看",
+    "issue": "外刊整期"
   },
   "picker": {
     "newName": "分类新名称",

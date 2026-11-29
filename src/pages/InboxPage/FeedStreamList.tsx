@@ -1,15 +1,18 @@
 /**
  * FeedStreamList — 订阅页「动态」的阅读列表（订阅页动态方案批 2，照原型 Main.dc.html 的 `.list / .it`）。
  *
- * 一行一条消息，不按天分组，新 → 旧（页面用 feedTable.streamItems 排好传进来）：
- * - 最左固定 22px 一列（照原型 Feed.dc.html 的 `.gut`），和标题第一行垂直居中：未看放蓝点、已看空着；
- *   悬停 / 键盘聚焦这一行、或已在多选（有任何一行勾上）时，这一列换成勾选框。标题、摘要、来源三行同一条左边线。
- * - 已看 / 未看只靠蓝点区分，标题、摘要、来源的字重和颜色都不随状态变。
+ * 时间线（2026-11-29 订阅页时间线改版，原型 https://claude.ai/artifact/DFt5QD6zaBwRg86QnnMu1G），新 → 旧（页面用 feedTable.streamItems 排好传进来），
+ * 按天分段，三列对齐：左列更新时间 HH:mm | 轨道（竖线 + 节点）| 内容。
+ * - 每天一个吸顶的日期头：左列 22px 大号日数字（设计规范例外），轨道上一颗实心节点，右边「今天 / 昨天 / 11月」+ 灰字「11月 · 周日」；
+ *   这天有未看时悬停出「这天全部已看」（按全量消息算，不受分批影响）。
+ * - 节点就是已看状态：未看近黑实心点、已看空心灰圈；悬停 / 键盘聚焦这一行、或已在多选（有任何一行勾上）时换成勾选框。
  * - 标题是主角（点了开正文），最多两行；标题下摘要最多两行（没有摘要就不占行）。
- * - 小字来源行只一行、放不下从右截断：源图标 + 源名（点了 = 订阅源筛选只留它）· 主题名（只在概览范围）· 时间 · 已收录到「X」（点了整屏阅读）。
+ * - 小字来源行只一行、放不下从右截断：源图标 + 源名（点了 = 订阅源筛选只留它）· 已收录到「X」（点了整屏阅读）。
+ *   不报分类；时间在左列，来源行不再重复。
+ * - 外刊一期（magazineIssueFormat 认得出的整本 EPUB / PDF）：封面位色块 + 标题 + 「EPUB 外刊整期」，不显示文件大小（摘要里那句不用）。
  * - 右上角操作组绝对定位、与标题第一行居中，平时隐藏，悬停 / 键盘聚焦 / 收录菜单开着 / 正在收录时出现：
  *   收录（安静款分裂按钮，已收录的不给）、已看 / 未看切换（已收录的不给——「标记未看」会把收录状态冲掉）、
- *   取消订阅这一条的源（文字按钮，toast 带撤销；2026-11-21 起替掉原来的单条「删除」，删除只留在多选浮条里）。
+ *   取消订阅这一条的源（文字按钮，toast 带撤销；删除只留在多选浮条里）。
  *   标题那一行始终在右侧让出操作组的宽度，出现 / 消失都不会让文字重新换行；摘要和来源行用满整行。
  * - Shift+点击勾选框连选一段——选择由页面持有（浮条在页面上）。
  *
@@ -25,16 +28,17 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Eye, EyeOff } from '@/components/ui/icons';
+import { BookOpen, CheckCheck, Eye, EyeOff } from '@/components/ui/icons';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
-import { feedFolderOf, formatUpdatedAt, unfiledFolderName } from '@/services/feed/feedTable';
-import { itemTime } from '@/services/feed/itemTime';
-import type { Feed, FeedFolder, FeedItem } from '@/services/feed/types';
+import { formatClock, formatDayHeading, type DayHeading } from '@/services/feed/formatTime';
+import { itemTime, startOfDay } from '@/services/feed/itemTime';
+import { magazineIssueFormat } from '@/services/feed/magazineFeeds';
+import type { Feed, FeedItem } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
 import { CollectSplitButton, useCollectItem, useSavedTopicLabel } from './CollectControls';
 import { FeedAvatar } from './FeedAvatar';
-import { unsubscribeFeeds } from './feedActions';
+import { markItemsSeen, unsubscribeFeeds } from './feedActions';
 
 /** 平时隐藏、这一行悬停 / 行内有焦点 / 设备没有悬停能力时出现（行要带 `group`） */
 const REVEAL = cn(
@@ -58,15 +62,12 @@ export function resetStreamListMemory() {
 }
 
 export function FeedStreamList({
-  items, feeds, folders, showTopic, selected, scrollRoot, listKey, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
+  items, feeds, selected, scrollRoot, listKey, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
 }: {
   /** 消息，新 → 旧 */
   items: FeedItem[];
   /** meta 行查源名 / 图标用 */
   feeds: Feed[];
-  folders: FeedFolder[];
-  /** meta 行报主题名：只在概览（全部）范围 */
-  showTopic: boolean;
   /** 勾选的消息 id */
   selected: ReadonlySet<string>;
   /**
@@ -161,56 +162,131 @@ export function FeedStreamList({
     setMenuOpenId(current => (open ? id : current === id ? null : current));
   }, []);
 
-  const topicName = (feed: Feed | undefined) => {
-    const folderId = feed ? feedFolderOf(feed, folders) : null;
-    return folderId === null ? unfiledFolderName() : folders.find(folder => folder.id === folderId)?.name ?? unfiledFolderName();
-  };
+  // 按天分段：只分已画出来的这一批；整天的未看（「这天全部已看」）按全量消息算
+  const now = Date.now();
+  const days: { key: number; items: FeedItem[] }[] = [];
+  for (const item of shown) {
+    const key = startOfDay(itemTime(item));
+    const last = days[days.length - 1];
+    if (last?.key === key) last.items.push(item);
+    else days.push({ key, items: [item] });
+  }
+  const unseenByDay = new Map<number, string[]>();
+  for (const item of items) {
+    if (item.status !== 'unseen') continue;
+    const key = startOfDay(itemTime(item));
+    unseenByDay.set(key, [...(unseenByDay.get(key) ?? []), item.id]);
+  }
+  const lastId = shown[shown.length - 1]?.id;
 
   if (!items.length) return <>{empty}{dialog}</>;
 
   return (
     <>
-      <ul aria-label={t('nav.updates')} className="flex flex-col">
-        {shown.map(item => {
-          const feed = feedById.get(item.feedId);
+      <div role="region" aria-label={t('nav.updates')} className="flex flex-col">
+        {days.map((day, index) => {
+          const heading = formatDayHeading(day.key, now);
+          const dayUnseen = unseenByDay.get(day.key) ?? [];
           return (
-            <StreamRow
-              key={item.id}
-              item={item}
-              feed={feed}
-              topic={showTopic ? topicName(feed) : null}
-              isSelected={selected.has(item.id)}
-              selecting={selecting}
-              busy={busyId === item.id}
-              menuOpen={menuOpenId === item.id}
-              savedLabel={item.status === 'saved' ? savedLabel(item.savedBookId) : ''}
-              onToggleRow={toggleRow}
-              onFocusFeed={focusFeed}
-              onOpenItem={openItem}
-              onOpenBook={openBook}
-              onCollect={collect}
-              onCollectTo={collectTo}
-              onMenuOpenChange={menuOpenChange}
-              onSetStatus={setItemsStatus}
-            />
+            <section key={day.key} aria-label={heading.full} data-day={day.key}>
+              <DayHeader
+                heading={heading}
+                first={index === 0}
+                unseenIds={dayUnseen}
+                markLabel={t('stream.markDaySeenAria', { day: heading.full })}
+                markText={t('stream.markDaySeen')}
+              />
+              <ul className="flex flex-col">
+                {day.items.map(item => (
+                  <StreamRow
+                    key={item.id}
+                    item={item}
+                    feed={feedById.get(item.feedId)}
+                    last={item.id === lastId && !hasMore}
+                    isSelected={selected.has(item.id)}
+                    selecting={selecting}
+                    busy={busyId === item.id}
+                    menuOpen={menuOpenId === item.id}
+                    savedLabel={item.status === 'saved' ? savedLabel(item.savedBookId) : ''}
+                    onToggleRow={toggleRow}
+                    onFocusFeed={focusFeed}
+                    onOpenItem={openItem}
+                    onOpenBook={openBook}
+                    onCollect={collect}
+                    onCollectTo={collectTo}
+                    onMenuOpenChange={menuOpenChange}
+                    onSetStatus={setItemsStatus}
+                  />
+                ))}
+              </ul>
+            </section>
           );
         })}
-      </ul>
+      </div>
       {hasMore && <div ref={sentinelRef} aria-hidden="true" data-stream-sentinel="" className="h-px" />}
       {dialog}
     </>
   );
 }
 
+/** 时间线三列：时间 | 轨道 | 内容。日期头与每一行共用，轨道上的节点才对得齐 */
+const TIMELINE_COLS = 'grid grid-cols-[52px_22px_minmax(0,1fr)] gap-x-2.5';
+/** 轨道竖线：画在轨道列的正中，日期头和行各画自己那一段，接起来是一条（日期头的那段要伸进上下内边距 pt-5 / pb-2） */
+const RAIL_LINE = 'before:absolute before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border';
+// design-token-exception: 时间线日期头的大号日数字 22（同页头页面名 DOC_H1），整个列表里最醒目的字
+const DAY_NUMBER = 'text-right text-[22px] leading-none font-semibold tabular-nums text-foreground';
+
+/** 一天的日期头：吸顶；左列大号日数字，轨道上一颗实心节点，右边「今天 / 11月」+ 灰字；有未看时悬停出「这天全部已看」 */
+function DayHeader({ heading, first, unseenIds, markLabel, markText }: {
+  heading: DayHeading;
+  /** 列表第一天：竖线从节点往下画，上面不出头 */
+  first: boolean;
+  unseenIds: string[];
+  markLabel: string;
+  markText: string;
+}) {
+  return (
+    <div
+      data-day-header=""
+      className={cn(TIMELINE_COLS, 'group/day sticky top-0 z-[1] items-center bg-background pb-2', first ? 'pt-1' : 'pt-5')}
+    >
+      <span aria-hidden="true" className={DAY_NUMBER}>{heading.day}</span>
+      <div aria-hidden="true" className={cn('relative flex items-center justify-center self-stretch', RAIL_LINE, first ? 'before:top-1/2 before:-bottom-2' : 'before:-top-5 before:-bottom-2')}>
+        <span className="relative size-2.5 rounded-full bg-primary ring-2 ring-background" />
+      </div>
+      <div className="flex min-w-0 items-center gap-2">
+        <h2 className="flex min-w-0 items-baseline gap-2">
+          <span className="sr-only">{heading.full}</span>
+          <span aria-hidden="true" className="text-sm font-semibold text-foreground">{heading.title}</span>
+          <span aria-hidden="true" className="truncate text-meta text-muted-foreground">{heading.sub}</span>
+        </h2>
+        {unseenIds.length > 0 && (
+          <button
+            type="button"
+            aria-label={markLabel}
+            onClick={() => void markItemsSeen(unseenIds)}
+            className={cn(
+              'ml-auto flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring',
+              'opacity-0 group-hover/day:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100',
+            )}
+          >
+            <CheckCheck className="size-3" />{markText}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** 一行消息。props 全是值或稳定引用：别的行勾选 / 改状态时这一行不重画 */
 const StreamRow = memo(function StreamRow({
-  item, feed, topic, isSelected, selecting, busy, menuOpen, savedLabel: label,
+  item, feed, last, isSelected, selecting, busy, menuOpen, savedLabel: label,
   onToggleRow, onFocusFeed, onOpenItem, onOpenBook, onCollect, onCollectTo, onMenuOpenChange, onSetStatus,
 }: {
   item: FeedItem;
   feed: Feed | undefined;
-  /** meta 行报的主题名；null = 不报（主题范围） */
-  topic: string | null;
+  /** 整条时间线的最后一行：竖线到节点为止 */
+  last: boolean;
   isSelected: boolean;
   /** 列表里有任何一行勾上了：所有行都亮出勾选框 */
   selecting: boolean;
@@ -234,77 +310,119 @@ const StreamRow = memo(function StreamRow({
   const saved = item.status === 'saved';
   const keep = busy || menuOpen;
   const showBox = selecting || isSelected;
+  // 外刊一期（整本 EPUB / PDF）：摘要是「EPUB · 5.7 MB」，不显示；换成封面位 + 格式色块
+  const issueFormat = magazineIssueFormat(item.link);
+
+  const titleButton = (
+    <div data-title-row="" className="pr-[160px]">
+      <button
+        type="button"
+        onClick={() => onOpenItem(item.id)}
+        className="block max-w-full rounded-sm text-left text-ui leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="line-clamp-2">{item.title}</span>
+      </button>
+    </div>
+  );
+
+  const metaRow = (
+    <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-meta whitespace-nowrap text-muted-foreground">
+      <button
+        type="button"
+        title={t('stream.onlyThisFeed')}
+        onClick={() => onFocusFeed(item.feedId)}
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-fg-2 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <FeedAvatar feed={feed} className="size-4 rounded-sm text-tiny" />
+        <span className="min-w-0 truncate">{feed?.title ?? t('reader.unknownSource')}</span>
+      </button>
+      {saved && (
+        <>
+          <Sep />
+          {item.savedBookId ? (
+            <button
+              type="button"
+              title={t('collect.openSource')}
+              onClick={() => onOpenBook(item.savedBookId!)}
+              className="rounded-sm text-primary underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {label === t('collect.unsorted') ? t('collect.savedToUnsorted') : t('collect.savedTo', { label })}
+            </button>
+          ) : <span className="text-primary">{t('stream.saved')}</span>}
+        </>
+      )}
+    </div>
+  );
+
   return (
     <li
       data-feed-item={item.id}
       data-selected={isSelected || undefined}
       className={cn(
-        'group relative flex gap-2.5 rounded-lg border-b border-border-soft py-3.5 pr-2.5 pl-1 transition-colors hover:bg-hover',
+        TIMELINE_COLS,
+        'group relative scroll-mt-14 rounded-lg transition-colors hover:bg-hover',
         isSelected && 'bg-primary/5 hover:bg-primary/6',
       )}
     >
-      {/* 左侧固定列：高度 = 标题行高，蓝点和勾选框叠在同一位置、都与标题第一行居中 */}
-      <div data-row-gutter="" className="relative h-5 w-[22px] shrink-0">
-        {unseen && (
+      {/* 左列：更新时间，与标题第一行对齐（哪一天由日期头说） */}
+      <span data-row-time="" className="pt-3.5 text-right text-meta leading-5 text-fg-4 tabular-nums">
+        {formatClock(itemTime(item))}
+      </span>
+
+      {/* 轨道列：竖线 + 节点；节点就是已看状态（未看实心、已看空心），悬停 / 聚焦 / 多选时换成勾选框 */}
+      <div className={cn('relative pt-3.5', RAIL_LINE, last ? 'before:top-0 before:h-6' : 'before:inset-y-0')}>
+        <div data-row-gutter="" className="relative h-5 w-[22px] shrink-0">
           <span className={cn('absolute inset-0 flex items-center justify-center', showBox ? 'opacity-0' : HIDE_ON_REVEAL)}>
-            <span role="img" aria-label={t('filter.status.unseen')} title={t('filter.status.unseen')} className="size-1.5 rounded-full bg-primary" />
+            {unseen ? (
+              <span role="img" aria-label={t('filter.status.unseen')} title={t('filter.status.unseen')} className="size-1.5 rounded-full bg-primary ring-2 ring-background" />
+            ) : (
+              <span aria-hidden="true" className="size-1.5 rounded-full border border-fg-5 bg-background ring-2 ring-background" />
+            )}
           </span>
-        )}
-        <div className={cn('absolute inset-0 flex items-center justify-center', !showBox && REVEAL)}>
-          <Checkbox
-            aria-label={t('selectItem', { title: item.title })}
-            checked={isSelected}
-            onClick={event => onToggleRow(item.id, event.shiftKey)}
-          />
+          <div className={cn('absolute inset-0 flex items-center justify-center', !showBox && REVEAL)}>
+            <Checkbox
+              aria-label={t('selectItem', { title: item.title })}
+              checked={isSelected}
+              onClick={event => onToggleRow(item.id, event.shiftKey)}
+              className="bg-background"
+            />
+          </div>
         </div>
       </div>
 
-      <div className="min-w-0 flex-1">
-        {/* 右侧始终让出操作组的宽度（收录 ⌄ + 已看图标钮 + 「取消订阅」文字钮约 150px），操作组出现 / 消失不重新换行 */}
-        <div data-title-row="" className="pr-[160px]">
-          <button
-            type="button"
-            onClick={() => onOpenItem(item.id)}
-            className="block max-w-full rounded-sm text-left text-ui leading-5 font-semibold text-foreground underline-offset-[3px] outline-hidden decoration-border hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span className="line-clamp-2">{item.title}</span>
-          </button>
-        </div>
-        {item.summary && (
-          <p className="mt-1 line-clamp-2 text-xs leading-prose text-muted-foreground">
-            {item.summary}
-          </p>
+      <div className="min-w-0 border-b border-border-soft py-3.5 pr-2.5 group-hover:border-transparent group-data-selected:border-transparent">
+        {issueFormat ? (
+          <div className="flex items-start gap-3">
+            {/* 封面位：列表里还没下载这一期，拿不到封面，用格式色块占位；点了同标题（杂志模式打开） */}
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-hidden="true"
+              onClick={() => onOpenItem(item.id)}
+              className="flex h-14 w-[42px] shrink-0 items-center justify-center rounded-xs bg-type-epub/12 text-type-epub shadow-card transition-shadow hover:shadow-raise"
+            >
+              <BookOpen className="size-4" />
+            </button>
+            <div className="min-w-0 flex-1">
+              {titleButton}
+              <div className="mt-1 flex items-center gap-1.5 text-meta text-muted-foreground">
+                <span className="rounded-xs bg-type-epub/12 px-1 text-tiny text-type-epub">{issueFormat.toUpperCase()}</span>
+                <span>{t('stream.issue')}</span>
+              </div>
+              {metaRow}
+            </div>
+          </div>
+        ) : (
+          <>
+            {titleButton}
+            {item.summary && (
+              <p className="mt-1 line-clamp-2 text-xs leading-prose text-muted-foreground">
+                {item.summary}
+              </p>
+            )}
+            {metaRow}
+          </>
         )}
-        <div className="mt-2 flex items-center gap-1.5 overflow-hidden text-meta whitespace-nowrap text-muted-foreground">
-          <button
-            type="button"
-            title={t('stream.onlyThisFeed')}
-            onClick={() => onFocusFeed(item.feedId)}
-            className="inline-flex min-w-0 items-center gap-1.5 rounded-sm text-fg-2 underline-offset-2 outline-hidden hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <FeedAvatar feed={feed} className="size-4 rounded-sm text-tiny" />
-            <span className="min-w-0 truncate">{feed?.title ?? t('reader.unknownSource')}</span>
-          </button>
-          {topic !== null && <><Sep /><span>{topic}</span></>}
-          <Sep />
-          {/* 时间按画这一行时的当前时间说（今天 / 昨天）；行是 memo 的，不随页面每次渲染重算 */}
-          <span className="tabular-nums">{formatUpdatedAt(itemTime(item), Date.now())}</span>
-          {saved && (
-            <>
-              <Sep />
-              {item.savedBookId ? (
-                <button
-                  type="button"
-                  title={t('collect.openSource')}
-                  onClick={() => onOpenBook(item.savedBookId!)}
-                  className="rounded-sm text-primary underline-offset-2 outline-hidden hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  {label === t('collect.unsorted') ? t('collect.savedToUnsorted') : t('collect.savedTo', { label })}
-                </button>
-              ) : <span className="text-primary">{t('stream.saved')}</span>}
-            </>
-          )}
-        </div>
       </div>
 
       {/* 右上角绝对定位：24px 高的按钮与标题第一行（上内边 14、行高 20）居中 → top 12px */}
@@ -351,8 +469,6 @@ const StreamRow = memo(function StreamRow({
     </li>
   );
 });
-
-
 
 function Sep() {
   return <span aria-hidden="true" className="text-border">·</span>;

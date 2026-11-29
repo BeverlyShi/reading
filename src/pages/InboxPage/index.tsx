@@ -12,7 +12,7 @@
  * 没有标签条）；点一条开成原文标签，这时才出整宽页头 + 标签条（与主题页同一种版面），页头 ‹ › 在当前标签里换篇。
  * 管理源整宽铺开、贴左，左边距 24 与资料/主题页一致。
  * - 全部条目：工具条（搜索 / 时间 / 状态 / 来源 / 重置 + 右侧「当前全部已看」「管理订阅源」、刷新；固定在顶上不随列表滚动）
- *   + 阅读列表（FeedStreamList，一行一条、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。按分类看就在「来源」里勾整组。
+ *   + 阅读时间线（FeedStreamList，按天分段、新 → 旧，feedTable.streamItems，滚到底自动分批追加），消息浮条。按分类看就在「来源」里勾整组。
  *   时间默认「全部」，空态只说一句「这里还没有消息」；筛过才给「重置筛选」。
  *   「当前全部已看」与 Shift 连选按筛选结果的全量算，不管列表眼下画了多少条。
  *   滚过一屏后底部居中出「返回顶部」胶囊（多选浮条出来时上移让开）。从正文返回时列表回到原来的条数与滚动位置。
@@ -392,8 +392,6 @@ export function InboxPage({ view = 'list', itemId, onOpenItem, onImportUrl, onOp
                       <FeedStreamList
                         items={streamList}
                         feeds={feeds}
-                        folders={folders}
-                        showTopic={isAll}
                         selected={selected}
                         scrollRoot={scrollRoot}
                         listKey={listKey}

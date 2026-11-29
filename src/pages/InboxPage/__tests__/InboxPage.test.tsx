@@ -509,7 +509,7 @@ describe('动态 · 列表', () => {
 
   const title = (id: string) => within(row(id)).getByRole('button', { name: `标题${id}` });
 
-  it('一行一条、不分组，新 → 旧，多个源混排；ignored 不出现；默认看全部时间', () => {
+  it('一行一条、新 → 旧，多个源混排；ignored 不出现；默认看全部时间', () => {
     const { unmount } = renderPage();
     expect(itemIds()).toEqual(['today', 'today2', 'yesterday', 'old']);
     expect(screen.getByRole('button', { name: /^时间/ })).toHaveTextContent('全部时间');
@@ -553,22 +553,65 @@ describe('动态 · 列表', () => {
     expect(store().feedView).toBe('stream');
   });
 
-  it('meta 行：源名 · 主题（只在概览）· 时间（今天 / 昨天 HH:mm / M月D日）；点源名 = 订阅源筛选只留它', () => {
+  it('时间线：按天分段，日期头 = 大号日数字 + 今天 / 昨天 / 月份 + 灰字；左列只报钟点；来源行不报分类、不报时间', () => {
     setStore({ filters: { ...defaultFilters(), time: 'all' } });
-    const { unmount } = renderPage();
-    expect(row('today')).toHaveTextContent('少数派·博客·今天 09:05');
-    expect(row('yesterday')).toHaveTextContent('阮一峰·未分类·昨天 23:59');
-    expect(row('old')).toHaveTextContent('阮一峰·未分类·1月3日');
+    renderPage();
+    const sections = [...document.querySelectorAll<HTMLElement>('section[data-day]')];
+    expect(sections.map(sec => sec.getAttribute('aria-label'))).toEqual(['9月13日', '9月12日', '1月3日']);
+    expect(sections.map(sec => [...sec.querySelectorAll<HTMLElement>('[data-feed-item]')].map(el => el.dataset.feedItem)))
+      .toEqual([['today', 'today2'], ['yesterday'], ['old']]);
+    const header = (i: number) => sections[i].querySelector<HTMLElement>('[data-day-header]')!;
+    expect(header(0)).toHaveClass('sticky', 'top-0');
+    // 大号日数字 · 读屏日期 · 主标题 · 灰字副标题（有未看的那天后面跟「这天全部已看」）
+    expect(header(0)).toHaveTextContent(/^139月13日今天9月 · 周日/);
+    expect(header(1)).toHaveTextContent(/^129月12日昨天9月 · 周六/);
+    expect(header(2)).toHaveTextContent(/^31月3日1月周六/);
+    expect(screen.getByRole('heading', { name: '9月13日' })).toBeInTheDocument();
+    // 左列钟点；来源行只有源名，分类和时间都不再出现
+    expect(row('today').querySelector('[data-row-time]')).toHaveTextContent('09:05');
+    expect(row('old').querySelector('[data-row-time]')).toHaveTextContent('08:00');
+    expect(within(row('today')).getByRole('button', { name: '少数派' }).parentElement).toHaveTextContent(/^.?少数派$/);
+    expect(row('today')).not.toHaveTextContent('博客');
+    expect(row('yesterday')).not.toHaveTextContent('未分类');
     fireEvent.click(within(row('yesterday')).getByRole('button', { name: '阮一峰' }));
     expect(store().filters.feedIds).toEqual(['b']);
     expect(store().feedView).toBe('stream');
     expect(itemIds()).toEqual(['yesterday', 'old']);
-    unmount();
+  });
 
-    setStore({ scope: { kind: 'folder', folderId: 'f1' }, filters: { ...defaultFilters(), time: 'all' } });
+  it('日期头「这天全部已看」：只在这天有未看时出现，只标这一天的未看', async () => {
+    setStore({
+      filters: { ...defaultFilters(), time: 'all' },
+      items: [
+        item('today', 'a', at(8, 13, 9, 5), { status: 'unseen' }),
+        item('today2', 'a', at(8, 13, 8, 0), { status: 'unseen' }),
+        item('yesterday', 'b', at(8, 12, 23, 59)),
+      ],
+    });
     renderPage();
-    expect(row('today')).toHaveTextContent('少数派·今天 09:05');
-    expect(row('today')).not.toHaveTextContent('博客');
+    expect(screen.queryByRole('button', { name: '把 9月12日 的条目全部标为已看' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '把 9月13日 的条目全部标为已看' }));
+    await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today', 'today2'], 'seen'));
+  });
+
+  it('外刊一期：封面位 + 「EPUB 外刊整期」，不显示文件大小；点标题照常打开', () => {
+    setStore({
+      filters: { ...defaultFilters(), time: 'all' },
+      items: [
+        item('issue', 'a', at(8, 13, 9, 5), {
+          title: 'The New Yorker 2026.09.14',
+          link: 'https://raw.githubusercontent.com/hehonghui/awesome-english-ebooks/master/02_new_yorker/2026.09.14/new_yorker.2026.09.14.epub',
+          summary: 'EPUB · 6.1 MB',
+        }),
+        item('today2', 'a', at(8, 13, 8, 0), { summary: 'EPUB · 普通文章的摘要照常显示' }),
+      ],
+    });
+    renderPage();
+    expect(row('issue')).toHaveTextContent('EPUB外刊整期');
+    expect(row('issue')).not.toHaveTextContent('MB');
+    expect(row('today2')).toHaveTextContent('普通文章的摘要照常显示');
+    fireEvent.click(within(row('issue')).getByRole('button', { name: 'The New Yorker 2026.09.14' }));
+    expect(handlers.onOpenItem).toHaveBeenCalledWith('issue');
   });
 
   it('筛选：搜索命中标题 / 摘要 / 源名；状态「未看」；订阅源多选；主题筛选不认（侧栏管范围）', () => {
