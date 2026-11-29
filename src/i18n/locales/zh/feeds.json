@@ -193,7 +193,11 @@
     "audioPlayer": "单集音频",
     "audioFailed": "音频加载不出来，可以去原文页收听",
     "titleOnly": "这个源只给了标题，正文要到原文去看。",
-    "openInBrowser": "在浏览器打开原文"
+    "openInBrowser": "在浏览器打开原文",
+    "ebookDownloading": "正在下载这一期…",
+    "ebookFailed": "这一期打不开：{{reason}}",
+    "ebookRetry": "重试",
+    "ebookOpenInBrowser": "在浏览器里下载"
   },
   "manage": {
     "folderChipAria": "所在分类：{{name}}，点击切换",

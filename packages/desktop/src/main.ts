@@ -19,6 +19,7 @@ import { shutdownAgent } from './agentHost';
 import { cleanOrphanAttachments } from './agentAttachments';
 import './articleImages';
 import './photos';
+import './remoteEbook';
 import './remotePdf';
 import './transcribe';
 import './youtube/media';

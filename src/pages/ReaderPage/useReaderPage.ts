@@ -14,6 +14,8 @@ import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { CanvasScope } from '@/services/canvasService';
 import type { SelectionParams } from '@/types/translation';
+import type { Book } from '@/types/book';
+import type { ParseSource } from '@/services/parsers/base';
 
 import { findActiveHref, findChapterLabel } from './helpers';
 import { buildGlass } from './glass';
@@ -38,10 +40,21 @@ export interface UseReaderPageParams {
   locate?: string;
   /** 跳完（或确定跳不了）回调，调用方据此把待跳转位置清掉 */
   onLocated?: () => void;
+  /**
+   * 不在库里的一本书（订阅里外刊的一期：下到本地缓存、还没收录）：书和文件来源由调用方直接给，不查书库。
+   * 只看不留痕——不存进度、不记阅读时长、不算「打开过」、不读不写划线翻译，选中文字也不弹操作条。
+   */
+  transient?: TransientBook;
+}
+
+export interface TransientBook {
+  book: Book;
+  source: ParseSource;
 }
 
 /** 阅读器不再有「离开这一屏」：Esc 链的最后一步是退出专注（见 useKeyboardShortcuts 的 onExitFocus） */
 const NOOP = () => {};
+const NOOP_SAVE_PROGRESS = () => {};
 
 /**
  * ReaderPage 编排容器 hook：集中挂全部 store / 副作用 / 子 hook，返回视图所需的一切（ReaderViewModel）。
@@ -51,15 +64,18 @@ const NOOP = () => {};
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = true, embedded, locate, onLocated }: UseReaderPageParams): ReaderViewModel {
-  const book         = useBookStore(s => s.books.find(b => b.id === bookId));
-  const saveProgress = useBookStore(s => s.saveProgress);
+export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = true, embedded, locate, onLocated, transient }: UseReaderPageParams): ReaderViewModel {
+  const storeBook    = useBookStore(s => (transient ? undefined : s.books.find(b => b.id === bookId)));
+  const book         = transient?.book ?? storeBook;
+  const isTransient  = !!transient;
+  const storeSaveProgress = useBookStore(s => s.saveProgress);
+  const saveProgress = isTransient ? NOOP_SAVE_PROGRESS : storeSaveProgress;
 
   const { reader: readerSettings, loaded: settingsLoaded, load: loadSettings, update: updateSettings } =
     useSettingsStore();
 
   const source = useMemo(
-    () => (book && book.format === 'epub' ? getBookSource(book) : null),
+    () => (book && book.format === 'epub' ? (transient?.source ?? getBookSource(book)) : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [book?.id]
   );
@@ -69,7 +85,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   const [nonEpubProgress, setNonEpubProgress] = useState(0);
   const [nonEpubCurPage,  setNonEpubCurPage]  = useState(1);
 
-  const { handleProgress: saveNonEpubProgress } = useNonEpubProgress(book);
+  const { handleProgress: saveNonEpubProgress } = useNonEpubProgress(isTransient ? undefined : book);
 
   const handleNonEpubProgress = useCallback((position: string, pct: number) => {
     setNonEpubProgress(pct);
@@ -121,6 +137,8 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
 
   // Step 1: selection stable, show action bar (no translate request yet)
   const handleSelected = useCallback((params: SelectionParams) => {
+    // 不在库里的书没有地方落摘录 / 翻译：选中文字不弹操作条
+    if (isTransient) return;
     const { cfiRange, selectedText, contextSentence, x, y, yBottom } = params;
     setBubble({
       showActionBar: true,
@@ -128,7 +146,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
       x, y, yBottom, selectedText, cfiRange, contextSentence,
       result: null, loading: false, error: null, savedId: null,
     });
-  }, [setBubble]);
+  }, [setBubble, isTransient]);
 
   // ── epubjs ────────────────────────────────────────────────────────────────
   const handleBlankClick = useCallback(() => {
@@ -179,9 +197,9 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
 
   // Load saved highlights when book is ready（按书查询，不做全表 IO）
   useEffect(() => {
-    if (!ready || !book) return;
+    if (!ready || !book || isTransient) return;
     loadBookTranslations(book.id);
-  }, [ready, book?.id, loadBookTranslations]);
+  }, [ready, book?.id, loadBookTranslations, isTransient]);
 
   useEffect(() => {
     bookTranslations.forEach(t => {
@@ -200,7 +218,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   }, [settingsLoaded, ready]);
 
   // ── 导入流水线（Phase1 分块 + 向量化，RAG 检索依赖）──────────────────────
-  useBookImportPipeline(book ?? null, getBook, book?.format === 'epub' ? ready : !!book);
+  useBookImportPipeline(isTransient ? null : book ?? null, getBook, book?.format === 'epub' ? ready : !!book);
 
   const [resizing, setResizing] = useState(false);
 
@@ -240,7 +258,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   const { glass, glassIconStyle, glassBarStyle, resizeOverlay } = buildGlass();
 
   // 已读章节计时（必须在 activeHref 声明之后；落库供阅读统计使用）
-  const { onLocationChange } = useChapterReadTimer(activeHref, book?.id ?? null);
+  const { onLocationChange } = useChapterReadTimer(activeHref, isTransient ? null : book?.id ?? null);
 
   // 翻页时重置空闲计时
   useEffect(() => {
@@ -265,7 +283,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   });
 
   // ── 进入阅读的副作用：从资料列表等处打开时 App 导航前做过，标签里直接读的在这里补一次 ─────────────
-  useEnterReadingOnce(bookId, true, !!book);
+  useEnterReadingOnce(bookId, !isTransient, !!book);
 
   // ── 待跳转位置（摘录页的「原文位置」）：就绪后跳一次，跳完回调清待办 ──────────
   useReaderLocate({

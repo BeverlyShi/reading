@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import type { CanvasScope } from '@/services/canvasService';
 import type { ReaderEmbedded } from '@/types/reader';
-import { useReaderPage } from './useReaderPage';
+import { useReaderPage, type TransientBook } from './useReaderPage';
 import { EpubReaderView } from './components/EpubReaderView';
 import { NonEpubReaderView } from './components/NonEpubReaderView';
 
@@ -24,6 +24,8 @@ export function ReaderPage(props: {
   locate?: string;
   /** 跳完（或确定跳不了）回调，调用方据此清掉待跳转位置 */
   onLocated?: () => void;
+  /** 不在库里的书（订阅里外刊的一期）：书与文件来源直接给，只看不留痕，见 useReaderPage */
+  transient?: TransientBook;
 }) {
   const { t } = useTranslation('reader');
   const vm = useReaderPage(props);

@@ -12,6 +12,8 @@
  *     拉取时由 fetchFeedDocument 改调 fxtwitter（FxEmbed）的公开接口拼出 ParsedFeed，不用登录。
  *     库里已有的 rsshub://twitter/user/<handle> 路由也一并改走这里（RSSHub 公共实例的推特路由早就拉不动了）。
  *     单条推文链接不当订阅源。
+ *   - 外刊书籍（开源仓库 hehonghui/awesome-english-ebooks 的杂志文件夹）：没有 RSS，订阅地址存文件夹网页，
+ *     拉取时改调 GitHub 文件树接口，一期一条（见 magazineFeeds.ts）。
  *
  * 认出了平台但取不到（频道页找不到频道 ID、苹果独家节目、小宇宙改版）一律抛带原因的 Error，
  * 不静默返回空——用户贴的链接明明是对的，该知道为什么订不上。
@@ -22,6 +24,7 @@ import { getYouTubeVideoId } from '../youtube';
 import { makeItem, parseFeed } from './parseFeed';
 import { escapeHtml, httpUrl, plainTextToParagraphs } from './feedMedia';
 import { resolveFeedUrl } from './rsshub';
+import { MAGAZINE_TREE_API, magazineDirOf, magazineFeedUrl, parseMagazineTree } from './magazineFeeds';
 import type { ParsedFeed, ParsedItem } from './types';
 
 type FetchImpl = typeof appFetch;
@@ -523,6 +526,9 @@ export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = 
     return null;
   }
 
+  const magazineDir = magazineDirOf(u.toString());
+  if (magazineDir) return { feedUrl: magazineFeedUrl(magazineDir) };
+
   if (isXiaoyuzhouPodcastUrl(u.toString())) {
     const pageUrl = canonicalXiaoyuzhouPodcastUrl(u);
     let html: string;
@@ -557,6 +563,11 @@ export async function fetchFeedDocument(
     // 节目页是动态页面，条件请求没有意义；带浏览器 UA 去抓
     const res = await fetchImpl(feedUrl, { ...init, headers: { 'User-Agent': BROWSER_UA } });
     return { res, parse: async () => parseXiaoyuzhouPodcastPage(await res.text(), feedUrl) };
+  }
+  const magazineDir = magazineDirOf(feedUrl);
+  if (magazineDir) {
+    const res = await fetchImpl(MAGAZINE_TREE_API, init);
+    return { res, parse: async () => parseMagazineTree(await res.json(), magazineDir) };
   }
   const xHandle = xHandleOf(feedUrl);
   if (xHandle) {

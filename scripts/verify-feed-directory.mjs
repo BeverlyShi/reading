@@ -25,7 +25,27 @@ const TAGS = new Set(['paywall', 'frequent', 'wechat', 'guarded', 'unverified'])
 const KNOWN_FLAKY = ['guarded', 'unverified'];
 const CJK = /[\u3000-\u303f\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/;
 
+// 外刊书籍：存的是 GitHub 上杂志文件夹的网页，app 拉取时改调文件树接口（src/services/feed/magazineFeeds.ts）。
+// 这里同样查文件树：文件夹里还有 epub 就算活着。
+const MAGAZINE_URL = /^https:\/\/github\.com\/hehonghui\/awesome-english-ebooks\/tree\/[^/]+\/([^/]+)\/?$/;
+const MAGAZINE_TREE_API = 'https://api.github.com/repos/hehonghui/awesome-english-ebooks/git/trees/master?recursive=1';
+let magazineTree = null;
+
+async function probeMagazine(feed, dir) {
+  try {
+    magazineTree ??= fetch(MAGAZINE_TREE_API, { headers: { 'User-Agent': USER_AGENT } })
+      .then(res => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))));
+    const tree = (await magazineTree).tree ?? [];
+    const hasIssue = tree.some(entry => entry.type === 'blob' && entry.path.startsWith(`${dir}/`) && /\.epub$/i.test(entry.path));
+    return hasIssue ? { feed, ok: true } : { feed, ok: false, reason: 'no epub in folder' };
+  } catch (e) {
+    return { feed, ok: false, reason: e instanceof Error ? e.message : String(e) };
+  }
+}
+
 async function probe(feed) {
+  const magazineDir = MAGAZINE_URL.exec(feed.url)?.[1];
+  if (magazineDir) return probeMagazine(feed, magazineDir);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {

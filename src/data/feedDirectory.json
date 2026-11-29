@@ -1,7 +1,44 @@
 {
   "version": 2,
-  "updatedAt": "2026-10-07",
+  "updatedAt": "2026-11-29",
   "categories": [
+    {
+      "id": "magazines",
+      "title": "外刊书籍",
+      "titleEn": "Magazines (full issues)",
+      "desc": "一期一本 epub，点开直接读整本杂志",
+      "descEn": "One EPUB per issue: open it to read the whole magazine",
+      "feeds": [
+        {
+          "title": "经济学人",
+          "url": "https://github.com/hehonghui/awesome-english-ebooks/tree/master/01_economist",
+          "lang": "en",
+          "desc": "The Economist · 周刊，每周五更新",
+          "descEn": "The Economist, weekly, out on Fridays"
+        },
+        {
+          "title": "纽约客",
+          "url": "https://github.com/hehonghui/awesome-english-ebooks/tree/master/02_new_yorker",
+          "lang": "en",
+          "desc": "The New Yorker · 周刊，每周六更新",
+          "descEn": "The New Yorker, weekly, out on Saturdays"
+        },
+        {
+          "title": "大西洋月刊",
+          "url": "https://github.com/hehonghui/awesome-english-ebooks/tree/master/04_atlantic",
+          "lang": "en",
+          "desc": "The Atlantic · 月刊，每月 2 号更新",
+          "descEn": "The Atlantic, monthly, out on the 2nd"
+        },
+        {
+          "title": "连线",
+          "url": "https://github.com/hehonghui/awesome-english-ebooks/tree/master/05_wired",
+          "lang": "en",
+          "desc": "WIRED · 月刊，每月 2 号更新",
+          "descEn": "WIRED, monthly, out on the 2nd"
+        }
+      ]
+    },
     {
       "id": "ai",
       "title": "AI 前沿",

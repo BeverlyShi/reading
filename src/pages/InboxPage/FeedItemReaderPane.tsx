@@ -53,6 +53,8 @@ import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from
 import { deleteItems } from './feedActions';
 import { feedItemShortId } from '@reading/core/tools';
 import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
+import { magazineIssueFormat } from '@/services/feed/magazineFeeds';
+import { FeedEbookPane } from './FeedEbookPane';
 
 /**
  * 播客单集的播放器：原生音频控件，点了才开始加载（preload=none，打开条目不白拉一整集）。
@@ -115,7 +117,29 @@ export function estimateReadingMinutes(html: string): number {
   return Math.max(1, Math.ceil(cjk / 400 + words / 200));
 }
 
-export function FeedItemReaderPane({
+/**
+ * 条目正文的入口：外刊的一期（条目链接是这一期的 epub / PDF 文件）直接用阅读器打开这本书（FeedEbookPane），
+ * 其余照旧是订阅正文（FeedArticlePane）。
+ */
+export function FeedItemReaderPane(props: FeedItemReaderPaneProps) {
+  const isIssue = useInboxStore(s => magazineIssueFormat(s.items.find(i => i.id === props.itemId)?.link) != null);
+  if (isIssue) {
+    return (
+      <FeedEbookPane
+        itemId={props.itemId}
+        embedded={props.embedded ?? false}
+        focus={props.focus}
+        listLabel={props.listLabel}
+        onOpenInbox={props.onOpenInbox}
+      />
+    );
+  }
+  return <FeedArticlePane {...props} />;
+}
+
+type FeedItemReaderPaneProps = Parameters<typeof FeedArticlePane>[0];
+
+function FeedArticlePane({
   itemId, listLabel, prevId, nextId, embedded = false, focus, onOpenItem, onOpenInbox, onOpenBook, onOpenSavedBook,
 }: {
   itemId: string;
