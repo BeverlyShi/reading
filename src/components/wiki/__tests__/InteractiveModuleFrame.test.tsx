@@ -1,13 +1,31 @@
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InteractiveModuleFrame } from '../InteractiveModuleFrame';
 import { createModuleRuntime, MODULE_CHANNEL } from '../interactiveModuleRuntime';
+import { __resetModulePermissions } from '@/services/wiki/modulePermissions';
+import { __resetTopicData, writeTopicData } from '@/services/wiki/topicData';
+import { useWikiStore } from '@/stores/wikiStore';
 
 vi.mock('../interactiveModuleRuntime', () => ({
   MODULE_CHANNEL: 'reading-module-v1',
   createModuleRuntime: vi.fn(() => ({ url: 'about:blank', dispose: vi.fn() })),
 }));
-afterEach(() => vi.clearAllMocks());
+const disk = vi.hoisted(() => new Map<string, string>());
+vi.mock('@/services/wiki/wikiService', () => ({
+  statPaths: async (_root: string, rels: string[]) => rels.map(rel => ({ rel, kind: disk.has(rel) ? 'file' : null, size: null, mtimeMs: null })),
+  readFile: async (_root: string, rel: string) => disk.get(rel) ?? '',
+  ensureDir: async () => {},
+  writeFile: async (_root: string, rel: string, content: string) => { disk.set(rel, content); },
+}));
+vi.mock('@/stores/wikiIndexStore', () => ({
+  useWikiIndexStore: { getState: () => ({ index: { byRel: new Map([['AI/第一周.md', {}]]) } }) },
+}));
+afterEach(() => {
+  vi.clearAllMocks();
+  __resetModulePermissions();
+  __resetTopicData();
+  disk.clear();
+});
 
 describe('模块消息与生命周期', () => {
   it('校验消息来源和会话；有效状态才保存，回流和撤销不重启 iframe', () => {
@@ -32,7 +50,7 @@ describe('模块消息与生命周期', () => {
     view.rerender(<InteractiveModuleFrame {...props} state={{ count: 0 }} />);
     expect(createModuleRuntime).toHaveBeenCalledTimes(1);
     send(99999, iframe.contentWindow, token, 'height');
-    expect(iframe.style.height).toBe('1200px');
+    expect(iframe.style.height).toBe('8000px');
     const dispose = vi.mocked(createModuleRuntime).mock.results[0].value.dispose;
     view.unmount();
     expect(dispose).toHaveBeenCalledOnce();
@@ -125,5 +143,64 @@ describe('模块消息与生命周期', () => {
     send(iframe.contentWindow);
     expect(onFinishTextEditing).toHaveBeenCalledOnce();
     view.unmount();
+  });
+
+  it('模块调用 app 动作：只认本 iframe 与会话；首次用权限弹确认；回 callResult；同主题共享数据广播进 iframe', async () => {
+    useWikiStore.setState({ root: '/r' });
+    disk.set('AI/.data/demo.json', '{"n":1}');
+    const onOpenPage = vi.fn();
+    const view = render(<InteractiveModuleFrame html="" title="计数器" state={{}} page="AI/路线.md" topic="AI" moduleId="counter"
+      permissions={['data']} onOpenPage={onOpenPage} />);
+    const iframe = screen.getByTitle('计数器') as HTMLIFrameElement;
+    const post = vi.spyOn(iframe.contentWindow!, 'postMessage');
+    const token = vi.mocked(createModuleRuntime).mock.calls[0][1];
+    expect(vi.mocked(createModuleRuntime).mock.calls[0][5]).toEqual({ page: 'AI/路线.md', topic: 'AI', id: 'counter' });
+    const message = (data: Record<string, unknown>, source: MessageEventSource | null = iframe.contentWindow, key = token) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source, data: { channel: MODULE_CHANNEL, token: key, ...data } }));
+    });
+    const result = (callId: number) => post.mock.calls.map(([data]) => data as Record<string, unknown>)
+      .find(data => data.type === 'callResult' && data.callId === callId);
+    message({ type: 'ready' });
+    message({ type: 'call', callId: 1, action: 'page.open', params: { path: '第一周' } }, window);
+    message({ type: 'call', callId: 1, action: 'page.open', params: { path: '第一周' } }, iframe.contentWindow, 'wrong');
+    message({ type: 'call', callId: 2, action: 'page.open', params: { path: '第一周' } });
+    await waitFor(() => expect(result(2)).toMatchObject({ ok: true, value: null, token }));
+    expect(result(1)).toBeUndefined();
+    expect(onOpenPage).toHaveBeenCalledWith('AI/第一周.md');
+
+    message({ type: 'call', callId: 3, action: 'data.read', params: { name: 'demo' } });
+    const allow = await screen.findByRole('button', { name: '允许' });
+    expect(screen.getByText('这个模块想读写本主题的数据')).toBeInTheDocument();
+    expect(screen.getByText(/「计数器」请求：读取本主题数据 demo/)).toBeInTheDocument();
+    fireEvent.click(allow);
+    await waitFor(() => expect(result(3)).toMatchObject({ ok: true, value: { n: 1 } }));
+
+    await act(() => writeTopicData('/r', 'AI', 'demo', { n: 2 }));
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'data', name: 'demo', value: { n: 2 }, token }), '*');
+    message({ type: 'call', callId: 4, action: 'files.createPage', params: {} });
+    await waitFor(() => expect(result(4)).toMatchObject({ ok: false, error: expect.stringContaining('files.createPage') }));
+    view.unmount();
+    useWikiStore.setState({ root: null });
+  });
+
+  it('拒绝后报错给模块，本次会话不再弹', async () => {
+    useWikiStore.setState({ root: '/r' });
+    const view = render(<InteractiveModuleFrame html="" title="计数器" state={{}} page="AI/路线.md" topic="AI" permissions={['data']} />);
+    const iframe = screen.getByTitle('计数器') as HTMLIFrameElement;
+    const post = vi.spyOn(iframe.contentWindow!, 'postMessage');
+    const token = vi.mocked(createModuleRuntime).mock.calls[0][1];
+    const call = (callId: number) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { channel: MODULE_CHANNEL, token, type: 'call', callId, action: 'data.read', params: { name: 'demo' } } }));
+    });
+    const result = (callId: number) => post.mock.calls.map(([data]) => data as Record<string, unknown>)
+      .find(data => data.type === 'callResult' && data.callId === callId);
+    call(1);
+    fireEvent.click(await screen.findByRole('button', { name: '不允许' }));
+    await waitFor(() => expect(result(1)).toMatchObject({ ok: false, error: '已拒绝这个模块的请求' }));
+    call(2);
+    await waitFor(() => expect(result(2)).toMatchObject({ ok: false, error: '已拒绝这个模块的请求' }));
+    expect(screen.queryByRole('button', { name: '允许' })).toBeNull();
+    view.unmount();
+    useWikiStore.setState({ root: null });
   });
 });

@@ -77,6 +77,28 @@ describe('serializeModuleFence / parseModuleFence 恒等', () => {
     expect(serializeModuleFence({ ...BASE, code: 'x', component: {} })).not.toContain('component');
   });
 
+  it('id / permissions 紧跟在 width 后写进 JSON，读回原样；空值不写', () => {
+    const attrs = { ...BASE, code: 'x', id: 'route-plan', permissions: ['data', 'files'] };
+    const text = serializeModuleFence(attrs);
+    // 权限按 files / data / assistant 的固定顺序写
+    expect(text.split('\n')[0]).toContain('"width":60,"id":"route-plan","permissions":["files","data"]}');
+    expect(roundtrip(attrs)).toEqual({ ...attrs, permissions: ['files', 'data'] });
+    expect(serializeModuleFence({ ...BASE, code: 'x', id: null, permissions: [] })).toBe(serializeModuleFence({ ...BASE, code: 'x' }));
+    expect(serializeModuleFence({ ...BASE, code: 'x', id: 'Bad ID' })).not.toContain('"id"');
+  });
+
+  it('permissions 里认不得的权限读写时都丢掉', () => {
+    expect(serializeModuleFence({ ...BASE, code: 'x', permissions: ['network', 'data', 'data'] }).split('\n')[0]).toContain('"permissions":["data"]');
+    expect(serializeModuleFence({ ...BASE, code: 'x', permissions: ['network'] })).not.toContain('permissions');
+    const parsed = parseModuleFence('```reading-module {"version":1,"format":"react","permissions":["assistant","shell"]}\nx\n```');
+    expect(parsed?.attrs.permissions).toEqual(['assistant']);
+  });
+
+  it('没有 id / permissions 的老页面逐字节往返', () => {
+    const old = '```reading-module {"version":1,"title":"t","format":"react","layout":"left","width":60,"state":{"n":1}}\nc\n```';
+    expect(serializeModuleFence({ id: null, permissions: [], html: '', code: '', state: {}, texts: {}, ...parseModuleFence(old)!.attrs })).toBe(old);
+  });
+
   it('围栏比源码里最长的反引号串多一个', () => {
     expect(serializeModuleFence({ ...BASE, code: 'a' }).startsWith(`\`\`\`${MODULE_FENCE_LANG} `)).toBe(true);
     const text = serializeModuleFence({ ...BASE, code: '`````' });

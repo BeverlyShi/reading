@@ -16,6 +16,7 @@ import path from 'node:path';
 import { tr } from '../uiLang.js';
 import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from './seed.js';
 import { noteSelfWrite } from './watch.js';
+import { parseTopicDataRel } from '../wikiModuleSpec.js';
 
 /** 树里的一行：目录或逻辑 .md 页面；主题 JSON 同样映射为 .md，保持链接身份稳定 */
 export interface WikiEntry {
@@ -333,8 +334,10 @@ async function walk(dir: string, prefix: string, depth: number, out: WikiEntry[]
 }
 
 export async function wikiReadFile(root: string, rel: string): Promise<string> {
-  const p = await safeJoin(root, rel, true);
-  const native = await topicNativePath(root, rel);
+  // 主题共享数据（`<主题>/.data/<名>.json`）是 .md 之外唯一能按文本读写的文件
+  const data = !!parseTopicDataRel(rel);
+  const p = await safeJoin(root, rel, !data);
+  const native = data ? null : await topicNativePath(root, rel);
   try {
     if (native && (await present(native))) {
       const content = await fs.readFile(native, 'utf8');
@@ -353,10 +356,11 @@ export async function wikiReadFile(root: string, rel: string): Promise<string> {
  * 调 wikiCommit 触发）。
  */
 export async function wikiWriteFile(root: string, rel: string, content: string, commit?: boolean | null): Promise<void> {
-  const p = await safeJoin(root, rel, true);
-  const native = await topicNativePath(root, rel);
+  const data = !!parseTopicDataRel(rel);
+  const p = await safeJoin(root, rel, !data);
+  const native = data ? null : await topicNativePath(root, rel);
   noteSelfWrites(p, native);
-  if (isTopicDocument(content)) {
+  if (!data && isTopicDocument(content)) {
     if (!native) throw new Error(tr('原生文档仅支持学习主题', 'Native documents are only supported for topics'));
     validateTopicDocument(content);
     await writeTopicDocument(native, content);

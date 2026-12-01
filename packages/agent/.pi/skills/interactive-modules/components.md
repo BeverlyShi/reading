@@ -396,6 +396,7 @@ export default function Metric() {
    - lucide-react：图标，如 Check、Circle、ChevronRight
    - @/lib/utils：cn() 合并类名
    - @/lib/module-state：useModuleState，见 SKILL.md
+   - @/lib/reading-app：callApp、useModuleContext、useTopicData（调 app 动作与主题共享数据，要在围栏里声明 permissions）
    - @/components/ui/editable-text：EditableText，见 SKILL.md
    - recharts：图表，BarChart、LineChart、AreaChart、PieChart、RadarChart、RadialBarChart、ScatterChart、ComposedChart 及 Bar、Line、Area、Pie、Radar、XAxis、YAxis、CartesianGrid、PolarGrid、PolarAngleAxis、Cell 等
    - @/components/ui/chart：ChartContainer、ChartTooltip、ChartTooltipContent、ChartLegend、ChartLegendContent，类型 ChartConfig

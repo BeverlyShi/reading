@@ -166,6 +166,19 @@ describe('路径安全', () => {
     expect(ok.startsWith(fs.realpathSync(root))).toBe(true);
   });
 
+  it('.md 之外只认主题共享数据 <主题>/.data/<名>.json 的读写', async () => {
+    const root = topicRoot();
+    await wikiEnsureDir(root, 'A/.data');
+    await wikiWriteFile(root, 'A/.data/plan.json', '{"n":1}\n', false);
+    expect(await wikiReadFile(root, 'A/.data/plan.json')).toBe('{"n":1}\n');
+    // 长得像主题文档的数据也按原文落盘，不进原生文档分支
+    await wikiWriteFile(root, 'A/.data/doc.json', TOPIC_DOCUMENT, false);
+    expect(fs.readFileSync(path.join(root, 'A/.data/doc.json'), 'utf8')).toBe(TOPIC_DOCUMENT);
+    for (const bad of ['A/.data/Plan.json', 'A/notes.json', 'A/.data/x/y.json', '.data/plan.json']) {
+      await expect(wikiWriteFile(root, bad, '{}', false)).rejects.toThrow();
+    }
+  });
+
   it('建目录幂等，可以多级，keep 时放 .gitkeep', async () => {
     const root = topicRoot();
     await wikiEnsureDir(root, '输出');

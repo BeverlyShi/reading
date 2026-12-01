@@ -341,6 +341,8 @@ const ATTR_RULES: Record<ModuleAttrField, { zh: string; en: string }> = {
   layout: { zh: 'layout 只能是 block / left / right', en: 'layout must be block / left / right' },
   width: { zh: `width 是宽度百分比，要是 ${MODULE_WIDTH_MIN}–${MODULE_WIDTH_MAX} 之间的数字`, en: `width is a percentage and must be a number from ${MODULE_WIDTH_MIN} to ${MODULE_WIDTH_MAX}` },
   component: { zh: 'component 是组件库来源，形如 {"id":"timeline","version":1}（id 只能用字母数字、_ 和 -，version 是正整数），通常不用写', en: 'component is the component-library source, like {"id":"timeline","version":1} (id uses only letters, digits, _ and -; version is a positive integer); usually leave it out' },
+  id: { zh: 'id 是模块编号：小写字母或数字开头，只用小写字母、数字和 -，最多 40 个字符', en: 'id is the module number: starts with a lowercase letter or digit, uses only lowercase letters, digits and -, at most 40 characters' },
+  permissions: { zh: 'permissions 是权限声明，要是字符串数组，只认 files / data / assistant', en: 'permissions declares what the module may do; it must be an array of strings, and only files / data / assistant are recognized' },
 };
 
 /** 模块属性的取值校验（规则在 wikiModuleSpec，与 app 同一套）：多出的键、不合法的字段都拒绝 */

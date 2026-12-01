@@ -10,8 +10,12 @@
  * - 块体 = 当前格式的源码原样（react 取 code，html 取 html），不转义。另一份源码（切过格式留下的）进 JSON。
  * - 围栏长度 = max(3, 源码里最长连续反引号 + 1)，源码里任何一行都不可能被当成闭围栏。
  *
+ * - id（模块编号）与 permissions（权限声明）可选，空值不落盘；permissions 里认不得的权限名读写时都丢掉。
+ *
  * 这里只管结构与 JSON：属性合不合法（大小上限、取值范围）由 app 侧 validateModuleAttrs 判。
  */
+
+import { MODULE_ID_RE, normalizeModulePermissions } from './wikiModuleSpec.js';
 
 export const MODULE_FENCE_LANG = 'reading-module';
 
@@ -27,6 +31,8 @@ export interface ModuleFenceAttrs {
   code?: unknown;
   state?: unknown;
   texts?: unknown;
+  id?: unknown;
+  permissions?: unknown;
   [key: string]: unknown;
 }
 
@@ -65,6 +71,9 @@ export function serializeModuleFence(attrs: ModuleFenceAttrs): string {
     layout: attrs.layout,
     width: attrs.width,
   };
+  if (typeof attrs.id === 'string' && MODULE_ID_RE.test(attrs.id)) meta.id = attrs.id;
+  const permissions = normalizeModulePermissions(attrs.permissions);
+  if (permissions.length > 0) meta.permissions = permissions;
   if (isComponentLike(attrs.component)) meta.component = attrs.component;
   if (isPlainObject(attrs.state) && Object.keys(attrs.state).length > 0) meta.state = attrs.state;
   if (isPlainObject(attrs.texts) && Object.keys(attrs.texts).length > 0) meta.texts = attrs.texts;
@@ -103,6 +112,7 @@ export function parseModuleFence(block: string): { attrs: ModuleFenceAttrs } | n
   if (!isPlainObject(meta)) return null;
   const key = sourceKey(meta.format);
   if (key in meta) return null;
+  if (Array.isArray(meta.permissions)) meta.permissions = normalizeModulePermissions(meta.permissions);
   return { attrs: { ...meta, [key]: body.join('\n') } };
 }
 

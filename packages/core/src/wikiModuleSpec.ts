@@ -23,6 +23,7 @@ export const MODULE_ALLOWED_IMPORTS: readonly string[] = [
   'tailwind-merge',
   '@/lib/utils',
   '@/lib/module-state',
+  '@/lib/reading-app',
   '@/components/ui/editable-text',
   '@/components/reui/timeline',
   'recharts',
@@ -75,7 +76,7 @@ export const MODULE_STATE_LIMIT = 64 * 1024;
 export const MODULE_TEXTS_LIMIT = 64 * 1024;
 
 /** 模块属性的全部键：多出来的键节点存不下（app 会把整块当原样代码保管） */
-export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width', 'component'];
+export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width', 'component', 'id', 'permissions'];
 export const MODULE_FORMATS: readonly string[] = ['html', 'react'];
 export const MODULE_LAYOUTS: readonly string[] = ['block', 'left', 'right'];
 /** 模块标题最多几个字 */
@@ -86,6 +87,36 @@ export const MODULE_WIDTH_MAX = 100;
 export const MODULE_COMPONENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 /** 组件来源说明（如「时间线 v1」）最多几个字 */
 export const MODULE_COMPONENT_BASE_MAX = 120;
+/** 模块编号（围栏的 id）与主题共享数据名的字符集与长度：小写字母数字开头，之后可带 -，最多 40 个字符 */
+export const MODULE_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** 模块能声明的权限：本主题里新建页面与文件夹、读写本主题共享数据、请助手做事 */
+export const MODULE_PERMISSIONS = ['files', 'data', 'assistant'] as const;
+export type ModulePermission = typeof MODULE_PERMISSIONS[number];
+
+/** permissions 的规范形：只留认得的权限、去重、按 MODULE_PERMISSIONS 的顺序；不是数组当空 */
+export function normalizeModulePermissions(value: unknown): ModulePermission[] {
+  if (!Array.isArray(value)) return [];
+  return MODULE_PERMISSIONS.filter(permission => value.includes(permission));
+}
+
+/** 主题共享数据放在主题文件夹下的这个隐藏目录：`<主题>/.data/<名>.json` */
+export const TOPIC_DATA_DIR = '.data';
+/** 一份共享数据序列化后最多多少字节 */
+export const TOPIC_DATA_LIMIT = 256 * 1024;
+
+/** 一份共享数据的 rel；名字不合规返回 null */
+export function topicDataRel(topicDir: string, name: string): string | null {
+  return MODULE_ID_RE.test(name) && topicDir && !topicDir.includes('/') && !topicDir.startsWith('.')
+    ? `${topicDir}/${TOPIC_DATA_DIR}/${name}.json` : null;
+}
+
+/** 这个 rel 是不是主题共享数据文件（`<主题>/.data/<名>.json`，名字合规），是就给出主题与名字 */
+export function parseTopicDataRel(rel: string): { topic: string; name: string } | null {
+  const segs = rel.split('/');
+  if (segs.length !== 3 || segs[1] !== TOPIC_DATA_DIR || !segs[0] || segs[0].startsWith('.')) return null;
+  const m = /^(.+)\.json$/.exec(segs[2]);
+  return m && MODULE_ID_RE.test(m[1]) ? { topic: segs[0], name: m[1] } : null;
+}
 
 /** 模块来自组件库的哪个组件、哪一版；base 是它从哪个内置组件改来的（给人看的说明） */
 export interface ModuleComponentRef {
@@ -225,7 +256,7 @@ export function isModuleTextsObject(value: unknown): value is Record<string, str
   return isModuleJsonObject(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
 }
 
-export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width' | 'component';
+export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width' | 'component' | 'id' | 'permissions';
 
 /**
  * 模块属性的取值校验：返回第一个不合法的字段，全部合法返回 null。缺省的字段不查（节点有默认值）。
@@ -244,6 +275,10 @@ export function moduleAttrIssue(attrs: Record<string, unknown>): ModuleAttrField
   if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width)
     || attrs.width < MODULE_WIDTH_MIN || attrs.width > MODULE_WIDTH_MAX)) return 'width';
   if (attrs.component !== undefined && attrs.component !== null && !isModuleComponentRef(attrs.component)) return 'component';
+  if (attrs.id !== undefined && attrs.id !== null && (typeof attrs.id !== 'string' || !MODULE_ID_RE.test(attrs.id))) return 'id';
+  // 认不得的权限名不算错（解析与序列化时丢掉），形状不对才算
+  if (attrs.permissions !== undefined && (!Array.isArray(attrs.permissions) || attrs.permissions.length > 16
+    || attrs.permissions.some(item => typeof item !== 'string'))) return 'permissions';
   return null;
 }
 

@@ -115,6 +115,14 @@ describe('moduleAttrIssue（app 与 MCP 共用的属性规则）', () => {
       expect(moduleAttrIssue({ component })).toBe('component');
     }
   });
+
+  it('id 合字符集；permissions 是字符串数组（认不得的名字不算错）', () => {
+    expect(unknownModuleAttrKeys({ id: 'a', permissions: [] })).toEqual([]);
+    for (const id of ['plan', '0', 'route-1', 'a'.repeat(40), null]) expect(moduleAttrIssue({ id })).toBeNull();
+    for (const id of ['', '-a', 'A', 'a_b', 'a/b', 'a'.repeat(41), 1]) expect(moduleAttrIssue({ id })).toBe('id');
+    expect(moduleAttrIssue({ permissions: ['data', 'files', 'assistant', 'other'] })).toBeNull();
+    for (const permissions of ['data', [1], {}, null, Array(17).fill('data')]) expect(moduleAttrIssue({ permissions })).toBe('permissions');
+  });
 });
 
 describe('报错文案与写作规范', () => {

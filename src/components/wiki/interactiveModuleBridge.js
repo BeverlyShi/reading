@@ -14,12 +14,31 @@
   let state = JSON.parse(boot.dataset.state);
   let texts = JSON.parse(boot.dataset.texts || '{}');
   let textEditing = false;
+  // 模块在哪：{ page, topic, id }；宿主在页面改名等情况下会再发一次
+  let context = Object.freeze(JSON.parse(boot.dataset.context || 'null') || { page: '', topic: null, id: null });
+  const en = boot.dataset.lang === 'en';
   const send = (type, value) => parent.postMessage({ channel: 'reading-module-v1', token, type, value }, '*');
+  // 调 app 动作：callId 关联宿主的 callResult，60 秒没回就报超时
+  let callSeq = 0;
+  const pendingCalls = new Map();
+  const call = (action, params) => new Promise((resolve, reject) => {
+    if (typeof action !== 'string' || !action) throw new Error(en ? 'Action name must be a string' : '动作名必须是字符串');
+    const copy = params === undefined ? {} : JSON.parse(JSON.stringify(params));
+    const callId = ++callSeq;
+    const timer = setTimeout(() => {
+      pendingCalls.delete(callId);
+      reject(new Error(en ? 'The app did not respond in time' : 'app 没有及时响应，请稍后再试'));
+    }, 60000);
+    pendingCalls.set(callId, { resolve, reject, timer });
+    parent.postMessage({ channel: 'reading-module-v1', token, type: 'call', callId, action, params: copy }, '*');
+  });
   const replaceState = next => {
     state = next;
     window.dispatchEvent(new CustomEvent('reading:state'));
   };
   Object.defineProperty(window, 'readingModule', { value: Object.freeze({
+    getContext: () => context,
+    call,
     getState: () => structuredClone(state),
     isTextEditing: () => textEditing,
     getText: (id, fallback) => Object.prototype.hasOwnProperty.call(texts, id) ? texts[id] : fallback,
@@ -44,6 +63,18 @@
     if (event.data.type === 'state') replaceState(event.data.value);
     if (event.data.type === 'texts') { texts = event.data.value; window.dispatchEvent(new CustomEvent('reading:texts')); }
     if (event.data.type === 'textEditing') { textEditing = event.data.value === true; window.dispatchEvent(new CustomEvent('reading:text-editing')); }
+    if (event.data.type === 'context') { context = Object.freeze({ ...event.data.value }); window.dispatchEvent(new CustomEvent('reading:context')); }
+    if (event.data.type === 'data' && typeof event.data.name === 'string') {
+      window.dispatchEvent(new CustomEvent('reading:data', { detail: { name: event.data.name, value: event.data.value ?? null } }));
+    }
+    if (event.data.type === 'callResult') {
+      const pending = pendingCalls.get(event.data.callId);
+      if (!pending) return;
+      pendingCalls.delete(event.data.callId);
+      clearTimeout(pending.timer);
+      if (event.data.ok) pending.resolve(event.data.value ?? null);
+      else pending.reject(new Error(String(event.data.error || (en ? 'Action failed' : '操作失败'))));
+    }
   });
   // 文字模式保留浏览器的选择/输入默认行为，暂停作者组件的点击与快捷键。
   for (const type of ['click', 'pointerdown', 'mousedown', 'keydown']) {
