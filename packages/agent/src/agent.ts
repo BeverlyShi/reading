@@ -73,6 +73,13 @@ export interface WenjiAgentOptions {
   mode?: SessionMode;
   /** 默认 new */
   session?: SessionChoice;
+  /** 会话文件放哪；默认 agent/sessions（后台任务放 agent/sessions/tasks，见 paths.ts） */
+  sessionDir?: string;
+  /**
+   * 只读任务（模块请助手做事）：守门只放行读文件、读订阅、看地图、读网页、搜索，写文件、写库一律拦（见 guard.ts）；
+   * 结果靠最后输出的 JSON 交回。不看 interactive 也给 fetch_url（任务可能要读课程链接）
+   */
+  readOnly?: boolean;
   /** 工具分发的依赖；默认直开用户的库（不跑迁移）+ 转发给在跑的 app */
   ports?: DispatchPorts;
   skillsDir?: string;
@@ -289,7 +296,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       ? null
       : opts.userContext ?? appContextSource(ports);
     const extensionFactories: ExtensionFactory[] = [
-      guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, workspace: workspace ?? undefined, confirmBash }),
+      guardExtension({ cwd: wikiRoot, readRoots, mode, bashAllowed, workspace: workspace ?? undefined, confirmBash, readOnly: opts.readOnly }),
       // 重复失败熔断：同样的失败第二次提醒换办法，对同一个对象第三次直接拦下（见 extensions/failureBreaker.ts）
       failureBreakerExtension(lang),
       ...(contextSource ? [userContextExtension(contextSource, lang, { tmpDir: contextTmp })] : []),
@@ -324,7 +331,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     });
     await resourceLoader.reload();
 
-    const sessionDir = sessionsDir(opts.dataDir);
+    const sessionDir = opts.sessionDir ?? sessionsDir(opts.dataDir);
     const choice = opts.session ?? 'new';
     const sessionManager = choice === 'memory'
       ? pi.SessionManager.inMemory(wikiRoot)
@@ -362,7 +369,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       }),
       ...(interactive ? [askUserTool(ask, lang)] : []),
       ...createWenjiTools(lang, ports, opts.overrideTool),
-      ...(interactive ? [fetchUrlTool(lang, undefined, deepseekPageFallback(deepseekKey, lang))] : []),
+      ...(interactive || opts.readOnly ? [fetchUrlTool(lang, undefined, deepseekPageFallback(deepseekKey, lang))] : []),
       webSearchTool(lang, deepseekKey, { override: opts.overrideTool }),
       toolSearchTool({ apps, lang, mode: toolLoadMode, load: names => loadInto?.(names) }),
     ];

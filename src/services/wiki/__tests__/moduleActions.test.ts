@@ -20,6 +20,7 @@ vi.mock('../topicData', () => ({
 const { createModuleCaller, MODULE_ACTIONS, MODULE_CALL_LIMIT, MODULE_CALL_WINDOW_MS, topicPageRel } = await import('../moduleActions');
 const { __resetModulePermissions, hasModuleGrant, moduleGrantKey } = await import('../modulePermissions');
 const { readTopicData, writeTopicData } = await import('../topicData');
+const { MODULE_ACTION_PERMISSIONS } = await import('@reading/core/wikiModuleSpec');
 
 function ctx(patch: Partial<ModuleCallContext> = {}): ModuleCallContext {
   return {
@@ -141,7 +142,18 @@ describe('注册表', () => {
   it('动作名唯一；权限只用 files / data / assistant', () => {
     const names = MODULE_ACTIONS.map(action => action.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(names).toEqual(['page.open', 'data.read', 'data.write']);
     for (const action of MODULE_ACTIONS) expect([null, 'files', 'data', 'assistant']).toContain(action.permission);
+  });
+
+  it('动作与权限对得上 core 的 MODULE_ACTION_PERMISSIONS（单一事实源）', () => {
+    for (const action of MODULE_ACTIONS) {
+      expect(Object.keys(MODULE_ACTION_PERMISSIONS), action.name).toContain(action.name);
+      expect(action.permission, action.name).toBe(MODULE_ACTION_PERMISSIONS[action.name]);
+    }
+    // assistant.run 由助手后台任务那一批接上；接上之前允许缺，接上之后上面那条就钉住它的权限
+    const names = MODULE_ACTIONS.map(action => action.name);
+    for (const name of Object.keys(MODULE_ACTION_PERMISSIONS)) {
+      if (name !== 'assistant.run') expect(names).toContain(name);
+    }
   });
 });

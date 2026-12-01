@@ -36,7 +36,7 @@ vi.mock('@/services/wiki/wikiService', () => ({
   }),
 }));
 
-const { __resetTopicData, readTopicData, reloadTopicDataFile, subscribeTopicData, writeTopicData } = await import('../topicData');
+const { __resetTopicData, readTopicData, reloadTopicDataFile, subscribeTopicData, updateTopicData, writeTopicData } = await import('../topicData');
 const { ensureDir, writeFile } = await import('@/services/wiki/wikiService');
 
 beforeEach(() => {
@@ -100,6 +100,38 @@ describe('写', () => {
     await expect(writeTopicData('/r', 'AI', 'plan', { n: 1 })).rejects.toThrow('磁盘满');
     await writeTopicData('/r', 'AI', 'plan', { n: 2 });
     expect(JSON.parse(disk.files.get('AI/.data/plan.json')!)).toEqual({ n: 2 });
+  });
+});
+
+describe('读盘再改（updateTopicData）', () => {
+  it('与整体写入同一条队列：每次拿到的是排到它时盘上的那份，改动不互相覆盖', async () => {
+    await Promise.all([
+      updateTopicData('/r', 'AI', 'plan', cur => ({ ...cur, a: 1 })),
+      writeTopicData('/r', 'AI', 'plan', { b: 2 }),
+      updateTopicData('/r', 'AI', 'plan', cur => ({ ...cur, c: 3 })),
+    ]);
+    expect(disk.maxWriting).toBe(1);
+    expect(JSON.parse(disk.files.get('AI/.data/plan.json')!)).toEqual({ b: 2, c: 3 });
+  });
+
+  it('不存在时拿到 null；返回写进去的值并广播', async () => {
+    const seen = vi.fn();
+    subscribeTopicData('/r', 'AI', seen);
+    const update = vi.fn((cur: Record<string, unknown> | null) => ({ ...(cur ?? {}), n: 1 }));
+    expect(await updateTopicData('/r', 'AI', 'plan', update)).toEqual({ n: 1 });
+    expect(update).toHaveBeenCalledWith(null);
+    expect(seen).toHaveBeenCalledWith('plan', { n: 1 });
+  });
+
+  it('盘上的坏了、改出来的不合法：失败不写，队列照常往下走', async () => {
+    disk.files.set('AI/.data/plan.json', '{');
+    await expect(updateTopicData('/r', 'AI', 'plan', cur => ({ ...cur }))).rejects.toThrow();
+    disk.files.set('AI/.data/plan.json', '{"n":1}');
+    await expect(updateTopicData('/r', 'AI', 'plan', () => ({ big: 'x'.repeat(256 * 1024) }))).rejects.toThrow();
+    expect(writeFile).not.toHaveBeenCalled();
+    await updateTopicData('/r', 'AI', 'plan', cur => ({ ...cur, m: 2 }));
+    expect(JSON.parse(disk.files.get('AI/.data/plan.json')!)).toEqual({ n: 1, m: 2 });
+    await expect(updateTopicData('/r', 'AI', 'Bad Name', cur => ({ ...cur }))).rejects.toThrow();
   });
 });
 

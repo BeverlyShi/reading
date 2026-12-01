@@ -31,7 +31,7 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 ```
 ````
 
-1. 开头一行是单行 JSON：version 固定 1；title 是模块标题（不超过 120 字）；format 是 "react"（JSX/TSX，推荐）或 "html"；layout 是 "block"（独占一行）、"left" / "right"（靠左 / 靠右，文字环绕）；width 是宽度百分比 25–100。state 和 texts 不写，由 app 在用户操作时填。
+1. 开头一行是单行 JSON：version 固定 1；title 是模块标题（不超过 120 字）；format 是 "react"（JSX/TSX，推荐）或 "html"；layout 是 "block"（独占一行）、"left" / "right"（靠左 / 靠右，文字环绕）；width 是宽度百分比 25–100。state 和 texts 不写，由 app 在用户操作时填。要调用 app 动作或读写主题数据的模块另加 id 和 permissions，见第三部分「调用 app 动作与主题数据」。
 2. 代码块里是源码原样。源码里有连续反引号时，外面的围栏要比它更长。
 3. 每次写入都会编译检查（语法、import、导出）：edit_page 不过就退回、不写入；文件工具照样写进去，结果里列出问题，照着改。
 
@@ -42,7 +42,7 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 1. 用 export default 或 export function Pattern() 导出要显示的组件。辅助组件和函数写在同一段代码里，只有这一个文件。
 2. TypeScript 只去掉类型，不做类型检查。
 3. 只能 import components.md 第三部分列出的路径，不能装 npm 包。
-4. 不用远程网址、CSS import、相对路径 import（./x）、动态 import()，不访问 app 的服务、数据和 Tauri。
+4. 不用远程网址、CSS import、相对路径 import（./x）、动态 import()，不访问 app 的服务、数据和 Tauri；要和 app 打交道只走下面「调用 app 动作与主题数据」那几个动作。
 5. 组件是本 app 的 shadcn / Base UI 版本，和网上常见的 Radix 版写法不同，照抄会出错，以 components.md 为准。最常踩的三处：
    - 触发器要换成别的元素时用 render，不用 asChild：<TooltipTrigger render={<Button variant="ghost" size="sm" />}>说明</TooltipTrigger>。
    - Accordion、ToggleGroup 的 defaultValue 是数组（defaultValue={["a"]}），多选加 multiple，没有 type 属性。
@@ -77,6 +77,24 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 ### HTML 格式
 
 15. 写成自包含的文档或片段，可以带 <style> 和内联的普通 <script>；不支持外部脚本、type="module"、内联 on* 事件属性和 javascript: 链接（用 addEventListener）。状态用 window.readingModule.getState() / setState(对象)，监听 "reading:state" 事件。HTML 格式用不了内置组件，能用 React 就用 React。
+
+### 调用 app 动作与主题数据
+
+16. 模块可以请 app 做几件事：打开本主题的页、读写本主题的共享数据、在本主题里新建页面和文件夹、请助手在后台做事。React 用 @/lib/reading-app 的 callApp(动作, 参数)、useTopicData、useModuleContext（完整 API 见 components.md「调用 app」，成品见 examples.md 范例四）；HTML 用 window.readingModule.call(动作, 参数)。
+17. 围栏开头的 JSON 里声明：permissions 是这个模块要用的权限数组，只认 "files"、"data"、"assistant"；只要 permissions 不为空就必须写 id（模块编号，小写字母数字和 -，如 "id":"study-plan"，同一页里不重复，权限授权按它记）。例：{"version":1,"title":"学习清单","format":"react","id":"unit-checklist","permissions":["data"]}。没声明的权限一调就被拒，写入回执会提醒缺哪个。
+18. 动作表（路径一律相对本主题目录，不能带 ..）：
+
+| 动作 | 权限 | 参数 | 返回 |
+|---|---|---|---|
+| page.open | 不用 | {path} | null，打开本主题里的那一页 |
+| data.read | data | {name} | 那份数据（JSON 对象），没有时 null |
+| data.write | data | {name, value} | null，整体覆盖写入 |
+| files.createFolder | files | {path} | {path}，已存在就报错 |
+| files.createPage | files | {path, markdown} | {path}，没写 .md 自动补，已存在（页面名全库唯一）就报错；markdown 里可以带模块代码块，写坏了拒绝 |
+| assistant.run | assistant | {task, input, writeTo:{data, key}} | 立刻返回 {taskId}；结果写进共享数据 writeTo.data 的 writeTo.key，值是 {status:"running"\|"done"\|"failed", result?, error?} |
+
+19. 共享数据：存在 <主题>/.data/<name>.json，name 小写字母数字和 -；值必须是 JSON 对象，不超过 256KB，每次整体写入；同一主题里所有用到它的模块（跨页面）都会实时看到更新。你自己也可以用 read / write 直接读写这个文件来初始化或调整数据，模块会跟着变。
+20. 第一次用某类权限时 app 会问用户「允许 / 不允许」。模块要能体面地失败：页面不在主题里、用户不允许、参数不对时调用会 reject，错误信息是给人看的短句，接住它显示在模块里（不要白屏）；useModuleContext().topic 为 null 时直接显示「这一页不在主题里」之类的提示。
 
 ## 四、改已有模块
 

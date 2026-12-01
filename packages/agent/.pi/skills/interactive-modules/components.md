@@ -389,6 +389,42 @@ export default function Metric() {
 }
 ```
 
+### 调用 app（reading-app）
+
+@/lib/reading-app 让模块和 app 打交道。用到的权限要写进围栏 JSON 的 permissions，并且要有 id（见 SKILL.md「调用 app 动作与主题数据」）。
+
+- callApp(action, params)：调一个 app 动作，返回 Promise。被拒绝或失败时 reject，error.message 是给人看的短句，直接显示。动作、权限、参数、返回值见 SKILL.md 的动作表。
+- useModuleContext()：返回 {page, topic, id}。page 是模块所在页面的路径，topic 是所属主题的目录名（页面不在主题里时为 null），id 是围栏里的 id。
+- useTopicData(name, initial)：返回 [value, setValue]。读本主题共享数据 name（还没有时用 initial），同主题其他模块改了会实时更新；setValue(next) 或 setValue(prev => next) 整体写回，返回 Promise，写失败退回原值并 reject。要声明 "data" 权限；页面不在主题里时读取会报错，所以先看 useModuleContext().topic，为 null 就不渲染用它的子组件。
+
+```tsx
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { callApp, useModuleContext } from "@/lib/reading-app"
+
+export default function NewUnitPage() {
+  const { topic } = useModuleContext()
+  const [message, setMessage] = useState("")
+  if (!topic) return <p className="py-2 text-xs text-muted-foreground">这一页不在主题里，用不了这个模块</p>
+  const create = async () => {
+    try {
+      const { path } = await callApp("files.createPage", { path: "单元/第二周", markdown: "## 目标\n\n" }) as { path: string }
+      await callApp("page.open", { path })
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : String(error))
+    }
+  }
+  return (
+    <div className="flex items-center gap-2 py-2">
+      <Button size="sm" onClick={create}>新建第二周</Button>
+      {message && <span className="text-xs text-danger">{message}</span>}
+    </div>
+  )
+}
+```
+
+这个例子的围栏要写 "id":"new-unit"、"permissions":["files"]。
+
 ## 三、可 import 的全部路径
 
 只能 import 这些：
@@ -397,6 +433,7 @@ export default function Metric() {
    - @/lib/utils：cn() 合并类名
    - @/lib/module-state：useModuleState，见 SKILL.md
    - @/lib/reading-app：callApp、useModuleContext、useTopicData（调 app 动作与主题共享数据，要在围栏里声明 permissions）
+   - @/components/plan：学习 / 研究计划组件 PlanOverview、PlanUnits、PlanCalendar、UnitGoals、UnitDeliverable，读本主题的 plan / progress 数据；用法见「学习计划制定」技能，平时不用
    - @/components/ui/editable-text：EditableText，见 SKILL.md
    - recharts：图表，BarChart、LineChart、AreaChart、PieChart、RadarChart、RadialBarChart、ScatterChart、ComposedChart 及 Bar、Line、Area、Pie、Radar、XAxis、YAxis、CartesianGrid、PolarGrid、PolarAngleAxis、Cell 等
    - @/components/ui/chart：ChartContainer、ChartTooltip、ChartTooltipContent、ChartLegend、ChartLegendContent，类型 ChartConfig

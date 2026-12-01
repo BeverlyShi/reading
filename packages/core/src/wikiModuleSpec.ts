@@ -24,6 +24,7 @@ export const MODULE_ALLOWED_IMPORTS: readonly string[] = [
   '@/lib/utils',
   '@/lib/module-state',
   '@/lib/reading-app',
+  '@/components/plan',
   '@/components/ui/editable-text',
   '@/components/reui/timeline',
   'recharts',
@@ -92,6 +93,19 @@ export const MODULE_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** 模块能声明的权限：本主题里新建页面与文件夹、读写本主题共享数据、请助手做事 */
 export const MODULE_PERMISSIONS = ['files', 'data', 'assistant'] as const;
 export type ModulePermission = typeof MODULE_PERMISSIONS[number];
+
+/**
+ * 模块能调用的 app 动作 → 要哪类权限（null = 不用）。动作名与权限的单一事实源：
+ * app 的动作注册表（moduleActions.ts）、写入检查的回执提醒、技能文档的动作表都对着它（有测试钉死）。
+ */
+export const MODULE_ACTION_PERMISSIONS: Readonly<Record<string, ModulePermission | null>> = {
+  'page.open': null,
+  'data.read': 'data',
+  'data.write': 'data',
+  'files.createFolder': 'files',
+  'files.createPage': 'files',
+  'assistant.run': 'assistant',
+};
 
 /** permissions 的规范形：只留认得的权限、去重、按 MODULE_PERMISSIONS 的顺序；不是数组当空 */
 export function normalizeModulePermissions(value: unknown): ModulePermission[] {

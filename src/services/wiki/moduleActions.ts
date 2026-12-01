@@ -9,7 +9,13 @@
  * 错误一律是给人看的短句（ModuleCallError），模块可以原样展示。
  */
 import i18n from '@/i18n';
-import { MODULE_ID_RE, type ModulePermission } from '@reading/core/wikiModuleSpec';
+import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiModuleFence';
+import {
+  MODULE_ID_RE,
+  moduleAttrIssue,
+  unknownModuleAttrKeys,
+  type ModulePermission,
+} from '@reading/core/wikiModuleSpec';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import {
   denyModulePermissionForSession,
@@ -18,6 +24,8 @@ import {
   loadModuleGrants,
   moduleGrantKey,
 } from './modulePermissions';
+import { ModuleCallError } from './moduleCallError';
+import { assistantRunAction } from './moduleAssistantAction';
 import { isTopicDataValue, readTopicData, writeTopicData } from './topicData';
 
 /** 一次调用时模块所在的位置与声明 */
@@ -49,11 +57,11 @@ export interface ModuleAction {
   run: (ctx: ModuleCallContext, params: ModuleActionParams) => Promise<unknown>;
 }
 
-/** 给模块看的拒绝 / 失败原因 */
-export class ModuleCallError extends Error {}
+export { ModuleCallError };
 
 type CallErrorKey = 'unknownAction' | 'notDeclared' | 'notInTopic' | 'rateLimited' | 'readOnly' | 'denied'
-  | 'badPath' | 'pageNotFound' | 'badName' | 'badValue' | 'failed';
+  | 'badPath' | 'badFolderPath' | 'pageNotFound' | 'badName' | 'badValue' | 'exists' | 'badMarkdown' | 'brokenModule'
+  | 'badModule' | 'failed';
 
 const fail = (key: CallErrorKey, options: Record<string, unknown> = {}): never => {
   throw new ModuleCallError(i18n.t(`editor:module.call.${key}`, options));
@@ -72,17 +80,87 @@ function dataName(params: ModuleActionParams): string {
   return name;
 }
 
+/** 相对主题目录的路径 → 各段：不许 `..` / `.` 段、绝对路径、反斜杠、隐藏项。不合法返回 null */
+function topicPathSegs(path: string): string[] | null {
+  const trimmed = path.trim();
+  if (!trimmed || trimmed.startsWith('/') || trimmed.includes('\\') || /^[A-Za-z]:/.test(trimmed)) return null;
+  const segs = trimmed.split('/');
+  if (segs.some(seg => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) return null;
+  return segs;
+}
+
 /**
  * 相对主题目录的页面路径 → 页面 rel：不许 `..` / `.` 段、绝对路径、反斜杠、隐藏项；没写 .md 补上。
  * 不合法返回 null。
  */
 export function topicPageRel(topic: string, path: string): string | null {
-  const trimmed = path.trim();
-  if (!trimmed || trimmed.startsWith('/') || trimmed.includes('\\') || /^[A-Za-z]:/.test(trimmed)) return null;
-  const segs = trimmed.split('/');
-  if (segs.some(seg => !seg || seg === '.' || seg === '..' || seg.startsWith('.'))) return null;
+  const segs = topicPathSegs(path);
+  if (!segs) return null;
   const rel = `${topic}/${segs.join('/')}`;
   return /\.md$/i.test(rel) ? rel : `${rel}.md`;
+}
+
+/** 相对主题目录的文件夹路径 → 文件夹 rel：规则同 topicPageRel，不补 .md。不合法返回 null */
+export function topicFolderRel(topic: string, path: string): string | null {
+  const segs = topicPathSegs(path.trim().replace(/\/+$/, ''));
+  return segs ? `${topic}/${segs.join('/')}` : null;
+}
+
+/** rel 去掉主题目录那一段：回给模块的路径相对主题 */
+const inTopic = (topic: string, rel: string) => rel.slice(topic.length + 1);
+
+/** 新路径的每一段都要是合法的文件名（同左栏新建：不许 / \ : * ? " < > |、不许 . 开头） */
+async function checkNames(topic: string, rel: string, page: boolean): Promise<void> {
+  const { isValidTopicTitle, titleRuleMessage } = await import('@/services/topics/createTopic');
+  const segs = inTopic(topic, rel).split('/');
+  if (page) segs[segs.length - 1] = segs[segs.length - 1].replace(/\.md$/i, '');
+  if (segs.some(seg => !isValidTopicTitle(seg))) throw new ModuleCallError(titleRuleMessage());
+}
+
+/** 盘上（文件树、索引）已占用的路径，小写 */
+async function takenRels(): Promise<Set<string>> {
+  const { useWikiStore } = await import('@/stores/wikiStore');
+  const tree = useWikiStore.getState().tree ?? [];
+  return new Set([
+    ...tree.map(entry => entry.relPath.toLowerCase()),
+    ...[...useWikiIndexStore.getState().index.byRel.keys()].map(rel => rel.toLowerCase()),
+  ]);
+}
+
+/** 新建之后刷新文件树与全库索引（新文件进不了单页增量），同 app 内新建页面那几个入口 */
+async function refreshWikiViews(): Promise<void> {
+  const { useWikiStore } = await import('@/stores/wikiStore');
+  await useWikiStore.getState().refreshTree();
+  await useWikiIndexStore.getState().refresh();
+}
+
+/**
+ * 新页面正文里的模块代码块：结构（JSON 解析得了、闭围栏对得上）、属性取值、编译检查，同助手写页面的那套。
+ * 返回第一处问题（给模块看的短句），没问题返回 null。
+ */
+export async function moduleMarkdownProblem(markdown: string): Promise<string | null> {
+  const fences = findModuleFences(markdown);
+  const parsed = fences.map(fence => parseIndentedModuleFence(fence.raw)?.attrs);
+  if (parsed.some(attrs => !attrs) || countModuleFenceOpens(markdown) > fences.length) {
+    return i18n.t('editor:module.call.brokenModule');
+  }
+  const { checkModuleSource } = await import('@reading/core/tools/moduleCheck');
+  for (const attrs of parsed) {
+    const title = typeof attrs!.title === 'string' ? attrs!.title : '';
+    const bad = (reason: string) => i18n.t('editor:module.call.badModule', { title, reason });
+    const unknown = unknownModuleAttrKeys(attrs!);
+    if (unknown.length > 0) return bad(unknown.join(', '));
+    if (moduleAttrIssue(attrs!)) {
+      // 字段的说法与编辑器里一致（validateModuleAttrs 翻好的文案）
+      const { validateModuleAttrs } = await import('./interactiveModule');
+      try { validateModuleAttrs(attrs!); } catch (e) { return bad(e instanceof Error ? e.message : String(e)); }
+    }
+    const format = attrs!.format === 'react' ? 'react' : 'html';
+    const source = format === 'react' ? attrs!.code : attrs!.html;
+    const [issue] = await checkModuleSource(format, typeof source === 'string' ? source : '');
+    if (issue) return bad(`${issue.line !== undefined ? `${issue.line}:${issue.column ?? 1} ` : ''}${issue.kind} ${issue.detail}`.trim());
+  }
+  return null;
 }
 
 export const MODULE_ACTIONS: readonly ModuleAction[] = [
@@ -124,6 +202,56 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
       return null;
     },
   },
+  {
+    name: 'files.createFolder',
+    permission: 'files',
+    writes: true,
+    describe: params => i18n.t('editor:module.action.filesCreateFolder', { path: text(params.path) }),
+    run: async (ctx, params) => {
+      const { root, topic } = topicRoot(ctx);
+      const rel = typeof params.path === 'string' ? topicFolderRel(topic, params.path) : null;
+      if (!rel) return fail('badFolderPath');
+      await checkNames(topic, rel, false);
+      if ((await takenRels()).has(rel.toLowerCase())) return fail('exists', { path: inTopic(topic, rel) });
+      const { makeFolder } = await import('@/services/topics/topicFileOps');
+      const at = rel.lastIndexOf('/');
+      // 中间缺的文件夹由建目录那一步一并补上
+      await makeFolder(root, rel.slice(0, at), rel.slice(at + 1), { exact: true });
+      await refreshWikiViews();
+      return { path: inTopic(topic, rel) };
+    },
+  },
+  {
+    name: 'files.createPage',
+    permission: 'files',
+    writes: true,
+    describe: params => i18n.t('editor:module.action.filesCreatePage', { path: text(params.path) }),
+    run: async (ctx, params) => {
+      const { root, topic } = topicRoot(ctx);
+      const rel = typeof params.path === 'string' ? topicPageRel(topic, params.path) : null;
+      if (!rel) return fail('badPath');
+      const markdown = params.markdown ?? '';
+      if (typeof markdown !== 'string') return fail('badMarkdown');
+      await checkNames(topic, rel, true);
+      // 页面标题全库唯一（[[链接]] 按标题找页），同名的页在别的主题里也算占用
+      const title = rel.slice(rel.lastIndexOf('/') + 1).replace(/\.md$/i, '').toLowerCase();
+      const titleTaken = [...useWikiIndexStore.getState().index.byRel.values()].some(page => page.title.toLowerCase() === title);
+      if (titleTaken || (await takenRels()).has(rel.toLowerCase())) return fail('exists', { path: inTopic(topic, rel) });
+      const problem = await moduleMarkdownProblem(markdown);
+      if (problem) throw new ModuleCallError(problem);
+      const [{ createFile, ensureDir }, { folderOutputFileContent }] = await Promise.all([
+        import('./wikiService'),
+        import('@/services/topics/createOutput'),
+      ]);
+      await ensureDir(root, rel.slice(0, rel.lastIndexOf('/')));
+      // 页头同左栏「新建页面」（新布局只记 created_at）；不记「用户写的」，同助手建页，归属交给对账
+      const body = markdown.trim() ? `${markdown.trim()}\n` : '';
+      await createFile(root, rel, folderOutputFileContent() + body);
+      await refreshWikiViews();
+      return { path: inTopic(topic, rel) };
+    },
+  },
+  assistantRunAction,
 ];
 
 export function findModuleAction(name: string): ModuleAction | undefined {

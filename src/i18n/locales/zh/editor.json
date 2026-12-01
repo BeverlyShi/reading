@@ -147,7 +147,15 @@
       "badName": "数据名只能用小写字母、数字和 -（最多 40 个字符）",
       "badValue": "数据必须是 JSON 对象（最多 256 KB）",
       "badStored": "本主题数据 {{name}} 已损坏，不是 JSON 对象",
-      "failed": "操作失败：{{message}}"
+      "badFolderPath": "文件夹路径不对：要写相对本主题的路径，不能带 ..",
+      "exists": "本主题里已经有「{{path}}」了（页面名全库不能重复）",
+      "badMarkdown": "页面内容要是 Markdown 文字",
+      "brokenModule": "页面里有写坏的模块代码块（格式不对或没有闭合），没有新建",
+      "badModule": "页面里的模块「{{title}}」不对：{{reason}}。没有新建",
+      "failed": "操作失败：{{message}}",
+      "badTask": "任务说明不能为空，最多 {{max}} 字",
+      "badInput": "交给助手的输入要是 JSON（最多 64 KB）",
+      "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空"
     },
     "permission": {
       "files": "这个模块想在本主题里新建页面和文件夹",
@@ -160,7 +168,14 @@
     "action": {
       "pageOpen": "打开页面 {{path}}",
       "dataRead": "读取本主题数据 {{name}}",
-      "dataWrite": "保存本主题数据 {{name}}"
+      "dataWrite": "保存本主题数据 {{name}}",
+      "filesCreateFolder": "新建文件夹 {{path}}",
+      "filesCreatePage": "新建页面 {{path}}",
+      "assistantRun": "请助手做：{{task}}"
+    },
+    "assistant": {
+      "unavailable": "这里用不了助手：只有桌面版能请助手做事",
+      "noResult": "助手没有交回结果"
     }
   },
   "outputCitations": {

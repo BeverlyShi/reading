@@ -38,6 +38,7 @@ import * as TailwindMerge from 'tailwind-merge';
 import { editableTimeline } from './editableModuleTimeline';
 import { EditableText, sandboxTexts } from './ModuleEditableText';
 import * as Utils from '@/lib/utils';
+import * as PlanKit from './modulePlanKit';
 import type { ModuleState } from '@/services/wiki/interactiveModule';
 import { MODULE_ON_DEMAND } from '@reading/core/wikiModuleSpec';
 
@@ -154,6 +155,7 @@ const modules: Record<string, unknown> = {
   '@/lib/utils': Utils,
   '@/lib/module-state': { useModuleState },
   '@/lib/reading-app': { callApp, useModuleContext, useTopicData },
+  '@/components/plan': PlanKit,
   '@/components/ui/button': Button,
   '@/components/ui/card': Card,
   '@/components/ui/badge': Badge,

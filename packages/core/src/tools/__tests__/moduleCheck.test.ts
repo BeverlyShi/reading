@@ -10,7 +10,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { MODULE_SOURCE_LIMIT, checkModuleHtml, moduleAttrIssue, unknownModuleAttrKeys } from '../../wikiModuleSpec.js';
-import { checkModuleSource, formatModuleIssues } from '../moduleCheck.js';
+import { checkModuleAppUse, checkModuleSource, formatModuleIssues } from '../moduleCheck.js';
 
 const kinds = async (format: string, source: string) => (await checkModuleSource(format, source)).map(issue => issue.kind);
 
@@ -130,5 +130,28 @@ describe('报错文案与写作规范', () => {
     const text = formatModuleIssues('「计数器」', await checkModuleSource('react', 'import axios from "axios"\nexport default () => null'), 'zh');
     expect(text).toMatch(/模块「计数器」没通过编译检查[\s\S]*第 1 行第 19 列：不能 import「axios」[\s\S]*@\/components\/ui\/editable-text[\s\S]*交互模块写作规范」skill/);
     expect(formatModuleIssues('', [{ kind: 'no-export', detail: '' }], 'en')).toMatch(/^Module failed the compile check/);
+  });
+});
+
+describe('checkModuleAppUse · 调用 app 动作的权限自查', () => {
+  it('callApp / readingModule.call / useTopicData 要的权限没声明 → missing；声明齐了、有 id 就没事', () => {
+    const code = "import { callApp, useTopicData } from '@/lib/reading-app'\n"
+      + "const [plan] = useTopicData('plan', {})\ncallApp('files.createPage', { path: 'x' })\ncallApp(\"page.open\", { path: 'y' })";
+    expect(checkModuleAppUse(code, { id: 'route' })).toEqual({ missing: ['files', 'data'], unknown: [], needsId: false });
+    expect(checkModuleAppUse(code, { id: 'route', permissions: ['data', 'files'] })).toBeNull();
+    const html = "<script>window.readingModule.call('assistant.run', {}); readingModule?.call(`data.read`, {})</script>";
+    expect(checkModuleAppUse(html, { id: 'q', permissions: ['data'] })).toEqual({ missing: ['assistant'], unknown: [], needsId: false });
+  });
+
+  it('认不得的动作名列出来；只用 page.open 不要权限也不要 id', () => {
+    expect(checkModuleAppUse("callApp('file.create', {}); callApp('file.create')", { id: 'a' }))
+      .toEqual({ missing: [], unknown: ['file.create'], needsId: false });
+    expect(checkModuleAppUse("callApp('page.open', { path: 'x' })", {})).toBeNull();
+  });
+
+  it('用到或声明了权限却没有 id → needsId', () => {
+    expect(checkModuleAppUse("useTopicData('plan', {})", { permissions: ['data'] })).toEqual({ missing: [], unknown: [], needsId: true });
+    expect(checkModuleAppUse('export default () => null', { permissions: ['files'] })?.needsId).toBe(true);
+    expect(checkModuleAppUse('export default () => null', {})).toBeNull();
   });
 });

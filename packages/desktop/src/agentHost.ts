@@ -157,6 +157,24 @@ registerCommand('agent_close', () => (child ? call({ op: 'close' }) : null));
 registerCommand('agent_list_sessions', () => call({ op: 'list' }));
 registerCommand('agent_rename_session', a => call({ op: 'rename', path: String(a.path), name: String(a.name ?? '') }));
 registerCommand('agent_delete_session', a => call({ op: 'delete', path: String(a.path) }));
+// 后台任务（模块请助手做事）：跑完才回复 { ok, value | error }；和聊天各开各的会话，不会关掉正在聊的
+registerCommand('agent_task', a => {
+  const keys = handedKeys();
+  return call({
+    op: 'task',
+    options: {
+      id: String(a.id ?? ''),
+      task: String(a.task ?? ''),
+      input: a.input,
+      topic: typeof a.topic === 'string' && a.topic ? a.topic : null,
+      ...(typeof a.model === 'string' ? { model: a.model as AgentModelId } : {}),
+      ...(a.lang === 'en' || a.lang === 'zh' ? { lang: a.lang as 'zh' | 'en' } : {}),
+      apiKey: keys.deepseek,
+      keys,
+    },
+  });
+});
+registerCommand('agent_task_cancel', a => (child ? call({ op: 'cancelTask', id: String(a.id ?? '') }) : false));
 
 export function shutdownAgent(): void {
   child?.kill();

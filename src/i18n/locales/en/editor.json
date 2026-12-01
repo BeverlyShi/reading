@@ -147,7 +147,15 @@
       "badName": "Data names may only use lowercase letters, digits and - (up to 40 characters)",
       "badValue": "Data must be a JSON object (up to 256 KB)",
       "badStored": "Topic data {{name}} is damaged: it is not a JSON object",
-      "failed": "Something went wrong: {{message}}"
+      "badFolderPath": "Invalid folder path: use a path relative to this topic, without ..",
+      "exists": "\"{{path}}\" already exists in this topic (page names must be unique across the wiki)",
+      "badMarkdown": "Page content must be Markdown text",
+      "brokenModule": "The page has a broken module code block (malformed or not closed); nothing was created",
+      "badModule": "Module \"{{title}}\" on the page is invalid: {{reason}}. Nothing was created",
+      "failed": "Something went wrong: {{message}}",
+      "badTask": "The task description must not be empty (up to {{max}} characters)",
+      "badInput": "The input for the assistant must be JSON (up to 64 KB)",
+      "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty"
     },
     "permission": {
       "files": "This module wants to create pages and folders in this topic",
@@ -160,7 +168,14 @@
     "action": {
       "pageOpen": "open the page {{path}}",
       "dataRead": "read the topic data {{name}}",
-      "dataWrite": "save the topic data {{name}}"
+      "dataWrite": "save the topic data {{name}}",
+      "filesCreateFolder": "create the folder {{path}}",
+      "filesCreatePage": "create the page {{path}}",
+      "assistantRun": "ask the assistant to: {{task}}"
+    },
+    "assistant": {
+      "unavailable": "The assistant isn't available here: only the desktop app can ask the assistant to do things",
+      "noResult": "The assistant didn't return a result"
     }
   },
   "outputCitations": {

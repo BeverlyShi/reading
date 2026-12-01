@@ -865,6 +865,22 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
     expect(changed.warnings?.join('\n')).toMatch(/色板类名（hover:text-emerald-600）[\s\S]*规范外的字重（font-bold）/);
   });
 
+  it('模块调用 app 动作却没声明权限 / 动作名写错 / 没有 id：照写不拦，回执提醒补围栏属性；声明齐了不提醒', async () => {
+    const { deps: d, writeWikiPage } = withModules();
+    const code = 'import { callApp, useTopicData } from "@/lib/reading-app"\n'
+      + 'export default () => { const [p] = useTopicData("plan", {}); return <button onClick={() => callApp("files.createPage", { path: "x" })}>{String(p)}</button> }';
+    const bare = `\`\`\`reading-module {"version":1,"title":"计划","format":"react"}\n${code}\n\`\`\``;
+    const appended = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: bare }, d) as Receipt;
+    expect(writeWikiPage).toHaveBeenCalledTimes(1);
+    const warning = appended.warnings?.find(w => w.includes('调用 app'));
+    expect(warning).toMatch(/files \/ data 权限[\s\S]*"permissions": \["files","data"\][\s\S]*没有 id/);
+    const declared = `\`\`\`reading-module {"version":1,"title":"计划","format":"react","id":"plan","permissions":["data","files"]}\n${code}\n\`\`\``;
+    const ok = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: declared }, d) as Receipt;
+    expect(ok.warnings?.join('\n') ?? '').not.toMatch(/调用 app/);
+    const changed = await editPage({ action: 'edit', title: 'Anthropic', module: 'm1', code: 'export default () => <button onClick={() => callApp("page.go")}>x</button>' }, d) as Receipt;
+    expect(changed.warnings?.join('\n')).toMatch(/不存在的动作 page\.go[\s\S]*page\.open/);
+  });
+
   it('edit_module 合并后的属性也查：标题过长拒绝', async () => {
     const { deps: d, writeWikiPage } = withModules();
     await expect(editPage({ action: 'edit', title: 'Anthropic', module: 'm1', module_title: 'x'.repeat(121) }, d))
