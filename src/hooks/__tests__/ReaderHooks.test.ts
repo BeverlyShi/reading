@@ -106,46 +106,18 @@ describe('useKeyboardShortcuts', () => {
     expect(goNext).toHaveBeenCalledOnce();
   });
 
-  it('ArrowDown calls goNext', () => {
-    renderWith();
-    fireKey('ArrowDown');
-    expect(goNext).toHaveBeenCalledOnce();
-  });
-
-  it('PageDown calls goNext', () => {
-    renderWith();
-    fireKey('PageDown');
-    expect(goNext).toHaveBeenCalledOnce();
-  });
-
-  it('Space calls goNext', () => {
-    renderWith();
-    fireKey(' ');
-    expect(goNext).toHaveBeenCalledOnce();
-  });
-
-  it('Shift+Space calls goPrev', () => {
-    renderWith();
-    fireKey(' ', { shiftKey: true });
-    expect(goPrev).toHaveBeenCalledOnce();
-  });
-
   it('ArrowLeft calls goPrev', () => {
     renderWith();
     fireKey('ArrowLeft');
     expect(goPrev).toHaveBeenCalledOnce();
   });
 
-  it('ArrowUp calls goPrev', () => {
+  it('只有左右方向键翻页：上下、PageUp/PageDown、空格都不翻', () => {
     renderWith();
-    fireKey('ArrowUp');
-    expect(goPrev).toHaveBeenCalledOnce();
-  });
-
-  it('PageUp calls goPrev', () => {
-    renderWith();
-    fireKey('PageUp');
-    expect(goPrev).toHaveBeenCalledOnce();
+    for (const key of ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', ' ']) fireKey(key);
+    fireKey(' ', { shiftKey: true });
+    expect(goNext).not.toHaveBeenCalled();
+    expect(goPrev).not.toHaveBeenCalled();
   });
 
   // ── Escape chain ─────────────────────────────────────────────────────
