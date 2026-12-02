@@ -6,11 +6,13 @@
  *
  * 拒绝规则（按顺序）：未注册的动作；同一模块同一动作 10 秒内超过 20 次；权限没在模块的 permissions 里声明；
  * 页面不在主题里（要权限的动作）；只读页面里的写动作；第一次用这类权限问用户，被拒绝（本次会话不再问，直接拒）。
+ * 放行顺序：只用自带学习组件的模块（isPlanOnlyModule）→ 本模块授权 → 主题授权 → 本次会话拒绝过 → 问用户。
  * 错误一律是给人看的短句（ModuleCallError），模块可以原样展示。
  */
 import i18n from '@/i18n';
 import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiModuleFence';
 import {
+  isPlanOnlyModule,
   MODULE_ID_RE,
   moduleAttrIssue,
   unknownModuleAttrKeys,
@@ -20,8 +22,10 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import {
   denyModulePermissionForSession,
   grantModulePermission,
+  grantTopicPermission,
   isModulePermissionDeniedForSession,
   loadModuleGrants,
+  loadTopicGrants,
   moduleGrantKey,
 } from './modulePermissions';
 import { ModuleCallError } from './moduleCallError';
@@ -39,6 +43,9 @@ export interface ModuleCallContext {
   id: string | null;
   title: string;
   permissions: readonly ModulePermission[];
+  /** 模块源码：只用自带学习组件的模块直接放行（不给就当不是） */
+  format?: 'html' | 'react';
+  code?: string;
   /** 页面只读：写动作一律拒绝 */
   readOnly: boolean;
   /** 打开一页（与正文里点链接同一条路） */
@@ -268,11 +275,19 @@ export interface ModulePermissionRequest {
   title: string;
   /** 这次要做的事（describe 的结果） */
   action: string;
+  /** 页面所属的主题目录；为 null 时确认框不给「本主题都允许」 */
+  topic: string | null;
+}
+
+/** 用户的回答：allowTopic = 勾了「这个主题里的其他模块也允许」（只在允许时算数） */
+export interface ModulePermissionAnswer {
+  allowed: boolean;
+  allowTopic?: boolean;
 }
 
 export interface ModuleCallerDeps {
-  /** 第一次用某类权限时问用户：允许返回 true */
-  ask: (request: ModulePermissionRequest) => Promise<boolean>;
+  /** 第一次用某类权限时问用户：允许返回 true（或带上是否整个主题都允许） */
+  ask: (request: ModulePermissionRequest) => Promise<boolean | ModulePermissionAnswer>;
   now?: () => number;
   /** 测试注入：默认是 MODULE_ACTIONS */
   actions?: readonly ModuleAction[];
@@ -290,16 +305,24 @@ export function createModuleCaller(deps: ModuleCallerDeps): ModuleCaller {
   const ensurePermission = async (ctx: ModuleCallContext, action: ModuleAction, params: ModuleActionParams) => {
     const permission = action.permission;
     if (!permission) return;
+    if (isPlanOnlyModule(ctx.format, ctx.code)) return;
     const key = moduleGrantKey(ctx.page, ctx.id, ctx.title);
     if ((await loadModuleGrants(key)).has(permission)) return;
+    const topic = ctx.topic;
+    if (topic && (await loadTopicGrants(topic)).has(permission)) return;
     if (isModulePermissionDeniedForSession(key, permission)) fail('denied');
     const askKey = `${key}\n${permission}`;
     let pending = asking.get(askKey);
     if (!pending) {
-      pending = deps.ask({ permission, title: ctx.title, action: action.describe(params) }).then(async allowed => {
-        if (allowed) await grantModulePermission(key, permission);
-        else denyModulePermissionForSession(key, permission);
-        return allowed;
+      pending = deps.ask({ permission, title: ctx.title, action: action.describe(params), topic }).then(async reply => {
+        const answer = typeof reply === 'boolean' ? { allowed: reply } : reply;
+        if (answer.allowed) {
+          await grantModulePermission(key, permission);
+          if (answer.allowTopic && topic) await grantTopicPermission(topic, permission);
+        } else {
+          denyModulePermissionForSession(key, permission);
+        }
+        return answer.allowed;
       }).finally(() => asking.delete(askKey));
       asking.set(askKey, pending);
     }

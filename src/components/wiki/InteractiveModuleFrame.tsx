@@ -5,8 +5,10 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import { isModuleState, isModuleTexts, type ModulePermission, type ModuleState, type ModuleTexts, type ModuleFormat } from '@/services/wiki/interactiveModule';
-import { createModuleCaller, type ModuleCallContext, type ModulePermissionRequest } from '@/services/wiki/moduleActions';
-import { hasModuleGrant, moduleGrantKey } from '@/services/wiki/modulePermissions';
+import { createModuleCaller, type ModuleCallContext, type ModulePermissionAnswer, type ModulePermissionRequest } from '@/services/wiki/moduleActions';
+import { hasModuleGrant, hasTopicGrant, moduleGrantKey } from '@/services/wiki/modulePermissions';
+import { isPlanOnlyModule } from '@reading/core/wikiModuleSpec';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Check, Sparkles, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import {
@@ -68,7 +70,7 @@ function TopicDataChangeCard({ change }: { change: TopicDataChange }) {
 }
 
 interface PendingAsk extends ModulePermissionRequest {
-  resolve: (allowed: boolean) => void;
+  resolve: (answer: ModulePermissionAnswer) => void;
 }
 
 export function InteractiveModuleFrame({ html, format = 'html', code = '', title, state, onStateChange, texts = EMPTY_TEXTS, textEditing = false, onTextsChange, onFinishTextEditing,
@@ -100,12 +102,12 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   const { t } = useTranslation('editor');
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useWikiStore(s => s.root);
-  const current = useRef({ state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage });
-  current.current = { state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage };
+  const current = useRef({ state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage, format, code });
+  current.current = { state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage, format, code };
   const [asks, setAsks] = useState<PendingAsk[]>([]);
   const caller = useRef<ReturnType<typeof createModuleCaller> | null>(null);
   if (!caller.current) {
-    caller.current = createModuleCaller({ ask: request => new Promise<boolean>(resolve => setAsks(list => [...list, { ...request, resolve }])) });
+    caller.current = createModuleCaller({ ask: request => new Promise<ModulePermissionAnswer>(resolve => setAsks(list => [...list, { ...request, resolve }])) });
   }
   const session = useRef('');
   const ready = useRef(false);
@@ -167,7 +169,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
         const now = current.current;
         const ctx: ModuleCallContext = {
           root: now.root, page: now.page, topic: now.topic, id: now.moduleId, title: now.title,
-          permissions: now.permissions, readOnly: now.readOnly, openPage: rel => current.current.onOpenPage(rel),
+          permissions: now.permissions, format: now.format, code: now.code, readOnly: now.readOnly, openPage: rel => current.current.onOpenPage(rel),
         };
         const action = message.action;
         const params = message.params as { name?: unknown } | null;
@@ -253,7 +255,9 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
     if (!root || !topic || !wantsData) return;
     return subscribeTopicData(root, topic, (name, value) => {
       const now = current.current;
-      if (!ready.current || !hasModuleGrant(moduleGrantKey(now.page, now.moduleId, now.title), 'data')) return;
+      const allowed = isPlanOnlyModule(now.format, now.code) || hasModuleGrant(moduleGrantKey(now.page, now.moduleId, now.title), 'data')
+        || (!!now.topic && hasTopicGrant(now.topic, 'data'));
+      if (!ready.current || !allowed) return;
       frame.current?.contentWindow?.postMessage({ channel: MODULE_CHANNEL, token: session.current, type: 'data', name, value }, '*');
     });
   }, [root, topic, wantsData]);
@@ -270,9 +274,12 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   const lastAsk = useRef<PendingAsk | null>(null);
   if (ask) lastAsk.current = ask;
   const shown = ask ?? lastAsk.current;
+  // 「这个主题里的其他模块也允许」：记的是勾给哪一次询问的，换下一条询问自然回到不勾
+  const [topicCheckedFor, setTopicCheckedFor] = useState<PendingAsk | null>(null);
+  const allowTopic = !!shown && topicCheckedFor === shown;
   const answer = (allowed: boolean) => {
     if (!ask) return;
-    ask.resolve(allowed);
+    ask.resolve({ allowed, allowTopic: allowed && allowTopic && !!ask.topic });
     // 取消按钮与关闭回调可能连着来两次：只出队这一个
     setAsks(list => (list[0] === ask ? list.slice(1) : list));
   };
@@ -293,7 +300,13 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
             <AlertDialogTitle>{shown ? t(`module.permission.${shown.permission}`) : ''}</AlertDialogTitle>
             <AlertDialogDescription>{shown ? t('module.permission.detail', { title: shown.title || t('module.placeholder'), action: shown.action }) : ''}</AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
+          <AlertDialogFooter className="sm:items-center">
+            {shown?.topic && (
+              <label className="flex min-w-0 items-center gap-2 text-xs text-fg-2 sm:mr-auto">
+                <Checkbox checked={allowTopic} onCheckedChange={checked => setTopicCheckedFor(checked ? shown : null)} />
+                {t('module.permission.allowTopic')}
+              </label>
+            )}
             <AlertDialogCancel onClick={() => answer(false)}>{t('module.permission.deny')}</AlertDialogCancel>
             <AlertDialogAction onClick={() => answer(true)}>{t('module.permission.allow')}</AlertDialogAction>
           </AlertDialogFooter>

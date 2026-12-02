@@ -163,7 +163,24 @@
       "assistant": "这个模块想请助手帮它做事",
       "detail": "「{{title}}」请求：{{action}}。允许后这个模块不再询问。",
       "allow": "允许",
-      "deny": "不允许"
+      "deny": "不允许",
+      "allowTopic": "这个主题里的其他模块也允许，不再询问",
+      "menu": "权限",
+      "menuTitle": "这个模块的权限",
+      "name": {
+        "files": "新建页面和文件夹",
+        "data": "读写本主题的数据",
+        "assistant": "请助手做事"
+      },
+      "status": {
+        "builtin": "自带组件，自动允许",
+        "module": "已允许",
+        "topic": "本主题已允许",
+        "none": "未允许"
+      },
+      "revoke": "撤回",
+      "topicHint": "撤回的是整个主题：本主题里其他模块用到时也会重新询问",
+      "noneHint": "未允许的权限，下次用到时会询问"
     },
     "action": {
       "pageOpen": "打开页面 {{path}}",
@@ -438,6 +455,7 @@
     "title": "模块库",
     "components": "组件库",
     "builtin": "内置",
+    "plan": "学习计划",
     "mine": "我的",
     "search": "搜索",
     "basedOn": "基于 {{base}}",

@@ -72,6 +72,7 @@ export {
   LoaderCircle, //      加载中（配 animate-spin）
   TriangleAlert, //     警告、出错
   Lock, //              只读
+  ShieldCheck, //       模块权限（允许读写数据、请助手做事）
   CircleDot, //         状态筛选、实况照片
   Clock, //             时间、最近
   AlarmClock, //        定时

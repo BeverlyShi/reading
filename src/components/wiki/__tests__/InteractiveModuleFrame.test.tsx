@@ -183,6 +183,35 @@ describe('模块消息与生命周期', () => {
     useWikiStore.setState({ root: null });
   });
 
+  it('确认框勾「本主题其他模块也允许」：同主题另一个模块直接放行；页面不在主题里时不出勾选框', async () => {
+    useWikiStore.setState({ root: '/r' });
+    disk.set('AI/.data/demo.json', '{"n":1}');
+    const open = (moduleId: string) => {
+      const view = render(<InteractiveModuleFrame html="" title={moduleId} state={{}} page="AI/路线.md" topic="AI" moduleId={moduleId} permissions={['data']} />);
+      const iframe = screen.getByTitle(moduleId) as HTMLIFrameElement;
+      const post = vi.spyOn(iframe.contentWindow!, 'postMessage');
+      const calls = vi.mocked(createModuleRuntime).mock.calls;
+      const token = calls[calls.length - 1][1];
+      act(() => {
+        window.dispatchEvent(new MessageEvent('message', { source: iframe.contentWindow, data: { channel: MODULE_CHANNEL, token, type: 'call', callId: 1, action: 'data.read', params: { name: 'demo' } } }));
+      });
+      const result = () => post.mock.calls.map(([data]) => data as Record<string, unknown>).find(data => data.type === 'callResult');
+      return { view, result };
+    };
+    const first = open('first');
+    await screen.findByRole('button', { name: '允许' });
+    fireEvent.click(screen.getByRole('checkbox', { name: '这个主题里的其他模块也允许，不再询问' }));
+    fireEvent.click(screen.getByRole('button', { name: '允许' }));
+    await waitFor(() => expect(first.result()).toMatchObject({ ok: true }));
+    first.view.unmount();
+
+    const second = open('second');
+    await waitFor(() => expect(second.result()).toMatchObject({ ok: true, value: { n: 1 } }));
+    expect(screen.queryByRole('button', { name: '允许' })).toBeNull();
+    second.view.unmount();
+    useWikiStore.setState({ root: null });
+  });
+
   it('拒绝后报错给模块，本次会话不再弹', async () => {
     useWikiStore.setState({ root: '/r' });
     const view = render(<InteractiveModuleFrame html="" title="计数器" state={{}} page="AI/路线.md" topic="AI" permissions={['data']} />);

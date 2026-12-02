@@ -7,14 +7,14 @@ import { Input } from '@/components/ui/input';
 import { COUNTER_MODULE_HTML, validateModuleAttrs, type InteractiveModuleAttrs, type ModuleFormat } from '@/services/wiki/interactiveModule';
 import { ModuleFrame } from '@/components/ui/module-frame';
 import { InteractiveModuleFrame } from './InteractiveModuleFrame';
-import { ModuleToolbar, moduleWrapperClass } from './ModuleToolbar';
+import { ModuleToolbar, moduleWrapperClass, type ModuleAccess } from './ModuleToolbar';
 import { LiveModuleSlot } from './LiveModuleSlot';
 import { useAgentStore } from '@/stores/agentStore';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
 import { validateModuleHtml } from './interactiveModuleRuntime';
 import { TIMELINE_MODULE_CODE } from '@/services/wiki/reactModuleExample';
-import { normalizeModulePermissions } from '@reading/core/wikiModuleSpec';
+import { isPlanOnlyModule, normalizeModulePermissions } from '@reading/core/wikiModuleSpec';
 import { topicDirOf, topicDirsOfTree } from '@/services/wiki/wikiLayout';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -58,6 +58,9 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
     return topicDirOf(rel, indexTopicDirs && indexTopicDirs.size > 0 ? indexTopicDirs : topicDirsOfTree(tree));
   }, [rel, indexTopicDirs, tree]);
   const permissions = useMemo(() => normalizeModulePermissions(attrs.permissions), [attrs.permissions]);
+  const access = useMemo<ModuleAccess | undefined>(() => (permissions.length > 0
+    ? { page: rel, topic, id: attrs.id ?? null, title: attrs.title, permissions, builtin: isPlanOnlyModule(attrs.format, attrs.code) }
+    : undefined), [permissions, rel, topic, attrs.id, attrs.title, attrs.format, attrs.code]);
 
   // 写代码时是一张完整的卡片：标题、格式、源码、显示
   if (editing && editable) {
@@ -103,7 +106,7 @@ export function InteractiveModuleView({ node, editor, selected, updateAttributes
   return (
     <NodeViewWrapper contentEditable={false} className={moduleWrapperClass(editable && pinned)}>
       {editable && (
-        <ModuleToolbar pinned={pinned} layout={attrs.layout} width={attrs.width} onChange={updateAttributes} onDelete={deleteNode}>
+        <ModuleToolbar pinned={pinned} layout={attrs.layout} width={attrs.width} onChange={updateAttributes} onDelete={deleteNode} access={access}>
           {/* 代码里没用 EditableText 就没有可改的字，不给这个按钮 */}
           {attrs.format === 'react' && /\bEditableText\b/.test(source) && (
             <Button variant="ghost" size="icon-xs" aria-pressed={textEditing}

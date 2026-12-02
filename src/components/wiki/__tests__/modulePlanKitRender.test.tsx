@@ -78,6 +78,31 @@ describe('@/components/plan', () => {
     await waitFor(() => expect(screen.getByText(/还没有学习计划/)).toBeInTheDocument());
   });
 
+  it('没有 plan.json 或单元为空：五个组件都只显示同一句引导', async () => {
+    const guide = '这个主题还没有学习计划。在助手里输入 /学习计划 开始。';
+    for (const plan of [null, { units: [] }]) {
+      data.plan = plan;
+      const view = render(<>
+        <kit.PlanOverview /><kit.PlanUnits /><kit.PlanCalendar /><kit.UnitGoals /><kit.UnitDeliverable />
+      </>);
+      await waitFor(() => expect(screen.getAllByText(guide)).toHaveLength(5));
+      view.unmount();
+    }
+  });
+
+  it('单元页组件不传 unit：按当前页面（相对 wiki）对上计划里单元的 page（相对主题）', async () => {
+    vi.stubGlobal('readingModule', { call, getContext: () => ({ page: 'AI/01 Python/01 Python.md', topic: 'AI', id: 'goals' }) });
+    render(<><kit.UnitGoals /><kit.UnitDeliverable /></>);
+    await waitFor(() => expect(screen.getByText('会写小脚本')).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: '去测试' })).toBeInTheDocument();
+  });
+
+  it('单元页组件不传 unit、这一页不是任何单元的页面：灰字说明', async () => {
+    vi.stubGlobal('readingModule', { call, getContext: () => ({ page: 'AI/学习指南.md', topic: 'AI', id: 'goals' }) });
+    render(<kit.UnitGoals />);
+    await waitFor(() => expect(screen.getByText('这一页不是学习计划里某个单元的页面')).toBeInTheDocument());
+  });
+
   it('交付：去测试 → 出题任务；题目好了作答 → 交给助手批改带上回答', async () => {
     render(<kit.UnitDeliverable unit="u1" />);
     await waitFor(() => expect(screen.getByRole('button', { name: '去测试' })).toBeInTheDocument());

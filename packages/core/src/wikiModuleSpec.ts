@@ -113,6 +113,37 @@ export function normalizeModulePermissions(value: unknown): ModulePermission[] {
   return MODULE_PERMISSIONS.filter(permission => value.includes(permission));
 }
 
+/** app 自带的学习组件：只引用它、不自己调 app 的模块不弹权限确认 */
+export const PLAN_COMPONENTS_IMPORT = '@/components/plan';
+
+/** 自己调 app 的写法：出现任何一个就不算自带组件（宁可多问一次） */
+const SELF_CALL_PATTERNS: readonly RegExp[] = [
+  /callApp/, /readingModule/, /useTopicData/, /@\/lib\/reading-app/, /postMessage/, /reading-module-v1/,
+  /\bimport\s*\(/, /\brequire\s*\(/, /\beval\b/, /\bFunction\b/, /\bconstructor\b/,
+  // 拿得到窗口、文档的全局名（属性访问 a.top、类名 top-0 不算）
+  /(?<![.\w$-])(?:window|document|globalThis|self|parent|top|frames|opener)(?![\w$-])/,
+];
+
+/**
+ * 模块是不是「只用自带学习组件」的标准写法：React 源码，import 只有 `@/components/plan`（可再有 `react`），
+ * 且没有 callApp、readingModule、useTopicData、`@/lib/reading-app` 这类自己调 app 的写法。
+ * 是就由 app 直接放行它声明的权限（不弹窗、不记授权）。认不出的 import 写法一律不算。
+ */
+export function isPlanOnlyModule(format: unknown, code: unknown): boolean {
+  if (format !== 'react' || typeof code !== 'string' || !code.trim()) return false;
+  if (SELF_CALL_PATTERNS.some(pattern => pattern.test(code))) return false;
+  const specs: string[] = [];
+  let imports = 0;
+  const re = /\b(import|export)\b(?:\s*type\b)?(?:\s*[\w$*{}\s,]*?\s*\bfrom)?\s*(["'])([^"'\n]+)\2/g;
+  for (let m = re.exec(code); m; m = re.exec(code)) {
+    specs.push(m[3]);
+    if (m[1] === 'import') imports += 1;
+  }
+  // import 关键字个数对不上 = 有没认出来的 import 写法
+  if ((code.match(/\bimport\b/g)?.length ?? 0) !== imports) return false;
+  return specs.includes(PLAN_COMPONENTS_IMPORT) && specs.every(spec => spec === PLAN_COMPONENTS_IMPORT || spec === 'react');
+}
+
 /** 主题共享数据放在主题文件夹下的这个隐藏目录：`<主题>/.data/<名>.json` */
 export const TOPIC_DATA_DIR = '.data';
 /** 一份共享数据序列化后最多多少字节 */

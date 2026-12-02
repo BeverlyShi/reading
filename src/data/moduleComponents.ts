@@ -6,9 +6,14 @@
  *   插入后能直接改字。示例文字按界面语言出一份（用户内容，不走 i18n）。
  * - thumb 是缩略图种类：模块库按它画静态 SVG，不运行组件代码。
  * - 改了某个组件的源码就把 version + 1；已插入页面的实例停在旧版本。
+ *
+ * 学习计划组件（PLAN_COMPONENTS）不一样：插入的只是一行引用 `@/components/plan`，写法同「学习计划制定」技能
+ * （packages/agent/.pi/skills/learning-plan/references/plan-data.md「模块」一节），样式跟着 app 走。
  */
+import type { ModulePermission } from '@reading/core/wikiModuleSpec';
 
-export type ComponentThumb = 'timeline' | 'checklist' | 'table' | 'steps' | 'quiz' | 'takeaway' | 'faq' | 'bars' | 'metric';
+export type ComponentThumb = 'timeline' | 'checklist' | 'table' | 'steps' | 'quiz' | 'takeaway' | 'faq' | 'bars' | 'metric'
+  | 'plan-overview' | 'plan-units' | 'plan-calendar' | 'plan-goals' | 'plan-deliverable';
 
 export interface BuiltinComponent {
   id: string;
@@ -441,4 +446,54 @@ export function thumbForCode(code: string): ComponentThumb | null {
   if (code.includes('@/components/ui/alert')) return 'takeaway';
   if (code.includes('useModuleState')) return 'checklist';
   return null;
+}
+
+/** 模块库「学习计划」组：@/components/plan 里的组件，插入时只写引用 */
+export interface PlanComponent {
+  /** @/components/plan 导出的组件名 */
+  component: 'PlanOverview' | 'PlanUnits' | 'PlanCalendar' | 'UnitGoals' | 'UnitDeliverable';
+  /** 引用代码里默认导出的函数名 */
+  fn: string;
+  /** 围栏 id 的基础名：页内已有就加 -2、-3 */
+  id: string;
+  thumb: ComponentThumb;
+  name: { zh: string; en: string };
+  permissions: ModulePermission[];
+}
+
+/** 学习计划组的搜索别名（每个组件都认） */
+export const PLAN_KEYWORDS = ['xxjh', '学习', '计划', 'plan', '进度'];
+
+export const PLAN_COMPONENTS: readonly PlanComponent[] = [
+  { component: 'PlanOverview', fn: 'Overview', id: 'overview', thumb: 'plan-overview', name: { zh: '学习总览', en: 'Study overview' }, permissions: ['data'] },
+  { component: 'PlanUnits', fn: 'Units', id: 'units', thumb: 'plan-units', name: { zh: '单元列表', en: 'Units' }, permissions: ['data'] },
+  { component: 'PlanCalendar', fn: 'Calendar', id: 'calendar', thumb: 'plan-calendar', name: { zh: '学习月历', en: 'Study calendar' }, permissions: ['data'] },
+  { component: 'UnitGoals', fn: 'Goals', id: 'goals', thumb: 'plan-goals', name: { zh: '学习目标', en: 'Learning goals' }, permissions: ['data'] },
+  { component: 'UnitDeliverable', fn: 'Deliverable', id: 'deliverable', thumb: 'plan-deliverable', name: { zh: '交付', en: 'Deliverable' }, permissions: ['data', 'assistant'] },
+];
+
+/** 引用代码：只 import 这一个组件、原样渲染。单元页的两个组件不写 unit，按所在页面找单元 */
+export function planModuleCode(item: PlanComponent): string {
+  return `import { ${item.component} } from "@/components/plan"
+
+export default function ${item.fn}() {
+  return <${item.component} />
+}`;
+}
+
+/** 插入用的节点属性；takenIds 是本页已有的模块 id，id 撞了就加 -2、-3 */
+export function planModuleAttrs(item: PlanComponent, lang: Lang, takenIds: Iterable<string>): Record<string, unknown> {
+  const taken = new Set(takenIds);
+  let id = item.id;
+  for (let n = 2; taken.has(id); n++) id = `${item.id}-${n}`;
+  return {
+    version: 1,
+    title: item.name[lang],
+    format: 'react',
+    code: planModuleCode(item),
+    layout: 'block',
+    width: 100,
+    id,
+    permissions: [...item.permissions],
+  };
 }

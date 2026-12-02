@@ -163,7 +163,24 @@
       "assistant": "This module wants to ask the assistant to do things for it",
       "detail": "\"{{title}}\" is asking to {{action}}. Once you allow it, this module won't ask again.",
       "allow": "Allow",
-      "deny": "Don't allow"
+      "deny": "Don't allow",
+      "allowTopic": "Also allow other modules in this topic without asking",
+      "menu": "Permissions",
+      "menuTitle": "This module's permissions",
+      "name": {
+        "files": "Create pages and folders",
+        "data": "Read and write this topic's data",
+        "assistant": "Ask the assistant"
+      },
+      "status": {
+        "builtin": "Built-in component, allowed automatically",
+        "module": "Allowed",
+        "topic": "Allowed for this topic",
+        "none": "Not allowed"
+      },
+      "revoke": "Revoke",
+      "topicHint": "This revokes it for the whole topic: other modules here will ask again too",
+      "noneHint": "Permissions not allowed yet will be asked for when first used"
     },
     "action": {
       "pageOpen": "open the page {{path}}",
@@ -440,6 +457,7 @@
     "title": "Module library",
     "components": "Components",
     "builtin": "Built-in",
+    "plan": "Study plan",
     "mine": "Mine",
     "search": "Search",
     "basedOn": "Based on {{base}}",

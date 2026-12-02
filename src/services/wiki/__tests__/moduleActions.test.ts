@@ -18,7 +18,9 @@ vi.mock('../topicData', () => ({
 }));
 
 const { createModuleCaller, MODULE_ACTIONS, MODULE_CALL_LIMIT, MODULE_CALL_WINDOW_MS, topicPageRel } = await import('../moduleActions');
-const { __resetModulePermissions, hasModuleGrant, moduleGrantKey } = await import('../modulePermissions');
+const {
+  __resetModulePermissions, hasModuleGrant, moduleGrantKey, modulePermissionStatus, revokeModulePermission, revokeTopicPermission,
+} = await import('../modulePermissions');
 const { readTopicData, writeTopicData } = await import('../topicData');
 const { MODULE_ACTION_PERMISSIONS } = await import('@reading/core/wikiModuleSpec');
 
@@ -155,5 +157,71 @@ describe('注册表', () => {
     for (const name of Object.keys(MODULE_ACTION_PERMISSIONS)) {
       if (name !== 'assistant.run') expect(names).toContain(name);
     }
+  });
+});
+
+const PLAN_CODE = `import { UnitDeliverable } from "@/components/plan"
+
+export default function Deliverable() {
+  return <UnitDeliverable />
+}`;
+
+describe('自带学习组件与主题授权', () => {
+  it('只引用自带学习组件的模块：声明了的权限直接放行，不问、不记授权；没声明的照样拒绝', async () => {
+    const ask = vi.fn(async () => true);
+    const call = createModuleCaller({ ask });
+    await expect(call(ctx({ format: 'react', code: PLAN_CODE }), 'data.read', { name: 'plan' })).resolves.toEqual({ n: 1 });
+    expect(ask).not.toHaveBeenCalled();
+    expect(hasModuleGrant(moduleGrantKey('AI/路线.md', 'route', '学习路线'), 'data')).toBe(false);
+    await expect(call(ctx({ format: 'react', code: PLAN_CODE, permissions: [] }), 'data.read', { name: 'plan' })).rejects.toThrow(/data/);
+    // 加了自己调 app 的写法就照常问
+    await call(ctx({ format: 'react', code: `${PLAN_CODE}\nconst x = callApp` }), 'data.read', { name: 'plan' });
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it('勾了「本主题都允许」：同主题另一个模块不再问，别的主题照样问；别的权限类别照样问', async () => {
+    const ask = vi.fn(async () => ({ allowed: true, allowTopic: true }));
+    await createModuleCaller({ ask })(ctx(), 'data.read', { name: 'plan' });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({ topic: 'AI' }));
+
+    await createModuleCaller({ ask })(ctx({ page: 'AI/别的页.md', id: 'other' }), 'data.write', { name: 'plan', value: { n: 2 } });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(await modulePermissionStatus(moduleGrantKey('AI/别的页.md', 'other', '学习路线'), 'AI', 'data', false)).toBe('topic');
+
+    await createModuleCaller({ ask })(ctx({ page: '物理/路线.md', topic: '物理' }), 'data.read', { name: 'plan' });
+    expect(ask).toHaveBeenCalledTimes(2);
+
+    const assistant = vi.fn(async () => true);
+    await createModuleCaller({ ask: assistant })(ctx({ page: 'AI/别的页.md', id: 'other', permissions: ['data', 'files'] }), 'files.createFolder', { path: '' })
+      .catch(() => {});
+    expect(assistant).toHaveBeenCalledWith(expect.objectContaining({ permission: 'files' }));
+  });
+
+  it('不允许时勾选不起作用：不记主题授权，只这一次会话拒绝这个模块', async () => {
+    const ask = vi.fn(async () => ({ allowed: false, allowTopic: true }));
+    await expect(createModuleCaller({ ask })(ctx(), 'data.read', { name: 'plan' })).rejects.toThrow();
+    await expect(createModuleCaller({ ask })(ctx({ id: 'other' }), 'data.read', { name: 'plan' })).rejects.toThrow();
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+
+  it('撤回后立即生效：本模块授权撤回、主题授权撤回，下次都重新问', async () => {
+    const key = moduleGrantKey('AI/路线.md', 'route', '学习路线');
+    const ask = vi.fn(async () => true);
+    const call = createModuleCaller({ ask });
+    await call(ctx(), 'data.read', { name: 'plan' });
+    expect(await modulePermissionStatus(key, 'AI', 'data', false)).toBe('module');
+    await revokeModulePermission(key, 'data');
+    expect(await modulePermissionStatus(key, 'AI', 'data', false)).toBe('none');
+    await call(ctx(), 'data.read', { name: 'plan' });
+    expect(ask).toHaveBeenCalledTimes(2);
+
+    const topicAsk = vi.fn(async () => ({ allowed: true, allowTopic: true }));
+    await createModuleCaller({ ask: topicAsk })(ctx({ id: 'a' }), 'data.read', { name: 'plan' });
+    await revokeTopicPermission('AI', 'data');
+    await createModuleCaller({ ask: topicAsk })(ctx({ id: 'b' }), 'data.read', { name: 'plan' });
+    expect(topicAsk).toHaveBeenCalledTimes(2);
+    // 自带组件不能撤回，状态一直是自动允许
+    expect(await modulePermissionStatus(key, 'AI', 'data', true)).toBe('builtin');
   });
 });

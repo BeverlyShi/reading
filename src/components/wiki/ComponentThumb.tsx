@@ -98,6 +98,62 @@ export function ComponentThumb({ kind }: { kind: ThumbKind | null }) {
           <div className="h-2 overflow-hidden rounded-full bg-foreground/15"><div className={`h-full w-3/5 ${INK}`} /></div>
         </div>
       );
+    case 'plan-overview':
+      return (
+        <div className="flex flex-col justify-center gap-2">
+          <div className="flex gap-1">
+            {[INK, INK, MID, BAR, BAR].map((fill, index) => <span key={index} className={`h-1.5 flex-1 rounded-full ${fill}`} />)}
+          </div>
+          <div className="flex items-center gap-2 rounded-md border border-foreground/15 bg-background p-2">
+            <div className="flex flex-1 flex-col gap-1.5"><Line className={`w-1/3 ${BAR}`} /><Line className={`w-3/4 ${INK}`} /></div>
+            <span className={`h-3.5 w-7 rounded-sm ${INK}`} />
+          </div>
+        </div>
+      );
+    case 'plan-units':
+      return (
+        <div className="flex flex-col justify-center gap-2">
+          <Line className={`w-1/3 ${BAR}`} />
+          {[INK, MID, BAR].map((fill, index) => (
+            <div key={index} className="flex items-center gap-2">
+              <span className={`size-2 shrink-0 rounded-full ${fill}`} />
+              <Line className={`flex-1 ${index === 0 ? MID : BAR}`} />
+              <Line className={`w-1/5 ${BAR}`} />
+            </div>
+          ))}
+        </div>
+      );
+    case 'plan-calendar':
+      return (
+        <div className="flex flex-col justify-center gap-1.5">
+          {Array.from({ length: 4 }, (_, row) => (
+            <div key={row} className="grid grid-cols-7 gap-1">
+              {Array.from({ length: 7 }, (_, col) => (
+                <span key={col} className={`h-2 rounded-xs ${row === 1 ? INK : row === 2 && col < 4 ? MID : BAR}`} />
+              ))}
+            </div>
+          ))}
+        </div>
+      );
+    case 'plan-goals':
+      return (
+        <div className="flex flex-col justify-center gap-2">
+          {[1, 2, 3].map(index => (
+            <div key={index} className="flex items-center gap-2">
+              <span className="w-2 text-tiny text-muted-foreground tabular-nums">{index}</span>
+              <Line className={`flex-1 ${index === 1 ? MID : BAR}`} />
+            </div>
+          ))}
+        </div>
+      );
+    case 'plan-deliverable':
+      return (
+        <div className="flex flex-col justify-center gap-2">
+          <Line className={`w-1/3 ${MID}`} />
+          <Line className={`w-full ${BAR}`} /><Line className={`w-4/5 ${BAR}`} />
+          <span className={`h-4 w-14 rounded-md ${INK}`} />
+        </div>
+      );
     default:
       return (
         <div className="flex flex-col justify-center gap-2">

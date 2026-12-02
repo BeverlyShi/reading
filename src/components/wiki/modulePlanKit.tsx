@@ -2,7 +2,7 @@
  * modulePlanKit — 模块沙箱里的「学习 / 研究计划」组件（import 路径 @/components/plan）。
  *
  * 只进隔离 iframe 的 bundle：数据全走 @/lib/reading-app 的主题共享数据，不碰 app 的 service、store。
- * 页面里的模块只写几行引用（<PlanOverview />、<UnitDeliverable unit="u1" />），代码跟着 app 升级；
+ * 页面里的模块只写几行引用（<PlanOverview />、<UnitDeliverable />），代码跟着 app 升级；
  * 用户让助手改样式时，助手才把自己的实现写进模块。
  *
  * 两份共享数据（都在 <主题>/.data/ 下）：
@@ -70,7 +70,8 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 const TEXTS = {
   zh: {
-    empty: '还没有学习计划。让助手按「学习计划制定」帮你做一份。', // i18n-exception: 沙箱隔离 iframe 读不到 app 的 i18n，自带中英对照表
+    empty: '这个主题还没有学习计划。在助手里输入 /学习计划 开始。', // i18n-exception: 沙箱隔离 iframe 读不到 app 的 i18n，自带中英对照表
+    notUnitPage: '这一页不是学习计划里某个单元的页面', // i18n-exception: 同上
     doneOf: (done: number, total: number) => `已完成 ${done} / ${total} 个单元`, // i18n-exception: 同上
     progressLabel: (done: number, total: number) => `进度：已完成 ${done} / ${total} 个单元`, // i18n-exception: 同上
     startOn: (date: string) => `${date}开始`, // i18n-exception: 同上
@@ -125,7 +126,8 @@ const TEXTS = {
       '标准：抓住要点就算对，不抠措辞。最后只输出一个 JSON：{"verdict":"pass" 或 "revise","summary":"一句话结论","comments":["具体哪里要改、怎么改"]}', // i18n-exception: 同上
   },
   en: {
-    empty: 'No study plan yet. Ask the assistant to make one with the study-planning skill.',
+    empty: 'This topic doesn\'t have a study plan yet. Type /study-plan in the assistant to start.',
+    notUnitPage: 'This page isn\'t a unit page in the study plan',
     doneOf: (done: number, total: number) => `${done} of ${total} units done`,
     progressLabel: (done: number, total: number) => `Progress: ${done} of ${total} units done`,
     startOn: (date: string) => `Starts ${date}`,
@@ -197,6 +199,30 @@ function app() {
     call: (action: string, params?: unknown) => Promise<unknown>;
     getContext: () => ModuleContext;
   };
+}
+
+const subscribeContext = (notify: () => void) => {
+  window.addEventListener('reading:context', notify);
+  return () => window.removeEventListener('reading:context', notify);
+};
+
+/** 模块所在页面（相对 wiki）与主题目录；页面改名时跟着变 */
+function useModuleLocation(): { page: string; topic: string | null } {
+  const page = React.useSyncExternalStore(subscribeContext, () => app().getContext().page);
+  const topic = React.useSyncExternalStore(subscribeContext, () => app().getContext().topic);
+  return { page, topic };
+}
+
+const pageKey = (rel: string) => (/\.md$/i.test(rel) ? rel : `${rel}.md`).toLowerCase();
+
+/**
+ * 当前页面是计划里哪个单元的单元页。上下文里的 page 相对 wiki 根（「主题/01 基础/01 基础.md」），
+ * 单元的 page 相对主题目录（「01 基础/01 基础.md」）：补上主题目录再比，不分大小写、没写 .md 的补上。
+ */
+export function unitOfPage(plan: Plan, page: string, topic: string | null): PlanUnit | null {
+  if (!topic || !page) return null;
+  const here = pageKey(page);
+  return plan.units?.find(unit => !!unit.page && pageKey(`${topic}/${unit.page.replace(/^\/+/, '')}`) === here) ?? null;
 }
 
 const reportError = (error: unknown) =>
@@ -653,13 +679,24 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
 
 // ── 单元页：学习目标 ─────────────────────────────────────
 
-export function UnitGoals({ unit: unitId }: { unit: string }) {
+/** 单元页组件要画哪个单元：传了 unit 按 id 找，没传按当前页面找；没计划、找不到给出要显示的那句话 */
+function usePageUnit(unitId: string | undefined) {
   const t = texts();
-  const { plan, progress, loaded } = usePlan();
+  const data = usePlan();
+  const { page, topic } = useModuleLocation();
+  if (!data.loaded) return { ...data, unit: null, notice: null };
+  if (!data.plan.units?.length) return { ...data, unit: null, notice: <Empty /> };
+  const unit = unitId ? data.plan.units.find(u => u.id === unitId) ?? null : unitOfPage(data.plan, page, topic);
+  const notice = unit ? null : <p className="py-2 text-ui text-muted-foreground">{unitId ? t.noUnit(unitId) : t.notUnitPage}</p>;
+  return { ...data, unit, notice };
+}
+
+export function UnitGoals({ unit: unitParam }: { unit?: string }) {
+  const t = texts();
+  const { progress, loaded, unit, notice } = usePageUnit(unitParam);
   if (!loaded) return <div className="h-10" />;
-  const unit = plan.units?.find(u => u.id === unitId);
-  if (!unit) return <p className="py-2 text-ui text-muted-foreground">{t.noUnit(unitId)}</p>;
-  const met = isDone(unitStatus(unitId, progress));
+  if (!unit) return notice;
+  const met = isDone(unitStatus(unit.id, progress));
   return (
     <ol className="flex flex-col py-1">
       {(unit.goals ?? []).map((goal, i) => (
@@ -715,15 +752,15 @@ function DoneBlock({ stamp, title, note, meta, action }: {
   );
 }
 
-export function UnitDeliverable({ unit: unitId }: { unit: string }) {
+export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
   const t = texts();
-  const { plan, progress, setProgress, loaded } = usePlan();
+  const { progress, setProgress, loaded, unit, notice } = usePageUnit(unitParam);
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   if (!loaded) return <div className="h-16" />;
-  const unit = plan.units?.find(u => u.id === unitId);
-  if (!unit) return <p className="py-2 text-ui text-muted-foreground">{t.noUnit(unitId)}</p>;
+  if (!unit) return notice;
+  const unitId = unit.id;
 
   const kind = unit.deliverable?.kind ?? 'quiz';
   const page = unit.page ?? app().getContext().page;
