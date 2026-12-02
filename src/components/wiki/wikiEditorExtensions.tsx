@@ -9,7 +9,7 @@
  * 顺手归一化等于凭空制造 git diff（见 markdownRoundtrip 的保真约定）。
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import katex from 'katex';
 import { useTranslation } from 'react-i18next';
 import {
@@ -28,6 +28,7 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { cn } from '@/lib/utils';
 import { BLOCK_CLASS, gridClass } from './wikiBlockStyles';
+import { Plugin, TextSelection } from '@tiptap/pm/state';
 import { ImageView, imageBlockDropPlugin } from './imageBlock';
 import { InteractiveModuleView } from './InteractiveModuleView';
 import { PhotoModuleNodeView } from './PhotoModuleNodeView';
@@ -316,7 +317,110 @@ function BookCitationView({ node, selected }: NodeViewProps) {
   );
 }
 
-function PlainLinkView({ node, selected }: NodeViewProps) {
+/**
+ * 链接文字的按下 / 点击：点一下跳转，按住拖动是划选（能复制，2026-12-02）。
+ *
+ * 链接是原子节点，文字挂在 contentEditable=false 的壳里。以前 mousedown 一律拦掉，从链接上起不了
+ * 划选，整行都是链接的列表项就选不中、复制不了。放开给浏览器也不行：可编辑区里的不可编辑孤岛，
+ * 原生选区出不了这个壳（Chromium 实测），ProseMirror 也读不懂壳里的选区。
+ * 所以按下后由这里接管：拖出 4px 就按鼠标位置算 ProseMirror 文本选区，链接整个算在选区里
+ * （锚点放在链接靠拖动反方向的那一侧），复制走编辑器自己的剪贴板（纯文本是链接文字，粘回还是链接）。
+ * 没拖动就是点击，照常跳转。
+ */
+const DRAG_SLOP = 4;
+const LINK_LABEL_ATTR = 'data-link-label';
+/** 刚结束的这次按下有没有拖成划选：紧随其后的 click 据此决定跳不跳 */
+let pressDragged = false;
+
+function linkPress(editor: NodeViewProps['editor'], getPos: NodeViewProps['getPos'], open: (e: ReactMouseEvent) => void) {
+  return {
+    [LINK_LABEL_ATTR]: '',
+    onMouseDown: (e: ReactMouseEvent) => {
+      // 不让浏览器在不可编辑壳里起原生选区，也不让编辑器把链接点成节点选区
+      e.preventDefault();
+      e.stopPropagation();
+      pressDragged = false;
+      if (e.button !== 0) return;
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const far = (ev: MouseEvent) => Math.abs(ev.clientX - startX) > DRAG_SLOP || Math.abs(ev.clientY - startY) > DRAG_SLOP;
+      const view = editor.view;
+      const move = (ev: MouseEvent) => {
+        if (!pressDragged && !far(ev)) return;
+        const first = !pressDragged;
+        pressDragged = true;
+        const pos = getPos();
+        const hit = view.posAtCoords({ left: ev.clientX, top: ev.clientY });
+        if (typeof pos !== 'number' || !hit) return;
+        if (first) {
+          // 可编辑：聚焦后 ⌘C 走编辑器的复制。只读的编辑器拿不到焦点，ProseMirror 只在 DOM 选区
+          // 已经落在编辑器里时才把选区画出来，先放一个进去
+          if (view.editable) view.focus();
+          else window.getSelection()?.collapse(view.dom, 0);
+        }
+        const end = pos + 1;
+        const head = hit.pos > pos && hit.pos < end ? end : hit.pos;
+        const anchor = head >= end ? pos : end;
+        const { doc } = view.state;
+        const selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head === anchor ? end : head));
+        if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true));
+      };
+      const up = () => {
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+      };
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    },
+    onClick: (e: ReactMouseEvent) => {
+      e.preventDefault();
+      if (!pressDragged) open(e);
+      pressDragged = false;
+    },
+  };
+}
+
+/**
+ * 编辑器层面的两件事：
+ * - 点在链接文字上不把整个链接点成节点选区（点了就跳转，留个选中光环没有意义）；
+ * - 从正文起拖、停在链接上：原生选区进不了链接的不可编辑壳，Chromium 会把整个选区弄丢。
+ *   拖到链接上时改由这里按鼠标位置补上选区（链接整个算进去），拖回正文再交还原生。
+ */
+function linkClickPlugin() {
+  return new Plugin({
+    props: {
+      handleClickOn: (_view, _pos, node, _nodePos, event, direct) =>
+        direct && node.type.name === 'wikiLink'
+          && event.target instanceof Element && !!event.target.closest(`[${LINK_LABEL_ATTR}]`),
+      handleDOMEvents: {
+        mousedown: (view, event) => {
+          if (event.button !== 0 || (event.target instanceof Element && event.target.closest(`[${LINK_LABEL_ATTR}]`))) return false;
+          const hit = view.posAtCoords({ left: event.clientX, top: event.clientY });
+          if (!hit || event.shiftKey) return false;
+          const anchor = hit.pos;
+          const move = (ev: MouseEvent) => {
+            // 原生划选进行中，mousemove 的 target 不一定是指针下的元素，按坐标取
+            const label = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(`[${LINK_LABEL_ATTR}]`);
+            if (!label || !view.dom.contains(label)) return;
+            const at = view.posAtCoords({ left: ev.clientX, top: ev.clientY });
+            if (!at) return;
+            // 落在链接上：头放到链接远离锚点的那一侧，链接整个进选区
+            const linkPos = at.inside >= 0 ? at.inside : at.pos;
+            const head = linkPos >= anchor ? linkPos + 1 : linkPos;
+            const { doc } = view.state;
+            const selection = TextSelection.between(doc.resolve(anchor), doc.resolve(head));
+            if (!selection.eq(view.state.selection)) view.dispatch(view.state.tr.setSelection(selection).setMeta('pointer', true));
+          };
+          document.addEventListener('mousemove', move);
+          document.addEventListener('mouseup', () => document.removeEventListener('mousemove', move), { once: true });
+          return false;
+        },
+      },
+    },
+  });
+}
+
+function PlainLinkView({ node, selected, editor, getPos }: NodeViewProps) {
   const { t } = useTranslation('editor');
   const { names, fromType, rel, onOpenPage, onOpenBook, books } = useWikiEditorContext();
   const target = String(node.attrs.target ?? '');
@@ -333,8 +437,7 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
       {bookId && onOpenBook && (!books || book) ? (
         <LinkHint hint={t('link.hintSource', { title: book?.title ?? label })}>
           <span contentEditable={false}
-            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-            onClick={e => { e.preventDefault(); if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); }}
+            {...linkPress(editor, getPos, () => { if (position) onOpenBook(bookId, { position }); else onOpenBook(bookId); })}
             className="text-link cursor-pointer hover:underline">{label}<BookLinkIcon /></span>
         </LinkHint>
       ) : page ? (
@@ -342,9 +445,8 @@ function PlainLinkView({ node, selected }: NodeViewProps) {
         <PagePreviewHint page={page}>
           <span
             contentEditable={false}
-            // 编辑器里点原子节点默认是选中它，这里拦下来改成跳转；⌘/Ctrl 点开后台标签，⇧ 点开到右侧分栏
-            onMouseDown={e => { e.preventDefault(); e.stopPropagation(); }}
-            onClick={e => { e.preventDefault(); onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey, beside: e.shiftKey }); }}
+            // ⌘/Ctrl 点开后台标签，⇧ 点开到右侧分栏
+            {...linkPress(editor, getPos, e => onOpenPage(page.rel, { background: e.metaKey || e.ctrlKey, beside: e.shiftKey }))}
             className="text-link cursor-pointer hover:underline"
           >
             {label}
@@ -543,9 +645,10 @@ const NODE_VIEWS: Record<string, () => ReturnType<typeof ReactNodeViewRenderer>>
 type Extendable = { name: string; extend: (config: Record<string, unknown>) => unknown };
 
 /** 只在编辑器里要的插件，挂在对应节点上（不另加扩展，名单与顺序保持和转换层一致） */
-const NODE_PLUGINS: Record<string, () => ReturnType<typeof imageBlockDropPlugin>[]> = {
+const NODE_PLUGINS: Record<string, () => Plugin[]> = {
   // 图片拖到段落之间
   image: () => [imageBlockDropPlugin()],
+  wikiLink: () => [linkClickPlugin()],
 };
 
 export const wikiEditorExtensions = wikiMarkdownExtensions.map(extension => {
