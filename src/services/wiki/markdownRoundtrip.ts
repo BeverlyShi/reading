@@ -240,6 +240,19 @@ export function parseWikiLinkParts(raw: string): {
 }
 
 /**
+ * 普通链接在正文里显示的那串字（别名优先，否则页名）。出处 / 书 / 订阅条目角标画成上标或图标，
+ * 没有可读的文字，返回 null。与编辑器 NodeView（WikiLinkView）的分流同口径。
+ */
+export function wikiLinkLabel(attrs: Record<string, unknown>): string | null {
+  if (attrs.blockId) return null;
+  const target = String(attrs.target ?? '').trim();
+  const alias = attrs.alias == null ? null : String(attrs.alias);
+  if (alias != null) return alias;
+  if (!target || /^(book|feed):/.test(target)) return null;
+  return target;
+}
+
+/**
  * `[[页面]]` / `[[页面|别名]]`：原子节点，序列化只吐原文 `raw`——target/alias 仅供
  * NodeView 显示与跳转用，绝不参与反拼（用户写的空格、大小写都得原样留着）。
  */
@@ -270,13 +283,18 @@ export const WikiLink = Node.create({
     return [{ tag: 'span[data-wiki-link]' }];
   },
 
+  // HTML 里的文字（复制到外部富文本编辑器时看到的）与纯文本都给读者看到的那串字：普通链接是
+  // 别名或页名，不是 `[[…]]` 源码；粘回本应用靠 data-raw 等属性还原成链接
   renderHTML({ node, HTMLAttributes }) {
     return [
       'span',
       mergeAttributes(HTMLAttributes, { 'data-wiki-link': '' }),
-      String(node.attrs.raw ?? ''),
+      wikiLinkLabel(node.attrs) ?? String(node.attrs.raw ?? ''),
     ];
   },
+
+  // 复制成纯文本 / getText：普通链接给显示文字；角标（出处、书、订阅条目）不是正文，不出字
+  renderText: ({ node }) => wikiLinkLabel(node.attrs) ?? '',
 
   markdownTokenizer: {
     name: 'wikiLink',
