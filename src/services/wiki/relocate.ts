@@ -8,6 +8,7 @@
  *   · localStorage：`wenji.topicPins`（固定的主题）、`pageTabs:<主题rel>`（键与里面的标签，原文标签 `book:` 不动）、
  *     `wenji.recent:<root>`（工作台「最近」）；
  *   · `books.rel_path`：挪的是原文文件（或装着原文的文件夹）；
+ *   · 主题左栏的手排顺序 `<主题>/.tree-order.json`：改名原地换名字，挪走的从旧文件夹那层摘掉，删掉的摘掉；
  *   · 正文里写死路径的引用：引用块 `:::excerpt{src=<rel>}`、`[文字](路径.md)`、带目录的 `[[目录/名字]]`。
  *     按标题的 `[[名字]]` 不受挪动影响（标题没变），不碰——改标题的那种挪动（主题改名）由调用方另外改写名字链接。
  * 对外三件：
@@ -21,6 +22,7 @@
 
 import { remapAllSavedTabs } from '@/components/wiki/pageTabsStorage';
 import { clearBookLocations, rekeyBookLocations } from '@/services/bookLocationService';
+import { forgetTreeOrder, rekeyTreeOrder } from '@/services/topics/topicTreeOrder';
 import { isTauri } from '@/services/env';
 import { rewriteRecentRels } from '@/services/recent/recentStore';
 import { normalizeLinkRel } from '@/services/wiki/links';
@@ -106,6 +108,7 @@ export async function rekeyRelState(root: string, mapping: ReadonlyArray<RelMove
   await step('saved tabs', () => remapAllSavedTabs(map));
   await step('recent', () => rewriteRecentRels(root, rel => map(rel) ?? rel));
   await step('book locations', () => rekeyBookLocations(moves, root));
+  await step('tree order', () => rekeyTreeOrder(root, moves));
 
   if (opts.notifyOpenViews !== false) {
     useWikiStore.getState().noteRelMoves(root, expandMoves(moves, opts.knownRels ?? currentKnownRels()));
@@ -130,6 +133,7 @@ export async function relocateRemoved(root: string, rels: readonly string[]): Pr
   await step('saved tabs', () => remapAllSavedTabs(rel => (isGone(rel) ? false : null)));
   await step('recent', () => rewriteRecentRels(root, rel => (isGone(rel) ? null : rel)));
   await step('book locations', () => clearBookLocations(gone));
+  await step('tree order', () => forgetTreeOrder(root, gone));
   await step('refresh', () => refreshAfterChange());
 }
 

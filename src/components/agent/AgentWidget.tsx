@@ -5,7 +5,8 @@
  * 消息区、输入框（Enter 发送、生成中可以补充一句、停止）、模型下拉。只在 Electron 版里挂（见 App.tsx）。
  */
 
-import { useEffect, useLayoutEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, Clock, Paperclip, Pencil, Pin, Plus, Search, Square, SquarePen, TextQuote, Trash2, TriangleAlert, Upload, X } from '@/components/ui/icons';
 import { AGENT_MODEL_IDS, AGENT_QUOTE_MAX, attachmentKind, modelCanRead, type AgentAttachmentKind, type AgentModelId, type PageChange } from '@reading/core/agent';
@@ -26,7 +27,8 @@ import { pickAttachmentPaths, sourceFromFile } from '@/services/agentAttachments
 import { AGENT_MODEL_LABELS } from '@/services/agentService';
 import { AGENT_KEEP_OPEN_SELECTOR } from '@/services/aiCompanion';
 import { unreadableReason, useAgentStore, type AgentBlock } from '@/stores/agentStore';
-import { AgentMessages, fileIcon, toolLabel } from './AgentMessages';
+import { matchSlashSkills, skillText, skillTokenAt, type SlashSkill } from '@/services/agent/slashSkills';
+import { AgentMessages, SkillWord, fileIcon, toolLabel } from './AgentMessages';
 import './agent.css';
 
 /** 开页之后把改动的那段滚到视口中间并闪一下（anchor 是那段的原文，可能带 Markdown 记号） */
@@ -258,6 +260,36 @@ function AttachNotice() {
   );
 }
 
+// 斜杠菜单的动效照 beui prompt-input：从输入框上沿升起，进得慢一点、退得快一点
+const EASE_OUT = [0.16, 1, 0.3, 1] as const;
+const SLASH_IN = { duration: 0.18, ease: EASE_OUT };
+const SLASH_OUT = { duration: 0.12, ease: EASE_OUT };
+
+/** 输入框开头正在打的 /xxx（光标前、没有空白）：返回 / 后面的字，不是就 null */
+function slashQueryAt(value: string, caret: number): string | null {
+  const m = /^\/([^\s/]*)$/.exec(value.slice(0, caret));
+  return m ? m[1].toLowerCase() : null;
+}
+
+/** 输入框底下那层着色副本：完整的技能词上蓝色，后面还没写字时接一句灰色提示；其他一律普通文字 */
+function FieldPaint({ value, paintRef }: { value: string; paintRef: RefObject<HTMLDivElement | null> }) {
+  const token = skillTokenAt(value);
+  let body: ReactNode = value;
+  if (token) {
+    const rest = value.slice(token.length);
+    const text = skillText(token.skill);
+    body = (
+      <>
+        <SkillWord command={value.slice(1, token.length)} />
+        {rest}
+        {!rest.trim() && <span className="ag-field-hint">{rest ? '' : ' '}{text.hint}</span>}
+      </>
+    );
+  }
+  // 末尾补一个零宽字符：textarea 以换行结尾时多出的那一行，副本也要有
+  return <div ref={paintRef} className="ag-field-paint" aria-hidden>{body}{'\u200b'}</div>;
+}
+
 function Composer() {
   const { t } = useTranslation('agent');
   const busy = useAgentStore(s => s.busy);
@@ -271,12 +303,36 @@ function Composer() {
   const draft = useAgentStore(s => s.draft);
   const setDraft = useAgentStore(s => s.setDraft);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const paintRef = useRef<HTMLDivElement>(null);
+  const reduce = useReducedMotion();
+  const [caret, setCaret] = useState(draft.length);
+  // Esc 收起菜单后，直到开头不再是 / 都不再弹
+  const [dismissed, setDismissed] = useState(false);
+  const [active, setActive] = useState(0);
+  /** 下一次渲染完把光标放到这里（选中技能、整个删掉技能词之后） */
+  const nextCaret = useRef<number | null>(null);
+
+  const query = slashQueryAt(draft, caret);
+  const items = query !== null && !dismissed && !skillTokenAt(draft) ? matchSlashSkills(query) : [];
+  const menuOpen = items.length > 0;
+  const activeIndex = Math.min(active, Math.max(0, items.length - 1));
+
+  useEffect(() => { if (query === null) setDismissed(false); }, [query]);
+  useEffect(() => { setActive(0); }, [query]);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+    // 灰色提示折成两行时输入框跟着长，提示不被截掉
+    const paintHeight = paintRef.current?.scrollHeight ?? 0;
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, paintHeight), 160)}px`;
+    if (nextCaret.current !== null) {
+      el.setSelectionRange(nextCaret.current, nextCaret.current);
+      setCaret(nextCaret.current);
+      nextCaret.current = null;
+    }
+    if (paintRef.current) paintRef.current.scrollTop = el.scrollTop;
   }, [draft]);
   useEffect(() => { ref.current?.focus(); }, []);
   // 面板开着时点了 AI 伴读：光标回到输入框
@@ -284,40 +340,142 @@ function Composer() {
 
   const attachmentsReady = drafts.every(d => d.status === 'done' && modelCanRead(model, d.kind));
   const hasContent = draft.trim().length > 0 || drafts.length > 0 || !!quote;
-  const canSend = hasContent && attachmentsReady;
+  const canSend = hasContent && attachmentsReady && !menuOpen;
   const submit = () => {
     if (!canSend) return;
     void send(draft);
     setDraft('');
   };
 
+  const syncCaret = () => {
+    const el = ref.current;
+    if (el) setCaret(el.selectionStart);
+  };
+
+  /** 选中菜单里的技能：开头的 /xxx 换成 /技能词 + 空格，光标放在后面 */
+  const pick = (skill: SlashSkill) => {
+    const rest = draft.slice(caret).replace(/^\s+/, '');
+    const token = `/${skillText(skill).command} `;
+    nextCaret.current = token.length;
+    setDraft(token + rest);
+    ref.current?.focus();
+  };
+
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.nativeEvent.isComposing) return;
+    if (menuOpen) {
+      if ((e.key === 'Enter' && !e.shiftKey) || e.key === 'Tab') {
+        e.preventDefault();
+        pick(items[activeIndex]);
+        return;
+      }
+      if (e.key === 'Escape') {
+        // 只收菜单，不关面板
+        e.preventDefault();
+        e.stopPropagation();
+        setDismissed(true);
+        return;
+      }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const step = e.key === 'ArrowDown' ? 1 : -1;
+        setActive((activeIndex + step + items.length) % items.length);
+        return;
+      }
+    }
+    // 光标紧跟在技能词（或它后面的空格）后面按删除：整个技能词一次删掉
+    const el = e.currentTarget;
+    const token = skillTokenAt(draft);
+    if (
+      e.key === 'Backspace' && token && el.selectionStart === el.selectionEnd
+      && (el.selectionStart === token.length || (el.selectionStart === token.length + 1 && draft[token.length] === ' '))
+    ) {
+      e.preventDefault();
+      nextCaret.current = 0;
+      setDraft(draft.slice(el.selectionStart).replace(/^\s+/, ''));
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      submit();
+    }
+  };
+
   return (
     <div style={{ flex: 'none', padding: '0 12px 12px' }}>
       <AttachNotice />
-      <form onSubmit={e => { e.preventDefault(); submit(); }}>
+      <form style={{ position: 'relative' }} onSubmit={e => { e.preventDefault(); submit(); }}>
+        <AnimatePresence>
+          {menuOpen && (
+            <motion.div
+              key="slash"
+              className="ag-slash"
+              role="listbox"
+              id="ag-slash-list"
+              aria-label={t('skills.menu')}
+              initial={reduce ? { opacity: 0 } : { opacity: 0, y: 6, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={reduce ? { opacity: 0, pointerEvents: 'none', transition: SLASH_OUT } : { opacity: 0, y: 4, pointerEvents: 'none', transition: SLASH_OUT }}
+              transition={reduce ? { duration: 0 } : SLASH_IN}
+            >
+              {items.map((skill, i) => {
+                const text = skillText(skill);
+                const Icon = skill.icon;
+                return (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    role="option"
+                    id={`ag-slash-${skill.id}`}
+                    aria-selected={i === activeIndex}
+                    tabIndex={-1}
+                    className="ag-slash-row"
+                    onPointerMove={() => { if (i !== activeIndex) setActive(i); }}
+                    onPointerDown={e => e.preventDefault()}
+                    onClick={() => pick(skill)}
+                  >
+                    {i === activeIndex && (
+                      <motion.span layoutId="ag-slash-hl" className="ag-slash-hl" transition={reduce ? { duration: 0 } : SLASH_IN} />
+                    )}
+                    <Icon size={14} className="ag-slash-ico" aria-hidden />
+                    <span className="ag-slash-t">{text.title}</span>
+                    <span className="ag-slash-d">{text.desc}</span>
+                    <span className="ag-slash-c">/{text.command}</span>
+                  </button>
+                );
+              })}
+            </motion.div>
+          )}
+        </AnimatePresence>
         <div className="ag-ig" role="group">
           <QuoteChip />
           <DraftRow />
-          <textarea
-            ref={ref}
-            rows={1}
-            value={draft}
-            aria-label={t('placeholder')}
-            placeholder={busy ? t('placeholderBusy') : quote ? t('quote.placeholder') : t('placeholder')}
-            onChange={e => setDraft(e.target.value)}
-            onPaste={e => {
-              const files = [...e.clipboardData.files];
-              if (files.length === 0) return;
-              e.preventDefault();
-              void Promise.all(files.map(sourceFromFile)).then(addAttachments);
-            }}
-            onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          <div className="ag-field">
+            <FieldPaint value={draft} paintRef={paintRef} />
+            <textarea
+              ref={ref}
+              rows={1}
+              value={draft}
+              aria-label={t('placeholder')}
+              aria-autocomplete="list"
+              aria-controls={menuOpen ? 'ag-slash-list' : undefined}
+              aria-activedescendant={menuOpen ? `ag-slash-${items[activeIndex].id}` : undefined}
+              placeholder={busy ? t('placeholderBusy') : quote ? t('quote.placeholder') : t('placeholderIdle')}
+              onChange={e => {
+                setDraft(e.target.value);
+                setCaret(e.target.selectionStart);
+              }}
+              onSelect={syncCaret}
+              onScroll={e => { if (paintRef.current) paintRef.current.scrollTop = e.currentTarget.scrollTop; }}
+              onPaste={e => {
+                const files = [...e.clipboardData.files];
+                if (files.length === 0) return;
                 e.preventDefault();
-                submit();
-              }
-            }}
-          />
+                void Promise.all(files.map(sourceFromFile)).then(addAttachments);
+              }}
+              onKeyDown={onKeyDown}
+            />
+          </div>
           <div className="ag-ig-addon">
             <PlusMenu />
             <ModelMenu />

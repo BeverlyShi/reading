@@ -23,6 +23,8 @@ export const MODULE_ALLOWED_IMPORTS: readonly string[] = [
   'tailwind-merge',
   '@/lib/utils',
   '@/lib/module-state',
+  '@/lib/reading-app',
+  '@/components/plan',
   '@/components/ui/editable-text',
   '@/components/reui/timeline',
   'recharts',
@@ -75,7 +77,7 @@ export const MODULE_STATE_LIMIT = 64 * 1024;
 export const MODULE_TEXTS_LIMIT = 64 * 1024;
 
 /** 模块属性的全部键：多出来的键节点存不下（app 会把整块当原样代码保管） */
-export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width', 'component'];
+export const MODULE_ATTR_KEYS: readonly string[] = ['version', 'title', 'html', 'format', 'code', 'state', 'texts', 'layout', 'width', 'component', 'id', 'permissions'];
 export const MODULE_FORMATS: readonly string[] = ['html', 'react'];
 export const MODULE_LAYOUTS: readonly string[] = ['block', 'left', 'right'];
 /** 模块标题最多几个字 */
@@ -86,6 +88,141 @@ export const MODULE_WIDTH_MAX = 100;
 export const MODULE_COMPONENT_ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 /** 组件来源说明（如「时间线 v1」）最多几个字 */
 export const MODULE_COMPONENT_BASE_MAX = 120;
+/** 模块编号（围栏的 id）与主题共享数据名的字符集与长度：小写字母数字开头，之后可带 -，最多 40 个字符 */
+export const MODULE_ID_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
+/** 模块能声明的权限：本主题里新建页面与文件夹、读写本主题共享数据、请助手做事 */
+export const MODULE_PERMISSIONS = ['files', 'data', 'assistant'] as const;
+export type ModulePermission = typeof MODULE_PERMISSIONS[number];
+
+/**
+ * 模块能调用的 app 动作 → 要哪类权限（null = 不用）。动作名与权限的单一事实源：
+ * app 的动作注册表（moduleActions.ts）、写入检查的回执提醒、技能文档的动作表都对着它（有测试钉死）。
+ */
+export const MODULE_ACTION_PERMISSIONS: Readonly<Record<string, ModulePermission | null>> = {
+  'page.open': null,
+  'data.read': 'data',
+  'data.write': 'data',
+  'files.createFolder': 'files',
+  'files.createPage': 'files',
+  'assistant.run': 'assistant',
+};
+
+/** permissions 的规范形：只留认得的权限、去重、按 MODULE_PERMISSIONS 的顺序；不是数组当空 */
+export function normalizeModulePermissions(value: unknown): ModulePermission[] {
+  if (!Array.isArray(value)) return [];
+  return MODULE_PERMISSIONS.filter(permission => value.includes(permission));
+}
+
+/** app 自带的学习组件：只引用它、不自己调 app 的模块不弹权限确认 */
+export const PLAN_COMPONENTS_IMPORT = '@/components/plan';
+
+/** 自己调 app 的写法：出现任何一个就不算自带组件（宁可多问一次） */
+const SELF_CALL_PATTERNS: readonly RegExp[] = [
+  /callApp/, /readingModule/, /useTopicData/, /@\/lib\/reading-app/, /postMessage/, /reading-module-v1/,
+  /\bimport\s*\(/, /\brequire\s*\(/, /\beval\b/, /\bFunction\b/, /\bconstructor\b/,
+  // 拿得到窗口、文档的全局名（属性访问 a.top、类名 top-0 不算）
+  /(?<![.\w$-])(?:window|document|globalThis|self|parent|top|frames|opener)(?![\w$-])/,
+];
+
+/**
+ * 模块是不是「只用自带学习组件」的标准写法：React 源码，import 只有 `@/components/plan`（可再有 `react`），
+ * 且没有 callApp、readingModule、useTopicData、`@/lib/reading-app` 这类自己调 app 的写法。
+ * 是就由 app 直接放行它声明的权限（不弹窗、不记授权）。认不出的 import 写法一律不算。
+ */
+export function isPlanOnlyModule(format: unknown, code: unknown): boolean {
+  if (format !== 'react' || typeof code !== 'string' || !code.trim()) return false;
+  if (SELF_CALL_PATTERNS.some(pattern => pattern.test(code))) return false;
+  const specs: string[] = [];
+  let imports = 0;
+  const re = /\b(import|export)\b(?:\s*type\b)?(?:\s*[\w$*{}\s,]*?\s*\bfrom)?\s*(["'])([^"'\n]+)\2/g;
+  for (let m = re.exec(code); m; m = re.exec(code)) {
+    specs.push(m[3]);
+    if (m[1] === 'import') imports += 1;
+  }
+  // import 关键字个数对不上 = 有没认出来的 import 写法
+  if ((code.match(/\bimport\b/g)?.length ?? 0) !== imports) return false;
+  return specs.includes(PLAN_COMPONENTS_IMPORT) && specs.every(spec => spec === PLAN_COMPONENTS_IMPORT || spec === 'react');
+}
+
+/** 主题共享数据放在主题文件夹下的这个隐藏目录：`<主题>/.data/<名>.json` */
+export const TOPIC_DATA_DIR = '.data';
+/** 一份共享数据序列化后最多多少字节 */
+export const TOPIC_DATA_LIMIT = 256 * 1024;
+
+/** 一份共享数据的 rel；名字不合规返回 null */
+export function topicDataRel(topicDir: string, name: string): string | null {
+  return MODULE_ID_RE.test(name) && topicDir && !topicDir.includes('/') && !topicDir.startsWith('.')
+    ? `${topicDir}/${TOPIC_DATA_DIR}/${name}.json` : null;
+}
+
+/** 这个 rel 是不是主题共享数据文件（`<主题>/.data/<名>.json`，名字合规），是就给出主题与名字 */
+export function parseTopicDataRel(rel: string): { topic: string; name: string } | null {
+  const segs = rel.split('/');
+  if (segs.length !== 3 || segs[1] !== TOPIC_DATA_DIR || !segs[0] || segs[0].startsWith('.')) return null;
+  const m = /^(.+)\.json$/.exec(segs[2]);
+  return m && MODULE_ID_RE.test(m[1]) ? { topic: segs[0], name: m[1] } : null;
+}
+
+// ── 学习计划：一个主题里可以有几份，各装在一个计划文件夹里 ─────────────────────
+
+/**
+ * 计划登记表（主题共享数据）：`{ "plans": [{ "id": "agent-infra", "folder": "Agent Infra 学习" }] }`，folder 相对主题目录。
+ * 计划文件夹名随便起（中文、空格都行），数据名按 id 取：`plan-<id>`、`progress-<id>`。
+ */
+export const PLAN_REGISTRY_DATA = 'plans';
+/** 老结构（计划直接建在主题根）的两份数据 */
+export const LEGACY_PLAN_DATA = 'plan';
+export const LEGACY_PROGRESS_DATA = 'progress';
+/** 计划 id：小写字母数字开头，可带 -，最多 30 个字符（`progress-<id>` 不超过数据名的 40） */
+export const PLAN_ID_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
+
+export interface PlanEntry {
+  id: string;
+  /** 计划文件夹，相对主题目录 */
+  folder: string;
+  /** 老计划正迁进这个文件夹、还没收尾（迁移中断后下次接着用它） */
+  migrating?: boolean;
+}
+
+/** 一份计划的两份数据名 */
+export function planDataNames(id: string): { plan: string; progress: string } {
+  return { plan: `plan-${id}`, progress: `progress-${id}` };
+}
+
+/** 登记表里认得的计划：id 合规且不重复（重复只留第一条），folder 非空、没有 `.` / `..` / 隐藏段 */
+export function parsePlanRegistry(value: unknown): PlanEntry[] {
+  const list = value && typeof value === 'object' && !Array.isArray(value) ? (value as { plans?: unknown }).plans : null;
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: PlanEntry[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const { id, folder, migrating } = item as Record<string, unknown>;
+    if (typeof id !== 'string' || !PLAN_ID_RE.test(id) || seen.has(id) || typeof folder !== 'string') continue;
+    const clean = folder.trim().replace(/^\/+|\/+$/g, '');
+    if (!clean || clean.split('/').some(seg => !seg.trim() || seg === '.' || seg === '..' || seg.startsWith('.'))) continue;
+    seen.add(id);
+    out.push(migrating === true ? { id, folder: clean, migrating: true } : { id, folder: clean });
+  }
+  return out;
+}
+
+/**
+ * 页面属于哪份计划：从页面所在目录往上找到的第一个计划文件夹（登记过的里面最深的那个）。
+ * page 相对 wiki 根（`主题/…`），不分大小写；不在任何计划文件夹里返回 null。
+ */
+export function planOfPage(plans: readonly PlanEntry[], page: string, topic: string): PlanEntry | null {
+  const prefix = `${topic}/`.toLowerCase();
+  const here = page.toLowerCase();
+  if (!topic || !here.startsWith(prefix)) return null;
+  const inTopic = here.slice(prefix.length);
+  let best: PlanEntry | null = null;
+  for (const plan of plans) {
+    const folder = plan.folder.toLowerCase();
+    if (inTopic.startsWith(`${folder}/`) && (!best || folder.length > best.folder.length)) best = plan;
+  }
+  return best;
+}
 
 /** 模块来自组件库的哪个组件、哪一版；base 是它从哪个内置组件改来的（给人看的说明） */
 export interface ModuleComponentRef {
@@ -225,7 +362,7 @@ export function isModuleTextsObject(value: unknown): value is Record<string, str
   return isModuleJsonObject(value, MODULE_TEXTS_LIMIT) && Object.values(value).every(text => typeof text === 'string');
 }
 
-export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width' | 'component';
+export type ModuleAttrField = 'version' | 'format' | 'code' | 'html' | 'title' | 'state' | 'texts' | 'layout' | 'width' | 'component' | 'id' | 'permissions';
 
 /**
  * 模块属性的取值校验：返回第一个不合法的字段，全部合法返回 null。缺省的字段不查（节点有默认值）。
@@ -244,6 +381,10 @@ export function moduleAttrIssue(attrs: Record<string, unknown>): ModuleAttrField
   if (attrs.width !== undefined && (typeof attrs.width !== 'number' || !Number.isFinite(attrs.width)
     || attrs.width < MODULE_WIDTH_MIN || attrs.width > MODULE_WIDTH_MAX)) return 'width';
   if (attrs.component !== undefined && attrs.component !== null && !isModuleComponentRef(attrs.component)) return 'component';
+  if (attrs.id !== undefined && attrs.id !== null && (typeof attrs.id !== 'string' || !MODULE_ID_RE.test(attrs.id))) return 'id';
+  // 认不得的权限名不算错（解析与序列化时丢掉），形状不对才算
+  if (attrs.permissions !== undefined && (!Array.isArray(attrs.permissions) || attrs.permissions.length > 16
+    || attrs.permissions.some(item => typeof item !== 'string'))) return 'permissions';
   return null;
 }
 

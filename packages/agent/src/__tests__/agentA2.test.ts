@@ -174,6 +174,12 @@ describe('会话库', () => {
     expect(sessionTitle(undefined, '字'.repeat(50))).toBe(`${'字'.repeat(40)}…`);
   });
 
+  it('标题：第一句点名了技能，用技能段后面的话，只点了技能就用技能名，不出现 <skill> 原文', () => {
+    const block = '<skill name="learning-plan" location="/x/SKILL.md">\nReferences are relative to /x.\n\n# 学习计划\n</skill>';
+    expect(sessionTitle(undefined, `${block}\n\n学 Rust`)).toBe('学 Rust');
+    expect(sessionTitle(undefined, block)).toBe('learning-plan');
+  });
+
   it('落盘的会话能列出、改名、删除；会话目录外的文件拒绝', async () => {
     const agent = await make({ session: 'new' });
     const sm = agent.session.sessionManager;

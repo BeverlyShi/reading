@@ -129,10 +129,78 @@
       "texts": "模块文字必须是文本字典（最多 64 KB）",
       "layout": "交互模块排版不受支持",
       "width": "交互模块宽度必须为 25–100",
-      "component": "交互模块的组件来源不合法"
+      "component": "交互模块的组件来源不合法",
+      "id": "模块编号只能用小写字母、数字和 -（最多 40 个字符）",
+      "permissions": "模块权限声明必须是文字列表"
     },
     "askAssistant": "让助手改",
-    "askAssistantDraft": "把这页里的「{{title}}」模块改成："
+    "askAssistantDraft": "把这页里的「{{title}}」模块改成：",
+    "call": {
+      "unknownAction": "模块调用了不存在的动作：{{action}}",
+      "notDeclared": "这个模块没有声明 {{permission}} 权限，调用不了 {{action}}",
+      "notInTopic": "这一页不在主题里，用不了主题的数据和文件",
+      "rateLimited": "调用太频繁，请稍后再试",
+      "readOnly": "只读页面里不能修改",
+      "denied": "已拒绝这个模块的请求",
+      "badPath": "页面路径不对：要写相对本主题的路径，不能带 ..",
+      "pageNotFound": "本主题里没有这一页：{{path}}",
+      "badName": "数据名只能用小写字母、数字和 -（最多 40 个字符）",
+      "badValue": "数据必须是 JSON 对象（最多 256 KB）",
+      "badStored": "本主题数据 {{name}} 已损坏，不是 JSON 对象",
+      "badFolderPath": "文件夹路径不对：要写相对本主题的路径，不能带 ..",
+      "exists": "本主题里已经有「{{path}}」了（页面名全库不能重复）",
+      "badMarkdown": "页面内容要是 Markdown 文字",
+      "brokenModule": "页面里有写坏的模块代码块（格式不对或没有闭合），没有新建",
+      "badModule": "页面里的模块「{{title}}」不对：{{reason}}。没有新建",
+      "failed": "操作失败：{{message}}",
+      "badTask": "任务说明不能为空，最多 {{max}} 字",
+      "badInput": "交给助手的输入要是 JSON（最多 64 KB）",
+      "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空"
+    },
+    "permission": {
+      "files": "这个模块想在本主题里新建页面和文件夹",
+      "data": "这个模块想读写本主题的数据",
+      "assistant": "这个模块想请助手帮它做事",
+      "detail": "「{{title}}」请求：{{action}}。允许后这个模块不再询问。",
+      "allow": "允许",
+      "deny": "不允许",
+      "allowTopic": "这个主题里的其他模块也允许，不再询问",
+      "menu": "权限",
+      "menuTitle": "这个模块的权限",
+      "name": {
+        "files": "新建页面和文件夹",
+        "data": "读写本主题的数据",
+        "assistant": "请助手做事"
+      },
+      "status": {
+        "builtin": "自带组件，自动允许",
+        "module": "已允许",
+        "topic": "本主题已允许",
+        "none": "未允许"
+      },
+      "revoke": "撤回",
+      "topicHint": "撤回的是整个主题：本主题里其他模块用到时也会重新询问",
+      "noneHint": "未允许的权限，下次用到时会询问"
+    },
+    "action": {
+      "pageOpen": "打开页面 {{path}}",
+      "dataRead": "读取本主题数据 {{name}}",
+      "dataWrite": "保存本主题数据 {{name}}",
+      "filesCreateFolder": "新建文件夹 {{path}}",
+      "filesCreatePage": "新建页面 {{path}}",
+      "assistantRun": "请助手做：{{task}}"
+    },
+    "assistant": {
+      "unavailable": "这里用不了助手：只有桌面版能请助手做事",
+      "noResult": "助手没有交回结果"
+    },
+    "dataChange": {
+      "title": "助手改了本主题的数据「{{name}}」",
+      "keys": "改了 {{keys}}",
+      "sep": "、",
+      "keep": "保留这次改动",
+      "revert": "撤销这次改动"
+    }
   },
   "outputCitations": {
     "label": "被页面引用"
@@ -387,6 +455,7 @@
     "title": "模块库",
     "components": "组件库",
     "builtin": "内置",
+    "plan": "学习计划",
     "mine": "我的",
     "search": "搜索",
     "basedOn": "基于 {{base}}",

@@ -7,7 +7,7 @@ import { openEditorsFor } from '../citeSource';
 import { MODULE_HTML_LIMIT } from '@/services/wiki/interactiveModule';
 import { useModuleLibraryStore } from '@/stores/moduleLibraryStore';
 
-vi.mock('@/stores/wikiStore', () => ({ useWikiStore: (select: (state: { root: null }) => unknown) => select({ root: null }) }));
+vi.mock('@/stores/wikiStore', () => ({ useWikiStore: (select: (state: { root: null; tree: [] }) => unknown) => select({ root: null, tree: [] }) }));
 vi.mock('../InteractiveModuleFrame', () => ({
   InteractiveModuleFrame: ({ state, onStateChange }: { state: { count?: number }; onStateChange?: (state: { count: number }) => void }) => (
     <button onClick={() => onStateChange?.({ count: (state.count ?? 0) + 1 })}>计数 {state.count ?? 0}</button>

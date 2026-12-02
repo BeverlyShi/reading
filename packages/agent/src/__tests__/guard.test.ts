@@ -108,6 +108,37 @@ describe('checkToolCall：后台会话只能新建', () => {
   });
 });
 
+describe('checkToolCall：只读任务什么都不能写', () => {
+  const readOnly: GuardOptions = { ...background, readOnly: true };
+
+  it('write / edit / bash 一律拦，新文件也不行', () => {
+    expect(checkToolCall('write', { path: 'topics/new.md', content: 'x' }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('edit', { path: 'topics/a.md' }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('bash', { command: 'ls' }, { ...readOnly, mode: 'chat', bashAllowed: true })).toMatch(/只读任务/);
+  });
+
+  it('写库的工具与动作一律拦', () => {
+    expect(checkToolCall('import_file', { items: ['https://a'], to: 'X' }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('transcribe_media', { path: 'p/a.mp3' }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('check_feeds', { action: 'mark', status: 'seen' }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('manage_feeds', { action: 'follow' }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('manage_feeds', {}, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('ask_user', { questions: [] }, readOnly)).toMatch(/只读任务/);
+    expect(checkToolCall('some_app_tool', {}, readOnly)).toMatch(/只读任务/);
+  });
+
+  it('读文件、读订阅、看地图、读网页、搜索放行；读文件照旧只限能读的目录', () => {
+    expect(checkToolCall('read', { path: 'topics/a.md' }, readOnly)).toBeNull();
+    expect(checkToolCall('grep', { pattern: 'x' }, readOnly)).toBeNull();
+    expect(checkToolCall('read', { path: '/etc/hosts' }, readOnly)).toMatch(/只能读 wiki 目录/);
+    expect(checkToolCall('check_feeds', { action: 'read', item: 'x' }, readOnly)).toBeNull();
+    expect(checkToolCall('manage_feeds', { action: 'list' }, readOnly)).toBeNull();
+    expect(checkToolCall('check_maps', { title: 'A' }, readOnly)).toBeNull();
+    expect(checkToolCall('fetch_url', { url: 'https://a' }, readOnly)).toBeNull();
+    expect(checkToolCall('web_search', { query: 'x' }, readOnly)).toBeNull();
+  });
+});
+
 describe('执行命令：设置打开后只在对话里放行，每条都问用户', () => {
   it('打开开关后对话里放行，后台照拦', () => {
     expect(checkToolCall('bash', { command: 'ls' }, { ...chat, bashAllowed: true })).toBeNull();

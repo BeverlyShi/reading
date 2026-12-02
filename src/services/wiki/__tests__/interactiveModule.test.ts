@@ -18,7 +18,7 @@ describe('主题交互模块契约', () => {
     expect(saved.doc).toEqual(doc);
     expect(docToMarkdown(doc)).toBe(serializeModuleFence(attrs));
     const editor = new Editor({ extensions: wikiMarkdownExtensions, content: saved.doc });
-    expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {}, component: null });
+    expect(editor.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {}, component: null, id: null, permissions: [] });
     editor.destroy();
   });
 
@@ -27,7 +27,7 @@ describe('主题交互模块契约', () => {
     const html = editor.getHTML();
     expect(new DOMParser().parseFromString(html, 'text/html').querySelectorAll('script')).toHaveLength(0);
     const reopened = new Editor({ extensions: wikiMarkdownExtensions, content: html });
-    expect(reopened.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {}, component: null });
+    expect(reopened.getJSON().content?.[0].attrs).toEqual({ ...attrs, format: 'html', code: '', texts: {}, component: null, id: null, permissions: [] });
     editor.destroy();
     reopened.destroy();
   });

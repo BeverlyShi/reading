@@ -4,13 +4,15 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { cn } from '@/lib/utils';
-import { BUILTIN_COMPONENTS, thumbForCode, type ComponentThumb as ThumbKind } from '@/data/moduleComponents';
+import {
+  BUILTIN_COMPONENTS, PLAN_COMPONENTS, PLAN_KEYWORDS, planModuleAttrs, thumbForCode, type ComponentThumb as ThumbKind, type PlanComponent,
+} from '@/data/moduleComponents';
 import { useModuleLibraryStore } from '@/stores/moduleLibraryStore';
 import { useAgentStore } from '@/stores/agentStore';
 import { deleteMyComponent, listMyComponents, restoreMyComponent, type StoredComponent as MyComponent } from '@/services/wiki/myComponents';
 import { ComponentThumb } from './ComponentThumb';
 
-type Source = 'builtin' | 'mine';
+type Source = 'builtin' | 'plan' | 'mine';
 
 /** 卡片：缩略图 + 名字。插入、删除、来源都在卡片上 */
 interface Card {
@@ -21,6 +23,8 @@ interface Card {
   keywords: string[];
   attrs: Record<string, unknown>;
   mine?: MyComponent;
+  /** 学习计划组：插入时才定 id（避开本页已有的） */
+  plan?: PlanComponent;
 }
 
 export function ModuleLibraryDialog() {
@@ -48,6 +52,14 @@ export function ModuleLibraryDialog() {
     keywords: [item.name.zh, item.name.en, ...item.keywords],
     attrs: { format: 'react', code: item.code(lang), title: item.name[lang], component: { id: item.id, version: item.version } },
   })), [lang]);
+  const planCards = useMemo<Card[]>(() => PLAN_COMPONENTS.map(item => ({
+    key: item.component,
+    name: item.name[lang],
+    thumb: item.thumb,
+    keywords: [item.name.zh, item.name.en, item.component, ...PLAN_KEYWORDS],
+    attrs: {},
+    plan: item,
+  })), [lang]);
   const mineCards = useMemo<Card[]>(() => mine.map(item => ({
     key: item.id,
     name: item.name,
@@ -59,12 +71,20 @@ export function ModuleLibraryDialog() {
   })), [mine]);
 
   const q = query.trim().toLowerCase();
-  const cards = (source === 'builtin' ? builtinCards : mineCards)
+  const cards = (source === 'builtin' ? builtinCards : source === 'plan' ? planCards : mineCards)
     .filter(card => !q || card.keywords.some(word => word.toLowerCase().includes(q)));
 
   const insert = (card: Card) => {
     if (!editor) return;
-    editor.chain().focus().insertContent([{ type: 'interactiveModule', attrs: card.attrs }, { type: 'paragraph' }]).run();
+    let attrs = card.attrs;
+    if (card.plan) {
+      const ids: string[] = [];
+      editor.state.doc.descendants(node => {
+        if (node.type.name === 'interactiveModule' && typeof node.attrs.id === 'string') ids.push(node.attrs.id);
+      });
+      attrs = planModuleAttrs(card.plan, lang, ids);
+    }
+    editor.chain().focus().insertContent([{ type: 'interactiveModule', attrs }, { type: 'paragraph' }]).run();
     close();
   };
 
@@ -102,6 +122,7 @@ export function ModuleLibraryDialog() {
             <Blocks className="size-3.5 text-muted-foreground" />{t('moduleLibrary.components')}
           </button>
           {navItem('builtin', t('moduleLibrary.builtin'))}
+          {navItem('plan', t('moduleLibrary.plan'))}
           {navItem('mine', t('moduleLibrary.mine'))}
         </nav>
         <div className="flex min-w-0 flex-1 flex-col">

@@ -9,7 +9,9 @@
  *     （Agent 系统重构第 1 批起 wiki 页面直接用它们写，审查批注与索引靠 app 的目录监听）；
  *  3. bash 只在对话里给（app 对话默认给，见 allowBash），在 wiki 根目录里跑（macOS 上套沙箱，见 sandbox.ts），
  *     每条命令先问用户（套了沙箱时可以选「本次对话都允许」）。powershell 一律不给；
- *  4. 后台会话（没人看着）只能做加法：没有 bash / edit，write 只能新建文件，别的工具按动作放行。
+ *  4. 后台会话（没人看着）只能做加法：没有 bash / edit，write 只能新建文件，别的工具按动作放行；
+ *  5. 只读任务（模块请助手做事，readOnly）什么都不能写：只放行读文件、读订阅、看地图、读网页、搜索这几件，
+ *     结果全靠最后输出的 JSON 交回。
  *
  * checkToolCall 是纯函数，便于单测；guardExtension 把它挂到 Pi 的 tool_call 事件上。
  */
@@ -35,6 +37,8 @@ export interface GuardOptions {
   workspace?: string;
   /** 每条命令执行前问用户；没给 = 一律不允许 */
   confirmBash?: (command: string) => Promise<boolean>;
+  /** 只读任务：只放行 READ_ONLY_TOOLS（按动作的再过一遍 BACKGROUND_ALLOWED_ACTIONS），写文件、写库一律拦 */
+  readOnly?: boolean;
 }
 
 /** Pi 自带的读文件工具 */
@@ -51,6 +55,13 @@ const BACKGROUND_ALLOWED_ACTIONS: Readonly<Record<string, readonly string[]>> = 
 
 /** 后台会话整件不给的工具：花用户钱的转写、执行命令、改已有文件 */
 const BACKGROUND_BLOCKED_TOOLS: readonly string[] = ['transcribe_media'];
+
+/** 只读任务能用的工具（白名单，没列的一律拦）：读文件四件、读订阅、看地图、读网页、搜索、加载工具 */
+export const READ_ONLY_TOOLS: readonly string[] = [
+  ...FS_READ_TOOLS, 'check_feeds', 'manage_feeds', 'check_maps', 'fetch_url', 'web_search', 'tool_search',
+];
+
+const READ_ONLY_DENIED = '这是只读任务，不能写文件、不能改资料库，也不能执行命令。需要的结果放进最后输出的 JSON 里交回。';
 
 /** `~`、`@` 前缀和相对路径都展开成绝对路径（与 Pi 自己解析路径的口径一致） */
 export function expandToAbsolute(raw: string, cwd: string): string {
@@ -108,8 +119,15 @@ export function writeTargetIssue(absolutePath: string, wikiRoot: string, workspa
 
 /** 这次调用要不要拦：要拦返回给模型看的原因，放行返回 null */
 export function checkToolCall(toolName: string, input: Record<string, unknown>, opts: GuardOptions): string | null {
-  const background = opts.mode === 'background';
+  const background = opts.mode === 'background' || Boolean(opts.readOnly);
   if (toolName === 'powershell') return '「powershell」不可用。';
+  if (opts.readOnly) {
+    if (!READ_ONLY_TOOLS.includes(toolName)) return `「${toolName}」不可用：${READ_ONLY_DENIED}`;
+    const allowed = BACKGROUND_ALLOWED_ACTIONS[toolName];
+    if (allowed && !allowed.includes(String(input.action ?? '').trim().toLowerCase())) {
+      return `「${toolName}${input.action ? ` ${String(input.action)}` : ''}」不可用：${READ_ONLY_DENIED}`;
+    }
+  }
   if (toolName === 'bash') {
     // 放行的 bash 还要逐条问用户，见 guardExtension
     if (opts.bashAllowed && !background) return null;

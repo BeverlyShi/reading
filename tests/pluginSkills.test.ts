@@ -13,7 +13,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { MODULE_ALLOWED_IMPORTS } from '@reading/core/wikiModuleSpec';
+import { MODULE_ACTION_PERMISSIONS, MODULE_ALLOWED_IMPORTS } from '@reading/core/wikiModuleSpec';
 import { checkModuleSource } from '@reading/core/tools/moduleCheck';
 import { checkModuleStyle } from '@reading/core/tools/moduleStyle';
 import { DIGEST_WORDING, WATCH_MAX } from '@reading/core/tools/digest';
@@ -44,7 +44,7 @@ describe('插件清单', () => {
 
   it('每个 skill 的 frontmatter 只用 claude.ai 认的字段，name 与目录同名、合规，description 不超 1024 字', () => {
     const names = readdirSync(SKILLS);
-    expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules']);
+    expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules', 'learning-plan']);
     for (const name of names) {
       const { meta } = splitSkill(skill(name));
       for (const key of Object.keys(meta)) {
@@ -93,13 +93,20 @@ describe('交互模块 skill ↔ 模块运行时', () => {
   it('范例代码都过得了写入前的编译检查', async () => {
     const blocks = (text: string) => [...text.matchAll(/```tsx\n([\s\S]*?)\n```/g)].map(match => match[1]);
     expect(blocks(components).length).toBeGreaterThanOrEqual(9);
-    expect(blocks(examples)).toHaveLength(3);
+    expect(blocks(examples)).toHaveLength(5);
     for (const code of [...blocks(components), ...blocks(examples)]) expect(await checkModuleSource('react', code)).toEqual([]);
   });
 
   it('范例代码都过得了样式自查（规范自己的范例必须合规）', () => {
     const blocks = (text: string) => [...text.matchAll(/```tsx\n([\s\S]*?)\n```/g)].map(match => match[1]);
     for (const code of [...blocks(components), ...blocks(examples)]) expect(checkModuleStyle(code)).toEqual([]);
+  });
+
+  it('动作表列全了 MODULE_ACTION_PERMISSIONS 的每个动作，id / permissions 与 reading-app 的写法在', () => {
+    for (const action of Object.keys(MODULE_ACTION_PERMISSIONS)) expect(body, action).toContain(`| ${action} |`);
+    expect(body).toContain('"permissions":["data"]');
+    expect(components).toContain('useTopicData(name, initial)');
+    expect(examples).toContain('useTopicData<Plan>("plan"');
   });
 
   it('提到的状态上限与 EditableText / useModuleState 写法在', () => {

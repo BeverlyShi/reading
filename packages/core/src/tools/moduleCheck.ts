@@ -15,10 +15,13 @@
 import type { Options } from 'sucrase';
 
 import {
+  MODULE_ACTION_PERMISSIONS,
   MODULE_ALLOWED_IMPORTS,
   MODULE_SOURCE_LIMIT,
   checkModuleHtml,
   moduleByteLength,
+  normalizeModulePermissions,
+  type ModulePermission,
 } from '../wikiModuleSpec.js';
 import { pick } from './lang.js';
 import type { McpUiLanguage } from './types.js';
@@ -361,4 +364,44 @@ export function formatModuleIssues(label: string, issues: readonly ModuleCheckIs
     zh: '\n改好再试；写法按「交互模块写作规范」skill 来。',
     en: '\nFix it and try again; follow the "interactive-modules" skill for how to write it.',
   });
+}
+
+// ── 调用 app 动作的自查（不阻断）──────────────────────────────────────────────
+
+/** `callApp('x'` / `readingModule.call("x"` / `window.readingModule?.call(\`x\`` 里的动作名 */
+const APP_CALL_RE = /\b(?:callApp|readingModule\s*\??\.\s*call)\s*\(\s*(['"`])([^'"`\n]+)\1/g;
+/** 读写主题共享数据的 hook */
+const TOPIC_DATA_HOOK_RE = /\buseTopicData\s*\(/;
+
+export interface ModuleAppUse {
+  /** 要用、却没在 permissions 里声明的权限（按 MODULE_PERMISSIONS 的顺序） */
+  missing: ModulePermission[];
+  /** 认不得的动作名 */
+  unknown: string[];
+  /** 用到了要权限的能力（或声明了权限），却没有 id：授权按 id 记 */
+  needsId: boolean;
+}
+
+/**
+ * 扫模块源码里调用的 app 动作与 useTopicData，对着围栏的 permissions / id 查缺什么。纯字符串扫描，
+ * 动作名写成变量的扫不到（只是提醒，不阻断）。没有要提醒的返回 null。
+ */
+export function checkModuleAppUse(source: string, attrs: { permissions?: unknown; id?: unknown }): ModuleAppUse | null {
+  const needed = new Set<ModulePermission>();
+  const unknown: string[] = [];
+  for (const m of source.matchAll(APP_CALL_RE)) {
+    const name = m[2];
+    if (!Object.prototype.hasOwnProperty.call(MODULE_ACTION_PERMISSIONS, name)) {
+      if (!unknown.includes(name)) unknown.push(name);
+      continue;
+    }
+    const permission = MODULE_ACTION_PERMISSIONS[name];
+    if (permission) needed.add(permission);
+  }
+  if (TOPIC_DATA_HOOK_RE.test(source)) needed.add('data');
+  const declared = normalizeModulePermissions(attrs.permissions);
+  const missing = normalizeModulePermissions([...needed]).filter(permission => !declared.includes(permission));
+  const hasId = typeof attrs.id === 'string' && attrs.id !== '';
+  const needsId = !hasId && (needed.size > 0 || declared.length > 0);
+  return missing.length > 0 || unknown.length > 0 || needsId ? { missing, unknown, needsId } : null;
 }

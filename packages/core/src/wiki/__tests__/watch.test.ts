@@ -99,6 +99,14 @@ describe('忽略项', () => {
       expect(isIgnoredWikiRel(rel)).toBe(false);
     }
   });
+
+  it('主题共享数据 <主题>/.data/<名>.json 照报，别的点开头路径照旧忽略', () => {
+    for (const rel of ['主题A/.data/plan.json', '主题A/.data/route-1.json']) expect(isIgnoredWikiRel(rel)).toBe(false);
+    for (const rel of ['主题A/.data', '主题A/.data/Plan.json', '主题A/.data/.plan.json.tmp', '主题A/.data/x/y.json',
+      '.data/plan.json', '.reading/.data/plan.json', '主题A/子/.data/plan.json', '主题A/.data/plan.md']) {
+      expect(isIgnoredWikiRel(rel)).toBe(true);
+    }
+  });
 });
 
 describe('startWikiWatch', () => {

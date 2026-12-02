@@ -38,6 +38,7 @@ import * as TailwindMerge from 'tailwind-merge';
 import { editableTimeline } from './editableModuleTimeline';
 import { EditableText, sandboxTexts } from './ModuleEditableText';
 import * as Utils from '@/lib/utils';
+import * as PlanKit from './modulePlanKit';
 import type { ModuleState } from '@/services/wiki/interactiveModule';
 import { MODULE_ON_DEMAND } from '@reading/core/wikiModuleSpec';
 
@@ -49,8 +50,79 @@ declare global {
       getText: (id: string, fallback: string) => string;
       setText: (id: string, text: string) => void;
       isTextEditing: () => boolean;
+      getContext: () => ModuleContext;
+      call: (action: string, params?: unknown) => Promise<unknown>;
     };
   }
+}
+
+/** 模块在哪：所在页面、所属主题（不在主题里为 null）、模块编号 */
+export interface ModuleContext {
+  page: string;
+  topic: string | null;
+  id: string | null;
+}
+
+/** 调 app 动作（如 page.open、data.read、data.write）；被拒绝或失败时 reject，错误信息可直接展示 */
+export function callApp(action: string, params?: Record<string, unknown>): Promise<unknown> {
+  return window.readingModule.call(action, params);
+}
+
+const subscribeContext = (notify: () => void) => {
+  window.addEventListener('reading:context', notify);
+  return () => window.removeEventListener('reading:context', notify);
+};
+
+export function useModuleContext(): ModuleContext {
+  return React.useSyncExternalStore(subscribeContext, () => window.readingModule.getContext());
+}
+
+const reportError = (error: unknown) => window.dispatchEvent(new ErrorEvent('error', { message: error instanceof Error ? error.message : String(error) }));
+
+/**
+ * 本主题的一份共享数据（同主题的模块跨页面共用，改了实时同步）：首次读盘，订阅变化，setValue 整体写回。
+ * 需要在模块的 permissions 里声明 data。读失败在模块上报错；写失败退回写之前的值并 reject。
+ */
+export function useTopicData<T extends Record<string, unknown>>(name: string, initial: T): [T, (next: T | ((previous: T) => T)) => Promise<void>] {
+  const initialRef = React.useRef(initial);
+  const [value, setValue] = React.useState<T>(initial);
+  const latest = React.useRef(value);
+  latest.current = value;
+  React.useEffect(() => {
+    let alive = true;
+    const apply = (next: unknown) => {
+      if (!alive) return;
+      const resolved = next && typeof next === 'object' && !Array.isArray(next) ? next as T : initialRef.current;
+      latest.current = resolved;
+      setValue(resolved);
+    };
+    const onData = (event: Event) => {
+      const detail = (event as CustomEvent<{ name: string; value: unknown }>).detail;
+      if (detail?.name === name) apply(detail.value);
+    };
+    window.addEventListener('reading:data', onData);
+    callApp('data.read', { name }).then(apply, reportError);
+    return () => {
+      alive = false;
+      window.removeEventListener('reading:data', onData);
+    };
+  }, [name]);
+  const update = React.useCallback(async (next: T | ((previous: T) => T)) => {
+    const previous = latest.current;
+    const resolved = typeof next === 'function' ? (next as (previous: T) => T)(previous) : next;
+    latest.current = resolved;
+    setValue(resolved);
+    try {
+      await callApp('data.write', { name, value: resolved });
+    } catch (error) {
+      if (latest.current === resolved) {
+        latest.current = previous;
+        setValue(previous);
+      }
+      throw error;
+    }
+  }, [name]);
+  return [value, update];
 }
 
 /** 一个模块使用一个持久化状态对象；普通 React useState 仍可用于临时 UI 状态。 */
@@ -82,6 +154,8 @@ const modules: Record<string, unknown> = {
   'tailwind-merge': TailwindMerge,
   '@/lib/utils': Utils,
   '@/lib/module-state': { useModuleState },
+  '@/lib/reading-app': { callApp, useModuleContext, useTopicData },
+  '@/components/plan': PlanKit,
   '@/components/ui/button': Button,
   '@/components/ui/card': Card,
   '@/components/ui/badge': Badge,

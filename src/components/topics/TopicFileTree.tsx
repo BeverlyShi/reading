@@ -3,6 +3,10 @@
  *
  * 浅灰托盘铺在主题白纸里；选中项是浮起的白条（与 workspaceTree 的 TREE_NODE_ACTIVE 同一材质）。
  * 展开箭头在行尾、「⋯」悬停才出；拖到文件夹上 = 挪进去（真挪磁盘文件，由外层接 relocate）。
+ * 混排与手排（2026-12）：同一层文件夹和文件不分先后，按顺序记录排（见 topicTreeModel.sortTreeLevel）。拖动时落点分三块——
+ * 文件夹行上下各四分之一是插到它前 / 后，中间一半是挪进去（放到最后）；文件行上半是插到前面、下半是后面；展开着的文件夹下沿 = 插到它里面最前面。
+ * 插入处画一条链接蓝横线；跨文件夹插入同样按位置。松手先把整层顺序交给外层记下（onOrderChange），再挪盘。
+ * 新建的页面 / 文件夹、导入完的文件放在落点文件夹的最后，「用所选新建文件夹」放在所选第一项的位置。
  * 拖放（2026-11-04 改蓝）：落点文件夹垫链接蓝 10% 浅底、图标换成打开的文件夹、名字变蓝，不描框；拖回根目录整个列表垫一层 5% 的蓝；被拖的那一行原地变淡。
  * 单击开标签，双击固定（外层决定预览标签语义）。树的数据见 topicTreeModel.ts。
  * 多选照 Finder（规则见 topicTreeSelection）：Cmd / Shift 单击只选不打开，选中的行垫链接蓝浅底，拖其中一行整组走，右键或「⋯」批量删除。
@@ -36,7 +40,8 @@ import { STATUS_LABEL, TYPE_META } from '@/components/wiki/wikiVisuals';
 import { StatusRing } from './topicVisuals';
 import { MENU_ITEM } from './TopicActionsMenu';
 import {
-  applyTreeOp, canDropAllInto, filterTopicTree, flattenTopicTree, mergeTreeImports, planTreeMoves, treeBaseName, treeParentOf, type TopicTreeNode, type TreeImportRow, type TreeOptimisticOp,
+  applyTreeOp, canDropAllInto, filterTopicTree, flattenTopicTree, mergeTreeImports, NO_TREE_ORDER, planTreeMoves, reorderTreeLevel, treeBaseName, treeLevelNames, treeParentOf,
+  type TopicTreeNode, type TopicTreeRow, type TreeImportRow, type TreeMove, type TreeOptimisticOp, type TreeOrder,
 } from './topicTreeModel';
 import { useTreeNameTip } from './TreeNameTip';
 import { NO_SELECTION, selectAll, selectOne, selectRange, stepRange, toggleOne, topLevelNodes, type TreeSelection } from './topicTreeSelection';
@@ -140,6 +145,14 @@ function leaveMotion(plan: TreeMotionPlan | null | undefined, rel: string) {
 }
 
 const isPending = (node: TopicTreeNode) => node.kind === 'book' && !!node.pending;
+
+/** 拖动的落点：放进 dir 这一层、插在 before 前面（null = 最后）；into = 落在文件夹中间（挪进去），line = 插入横线的位置 */
+interface DropSpot {
+  dir: string;
+  before: string | null;
+  into: boolean;
+  line: { top: number; left: number } | null;
+}
 const PENDING_ACTION = 'flex size-[22px] items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 
 type MenuItemLike = ComponentType<{ className?: string; variant?: 'default' | 'destructive'; onClick?: () => void; children?: ReactNode }>;
@@ -240,6 +253,10 @@ export interface TopicFileTreeProps {
   homeActive?: boolean;
   /** 树外发起、还在后台落盘的操作（页头改标题）：和树里自己的移动 / 删除一样先按结果显示 */
   pendingOps?: readonly TreeOptimisticOp[];
+  /** 手排顺序（nodes 已经按它排好）；松手后先按结果显示时，新到的行按它插进位置 */
+  order?: TreeOrder;
+  /** 某一层的顺序变了（拖动排序、新建、导入完、改名前）：整层名字按显示顺序交给外层记下 */
+  onOrderChange?: (dir: string, names: string[]) => void;
   /** 只读（迁移前的老布局或没有 wiki 根）：不出新建、拖动、「⋯」 */
   readOnly?: boolean;
   onGoHome: () => void;
@@ -268,7 +285,7 @@ export interface TopicFileTreeProps {
 }
 
 export function TopicFileTree({
-  topicDir, wikiRoot, title, status, nodes, activeRel, homeActive = false, pendingOps, readOnly = false,
+  topicDir, wikiRoot, title, status, nodes, activeRel, homeActive = false, pendingOps, order = NO_TREE_ORDER, onOrderChange, readOnly = false,
   onGoHome, onOpen, onOpenBeside, onMove, canRename, onRename, onDelete, onDeleteMany, onAsk, onNewSummary, onNewFolder, onImport, onDropFiles, onCollapse,
 }: TopicFileTreeProps) {
   const { t } = useTranslation(['topics', 'page']);
@@ -276,13 +293,15 @@ export function TopicFileTree({
   const [expanded, setExpanded] = useState<Set<string>>(() => loadExpanded(topicDir) ?? new Set());
   const [renaming, setRenaming] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
+  /** 拖动排序时插入处的横线 */
+  const [insertLine, setInsertLine] = useState<{ top: number; left: number } | null>(null);
   /** 落点：点中的文件夹、点中文件所在的文件夹、点空白处 = 根目录。「+」、右键里新建的东西和导入的文件落在这里 */
   const [focusDir, setFocusDir] = useState<string>(topicDir);
   /** 新建菜单开着时用蓝框圈出的落点（和拖入同一个样子） */
   const [menuZone, setMenuZone] = useState<string | null>(null);
   /** 右键点在空白处：菜单只有新建，落在根目录 */
   const [menuBlank, setMenuBlank] = useState(false);
-  /** 正在原地起名的新文件夹；withSel = 用所选新建 */
+  /** 正在原地起名的新文件夹；withSel = 用所选新建（起名那一行和新文件夹都放在所选第一项的位置） */
   const [creating, setCreating] = useState<{ dir: string; withSel: TopicTreeNode[] | null; error?: string } | null>(null);
   /** 刚新建的那一行：垫一下浅蓝再退成白条，告诉用户它落在哪 */
   const [freshRel, setFreshRel] = useState<string | null>(null);
@@ -315,8 +334,8 @@ export function TopicFileTree({
   const [absorb, setAbsorb] = useState<{ name: string; stack: boolean; x: number; y: number; toX: number; toY: number } | null>(null);
   useEffect(() => () => clearTimeout(planTimer.current), []);
   const treeNodes = useMemo(
-    () => [...ops, ...(pendingOps ?? [])].reduce((tree, op) => applyTreeOp(topicDir, tree, op), mergeTreeImports(topicDir, nodes, importItems)),
-    [topicDir, nodes, importItems, ops, pendingOps],
+    () => [...ops, ...(pendingOps ?? [])].reduce((tree, op) => applyTreeOp(topicDir, tree, op, order), mergeTreeImports(topicDir, nodes, importItems)),
+    [topicDir, nodes, importItems, ops, pendingOps, order],
   );
   const nodeByRel = useMemo(() => {
     const map = new Map<string, TopicTreeNode>();
@@ -511,6 +530,19 @@ export function TopicFileTree({
     }
   }, [importItems, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 导入完的文件记进落点文件夹的最后（和占位行排的位置一样），不按名字排到别处
+  const placedImports = useRef(new Set<string>());
+  useEffect(() => {
+    if (!onOrderChange) return;
+    for (const item of importItems) {
+      if (item.status !== 'done' || !item.rel || placedImports.current.has(item.id)) continue;
+      if (item.dir !== topicDir && !item.dir.startsWith(`${topicDir}/`)) continue;
+      placedImports.current.add(item.id);
+      if (treeParentOf(item.rel) !== item.dir) continue;
+      placeNew(item.dir, treeBaseName(item.rel));
+    }
+  }, [importItems, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // 刚放下的占位行可能排在看不见的地方，滚过去
   useEffect(() => {
     const dir = revealDir.current;
@@ -588,6 +620,7 @@ export function TopicFileTree({
     setCreating(null);
     expandTo(dir);
     void onNewSummary(dir, rel => {
+      placeNew(treeParentOf(rel), treeBaseName(rel));
       startMotion({ kind: 'create', arrivals: new Map([[rel, 0]]), leaveDelays: new Map() });
       setFreshRel(rel);
     });
@@ -610,9 +643,20 @@ export function TopicFileTree({
     setCreating(null);
   };
 
+  /** 一层里的行（不受搜索影响）；文件夹不在树里时为空 */
+  const levelNodes = (dir: string): TopicTreeNode[] => {
+    if (dir === topicDir) return treeNodes;
+    const folder = nodeByRel.get(dir);
+    return folder?.kind === 'folder' ? folder.children : [];
+  };
+
   /** 落点那一层已有的名字（不分大小写）：起名时就地查重 */
-  const namesIn = (dir: string) => new Set((dir === topicDir ? treeNodes : (nodeByRel.get(dir)?.kind === 'folder' ? (nodeByRel.get(dir) as Extract<TopicTreeNode, { kind: 'folder' }>).children : []))
-    .map(node => treeBaseName(node.rel).toLowerCase()));
+  const namesIn = (dir: string) => new Set(levelNodes(dir).map(node => treeBaseName(node.rel).toLowerCase()));
+
+  /** 新东西记进落点那一层：默认放最后，给了 before 就插在它前面 */
+  const placeNew = (dir: string, name: string, before: string | null = null) => {
+    onOrderChange?.(dir, reorderTreeLevel(levelNodes(dir).filter(node => treeBaseName(node.rel) !== name), [{ rel: `${dir}/${name}`, name }], before));
+  };
 
   /** 默认名：「新建文件夹」被占了就往后数「新建文件夹 2」，回车就能直接建 */
   const freeFolderName = (dir: string) => {
@@ -622,6 +666,13 @@ export function TopicFileTree({
       const name = n === 1 ? base : `${base} ${n}`;
       if (!taken.has(name.toLowerCase())) return name;
     }
+  };
+
+  /** 「用所选新建」：新文件夹占所选里排在最前的那一行的位置（只看落点这一层） */
+  const creatingAnchor = (job: { dir: string; withSel: TopicTreeNode[] | null }): string | null => {
+    if (!job.withSel?.length) return null;
+    const picked = new Set(job.withSel.map(node => node.rel));
+    return levelNodes(job.dir).find(node => picked.has(node.rel))?.rel ?? null;
   };
 
   /** 回车之后、落盘之前：失焦和卸载也会再报一次，只认第一次 */
@@ -641,6 +692,7 @@ export function TopicFileTree({
     creatingBusy.current = true;
     // 先改界面：起名那一行换成真文件夹（同一帧），落点跟过去；磁盘在后台建，失败了这一行退掉
     const planned = `${job.dir}/${name}`;
+    placeNew(job.dir, name, creatingAnchor(job));
     setCreating(null);
     startMotion({ kind: 'create', arrivals: new Map([[planned, 0]]), leaveDelays: new Map() });
     const settle = addOp({ kind: 'add', node: { kind: 'folder', rel: planned, name, children: [] } });
@@ -654,7 +706,7 @@ export function TopicFileTree({
     creatingBusy.current = false;
     settle(!!rel);
     if (!rel) { setFocusDir(job.dir); return; }
-    if (job.withSel?.length) moveWithMotion(job.withSel.filter(node => node.rel !== rel), rel);
+    if (job.withSel?.length) place(job.withSel.filter(node => node.rel !== rel), { dir: rel, before: null, into: true });
   }
 
   /** 新建菜单的前半段（「+」、文件夹行的「+」、右键共用）：一行落点说明 + 新建页面 / 文件夹 + 导入 */
@@ -749,23 +801,120 @@ export function TopicFileTree({
     onDropFiles?.(dropped, targetDir);
   }
 
+  /** 树里全部行的先后（不管展开没展开）：一组一起拖时按它保持原来的相对顺序 */
+  const treeSequence = () => new Map(flattenTopicTree(treeNodes, expanded, true).map((row, i) => [row.node.rel, i]));
+
+  /** 一层里 rel 之后（不含）第一个不在 skip 里的行；没有就是 null（最后） */
+  const nextSibling = (dir: string, rel: string | null, skip: ReadonlySet<string>): string | null => {
+    const level = levelNodes(dir);
+    const start = rel === null ? 0 : level.findIndex(node => node.rel === rel) + 1;
+    if (rel !== null && start === 0) return null;
+    return level.slice(start).find(node => !skip.has(node.rel) && !isPending(node))?.rel ?? null;
+  };
+
+  /**
+   * 拖到 dir 这一层、插在 before 前面会是什么结果：落进来的行（保持原来的相对顺序）、要真挪盘的、这一层的新顺序；
+   * 放不下（文件夹拖进自己里面）或位置没变返回 null
+   */
+  function planPlacement(picked: readonly TopicTreeNode[], dir: string, before: string | null, into: boolean) {
+    if (picked.some(node => node.kind === 'folder' && (dir === node.rel || dir.startsWith(`${node.rel}/`)))) return null;
+    const sequence = treeSequence();
+    const ordered = [...picked]
+      .filter(node => !into || treeParentOf(node.rel) !== dir)
+      .sort((a, b) => (sequence.get(a.rel) ?? 0) - (sequence.get(b.rel) ?? 0));
+    if (ordered.length === 0) return null;
+    const leaving = new Set(ordered.map(node => node.rel));
+    const anchor = before !== null && leaving.has(before) ? nextSibling(dir, before, leaving) : before;
+    const moving = ordered.filter(node => treeParentOf(node.rel) !== dir);
+    const moves = planTreeMoves(topicDir, treeNodes, moving, dir);
+    const target = new Map(moves.map(move => [move.from, move.to]));
+    const level = levelNodes(dir);
+    const names = reorderTreeLevel(level, ordered.map(node => ({ rel: node.rel, name: treeBaseName(target.get(node.rel) ?? node.rel) })), anchor);
+    const current = treeLevelNames(level);
+    if (moving.length === 0 && names.length === current.length && names.every((name, i) => name === current[i])) return null;
+    return { moving, moves, names };
+  }
+
+  /** 拖动停在某一行上：按停的高度分出落点（见文件头） */
+  function spotOnRow(event: DragEvent<HTMLElement>, row: TopicTreeRow): DropSpot {
+    const { node, depth, open } = row;
+    const el = event.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const y = event.clientY - rect.top;
+    const h = rect.height;
+    const parent = treeParentOf(node.rel);
+    const lineAt = (top: number, level: number) => ({ top, left: indentOf(level) });
+    const beforeIt: DropSpot = { dir: parent, before: node.rel, into: false, line: lineAt(el.offsetTop, depth) };
+    const afterIt = (): DropSpot => ({ dir: parent, before: nextSibling(parent, node.rel, new Set()), into: false, line: lineAt(el.offsetTop + el.offsetHeight, depth) });
+    if (node.kind === 'folder') {
+      // 量不出高度（测试环境）时当落在中间
+      if (h > 0 && y < h / 4) return beforeIt;
+      if (h > 0 && y > (h * 3) / 4) {
+        // 展开着、里面有东西：下沿就是它里面第一行的上沿
+        const first = open ? node.children.find(child => !isPending(child)) : undefined;
+        return first ? { dir: node.rel, before: first.rel, into: false, line: lineAt(el.offsetTop + el.offsetHeight, depth + 1) } : afterIt();
+      }
+      return { dir: node.rel, before: null, into: true, line: null };
+    }
+    return h > 0 && y < h / 2 ? beforeIt : afterIt();
+  }
+
+  /** 拖动经过（树里自己的行）：能放才亮落点——文件夹中间垫蓝底，插入处画横线，拖回空白处整片垫浅蓝 */
+  function overSpot(event: DragEvent, spot: DropSpot) {
+    const picked = dragging.current;
+    if (!picked) return;
+    if (spot.into && spot.dir !== topicDir && !canDropAllInto(picked, spot.dir)) return;
+    if (!planPlacement(picked, spot.dir, spot.before, spot.into)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'move';
+    // 文件夹中间垫蓝底；拖到空白处（放到根目录最后）整片垫浅蓝
+    const highlight = spot.into || !spot.line ? spot.dir : null;
+    if (dropTarget !== highlight) setDropTarget(highlight);
+    if (insertLine?.top !== spot.line?.top || insertLine?.left !== spot.line?.left) setInsertLine(spot.line);
+  }
+
+  function clearDrag() {
+    dragging.current = null;
+    setDropTarget(null);
+    setInsertLine(null);
+    setDraggingRels([]);
+  }
+
+  /** 放下一组：先把落点那一层的新顺序交给外层记下，再挪盘（同一层里换位置不用挪盘）；from = 跟手卡片收进文件夹的起点 */
+  function place(picked: readonly TopicTreeNode[], spot: Pick<DropSpot, 'dir' | 'before' | 'into'>, from?: { x: number; y: number }) {
+    if (spot.into && spot.dir !== topicDir && !canDropAllInto(picked, spot.dir)) return;
+    const plan = planPlacement(picked, spot.dir, spot.before, spot.into);
+    if (!plan) return;
+    onOrderChange?.(spot.dir, plan.names);
+    if (plan.moving.length === 0) {
+      // 只是同一层里换位置：顺序记下就生效，行滑到新位置
+      startMotion({ kind: 'move', arrivals: new Map(), leaveDelays: new Map() });
+      return;
+    }
+    moveWithMotion(plan.moving, spot.dir, from, plan.moves);
+  }
+
+  function dropAt(event: DragEvent, spot: DropSpot) {
+    event.preventDefault();
+    event.stopPropagation();
+    const picked = dragging.current;
+    clearDrag();
+    if (picked) place(picked, spot, spot.into ? { x: event.clientX - 14, y: event.clientY - 14 } : undefined);
+  }
+
   function dropOn(event: DragEvent, targetDir: string) {
     event.preventDefault();
     event.stopPropagation();
     if (canImportDrop && hasFiles(event)) { dropFiles(event, targetDir); return; }
-    const picked = dragging.current;
-    dragging.current = null;
-    setDropTarget(null);
-    setDraggingRels([]);
-    if (!picked || !canDropAllInto(picked, targetDir)) return;
-    const moving = picked.filter(node => treeParentOf(node.rel) !== targetDir);
-    moveWithMotion(moving, targetDir, { x: event.clientX - 14, y: event.clientY - 14 });
+    // 拖到空白处 = 放到主题根目录的最后
+    dropAt(event, { dir: targetDir, before: null, into: false, line: null });
   }
 
   /** 挪进文件夹：先让树变成结果的样子再落盘（拖放和「用所选新建文件夹」共用）；from = 松手处，跟手卡片从那里收进文件夹 */
-  function moveWithMotion(moving: TopicTreeNode[], targetDir: string, from?: { x: number; y: number }) {
+  function moveWithMotion(moving: TopicTreeNode[], targetDir: string, from?: { x: number; y: number }, planned?: TreeMove[]) {
     if (moving.length === 0) return;
-    const moves = planTreeMoves(topicDir, treeNodes, moving, targetDir);
+    const moves = planned ?? planTreeMoves(topicDir, treeNodes, moving, targetDir);
     const arrivals = new Map(moves.map((move, i) => [move.to, 60 + Math.min(i, 6) * 30]));
     // 文件夹本来是收起的：里面原有的东西和新来的一起展开
     const targetNode = nodeByRel.get(targetDir);
@@ -803,14 +952,35 @@ export function TopicFileTree({
       setFileOver(targetDir);
       return;
     }
-    const picked = dragging.current;
-    if (!picked) return;
-    if (!canDropAllInto(picked, targetDir)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.dataTransfer.dropEffect = 'move';
-    if (dropTarget !== targetDir) setDropTarget(targetDir);
+    overSpot(event, { dir: targetDir, before: null, into: false, line: null });
   }
+
+  /** 行上的拖动：从 Finder 拖进来的文件仍按文件夹落（文件行 = 它所在的文件夹），树里自己的行按位置落 */
+  function overRow(event: DragEvent<HTMLElement>, row: TopicTreeRow, targetDir: string) {
+    if (canImportDrop && hasFiles(event)) { overTarget(event, targetDir); return; }
+    overSpot(event, spotOnRow(event, row));
+  }
+
+  function dropOnRow(event: DragEvent<HTMLElement>, row: TopicTreeRow, targetDir: string) {
+    if (canImportDrop && hasFiles(event)) { dropOn(event, targetDir); return; }
+    dropAt(event, spotOnRow(event, row));
+  }
+
+  /** 原地起名那一行插在 rows 的第几行前面、缩进几层：落点文件夹的最后；「用所选新建」时在所选第一项那里 */
+  const creatingSlot = (() => {
+    if (!creating) return null;
+    const anchor = creatingAnchor(creating);
+    if (anchor) {
+      const at = rows.findIndex(row => row.node.rel === anchor);
+      if (at !== -1) return { at, depth: rows[at].depth };
+    }
+    if (creating.dir === topicDir) return { at: rows.length, depth: 0 };
+    const head = rows.findIndex(row => row.node.rel === creating.dir);
+    if (head === -1) return { at: rows.length, depth: 0 };
+    let at = head + 1;
+    while (at < rows.length && rows[at].node.rel.startsWith(`${creating.dir}/`)) at += 1;
+    return { at, depth: rows[head].depth + 1 };
+  })();
 
   /** 原地起名的新文件夹那一行（回车后由先挂上的真文件夹接替） */
   function renderCreating(depth: number) {
@@ -965,7 +1135,7 @@ export function TopicFileTree({
         }}
         onScroll={nameTip.hide}
         onDragOver={event => overTarget(event, topicDir)}
-        onDragLeave={event => { if (event.currentTarget === event.target) setDropTarget(null); }}
+        onDragLeave={event => { if (event.currentTarget === event.target) { setDropTarget(null); setInsertLine(null); } }}
         onDrop={event => dropOn(event, topicDir)}
         className={cn(
           'relative flex min-h-0 flex-1 flex-col gap-px overflow-y-auto rounded-lg pb-6',
@@ -982,12 +1152,8 @@ export function TopicFileTree({
         )}
         <MotionConfig reducedMotion="user">
         <AnimatePresence initial={false} mode="popLayout" custom={plan}>
-        {creating && creating.dir === topicDir && renderCreating(0)}
         {rows.map((row, i) => {
           const { node, depth, open } = row;
-          const prev = rows[i - 1]?.node;
-          // 文件夹一组、文件一组：根层从文件夹换到文件时空一点
-          const gap = depth === 0 && prev && prev.kind === 'folder' && node.kind !== 'folder' && rows[i - 1].depth === 0;
           const active = isActive(node);
           const pending = node.kind === 'book' ? node.pending : undefined;
           const selected = selection.multi && selection.rels.has(node.rel);
@@ -1007,7 +1173,6 @@ export function TopicFileTree({
               layout="position"
               // 编排进行中（新建 / 挪动 / 删除）行数一变就重新量位置：新行真正出现的那一帧，下面的行才滑得开
               layoutDependency={plan ? `${layoutTick}:${rows.length}` : layoutTick}
-              className={cn(gap && 'mt-2.5')}
               initial={arrival === undefined ? false : { opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0, transition: { duration: 0.3, ease: MOTION_EASE, delay: (arrival ?? 0) / 1000 } }}
               exit="leave"
@@ -1032,9 +1197,9 @@ export function TopicFileTree({
                   event.dataTransfer.setData('text/plain', node.rel);
                   if (picked.length > 1) setStackDragImage(event, picked[0].name);
                 }}
-                onDragEnd={() => { dragging.current = null; setDropTarget(null); setDraggingRels([]); }}
-                onDragOver={event => overTarget(event, targetDir)}
-                onDrop={event => dropOn(event, targetDir)}
+                onDragEnd={clearDrag}
+                onDragOver={event => overRow(event, row, targetDir)}
+                onDrop={event => dropOnRow(event, row, targetDir)}
                 className={cn(
                   // 文件很多时，屏幕外的行不绘制
                   'group relative flex h-7 items-center rounded-md transition-[background-color,opacity] duration-150 [contain-intrinsic-size:auto_28px] [content-visibility:auto]',
@@ -1054,7 +1219,11 @@ export function TopicFileTree({
                     initial={node.name}
                     onDone={name => {
                       setRenaming(null);
-                      if (name && name !== node.name) onRename(node, name);
+                      if (!name || name === node.name) return;
+                      // 先把这一层现在的顺序记下：改名后原地换名字，不按新名字排到别处
+                      const dir = treeParentOf(node.rel);
+                      onOrderChange?.(dir, treeLevelNames(levelNodes(dir)));
+                      onRename(node, name);
                     }}
                   />
                 ) : (
@@ -1152,12 +1321,16 @@ export function TopicFileTree({
               </div>
             </motion.div>
           );
-          // 在这个文件夹里原地起名：那一行排在它里面的最上头
-          return creating && creating.dir === node.rel && node.kind === 'folder' ? [row_, renderCreating(depth + 1)] : [row_];
+          // 原地起名的那一行插在新文件夹将来的位置
+          return creatingSlot && creatingSlot.at === i ? [renderCreating(creatingSlot.depth), row_] : [row_];
         })}
+        {creatingSlot && creatingSlot.at === rows.length && renderCreating(creatingSlot.depth)}
         </AnimatePresence>
         </MotionConfig>
         {zone && <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 rounded-md border-[1.5px] border-link bg-link/5" style={{ top: zone.top, height: zone.height }} />}
+        {insertLine && (
+          <div data-testid="tree-insert-line" aria-hidden="true" className="pointer-events-none absolute right-1 h-0.5 -translate-y-1/2 rounded-full bg-link" style={{ top: insertLine.top, left: insertLine.left }} />
+        )}
       </motion.div>
       {zoneDir === topicDir && <div aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-lg border-[1.5px] border-link bg-link/5" />}
       </ContextMenuTrigger>
