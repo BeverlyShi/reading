@@ -13,7 +13,7 @@
  * 单元按周对齐：每个单元从新的一周开始，占 ceil(预计小时 / 每周小时) 周。
  */
 import * as React from 'react';
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Circle, CircleDot, Clock, LoaderCircle } from 'lucide-react';
+import { CalendarDays, Check, ChevronLeft, ChevronRight, CircleDot, Clock, LoaderCircle } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
@@ -346,10 +346,10 @@ const STATUS_CLASS: Record<UnitStatus, string> = {
 };
 
 function StatusIcon({ status, current }: { status: UnitStatus; current?: boolean }) {
-  if (isDone(status)) return <CheckCircle2 className="size-3.5 shrink-0 text-success" />;
+  if (isDone(status)) return <Check className="size-3.5 shrink-0 text-success" />;
   if (status === 'grading') return <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
   if (current || status === 'revise') return <CircleDot className={cn('size-3.5 shrink-0', status === 'revise' ? 'text-warning' : 'text-primary')} />;
-  return <Circle className="size-3.5 shrink-0 text-muted-foreground" />;
+  return <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center"><span className="size-1.5 rounded-full bg-border" /></span>;
 }
 
 function openPage(path: string) {
@@ -389,11 +389,11 @@ export function PlanOverview() {
 
       <div className="flex flex-wrap items-center gap-1.5">
         <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-          <CalendarDays data-icon="inline-start" />
+          <CalendarDays data-icon="inline-start" className="size-3" />
           {schedule.monday ? t.startOn(t.date(parseDate(plan.startDate) ?? schedule.monday)) : t.notStarted}
         </Button>
         <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-          <Clock data-icon="inline-start" />
+          <Clock data-icon="inline-start" className="size-3" />
           {t.perWeek(Math.max(1, Number(plan.hoursPerWeek) || 1))}
         </Button>
         {end && <span className="px-1 text-meta text-muted-foreground">{t.span(schedule.totalWeeks, t.date(end))}</span>}
@@ -434,7 +434,7 @@ export function PlanOverview() {
               : <span className="shrink-0 text-meta text-muted-foreground">{t.notSplit}</span>}
           </>
         ) : (
-          <span className="flex items-center gap-1.5 text-ui"><CheckCircle2 className="size-3.5 text-success" />{t.allDone}</span>
+          <span className="flex items-center gap-1.5 text-ui"><Check className="size-3.5 text-success" />{t.allDone}</span>
         )}
       </div>
     </div>
@@ -526,8 +526,8 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
       <div className="flex items-center justify-between">
         <span className="text-ui font-semibold tabular-nums">{t.monthTitle(month.y, month.m)}</span>
         <div className="flex gap-0.5">
-          <Button variant="ghost" size="icon-sm" onClick={() => shift(-1)}><ChevronLeft /></Button>
-          <Button variant="ghost" size="icon-sm" onClick={() => shift(1)}><ChevronRight /></Button>
+          <Button variant="ghost" size="icon-sm" onClick={() => shift(-1)}><ChevronLeft className="size-3.5" /></Button>
+          <Button variant="ghost" size="icon-sm" onClick={() => shift(1)}><ChevronRight className="size-3.5" /></Button>
         </div>
       </div>
       <div className="grid grid-cols-7 gap-px text-center text-meta text-muted-foreground">
@@ -546,7 +546,7 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
                   return (
                     <span key={i} className={cn(
                       'mx-auto flex size-5 items-center justify-center rounded-full',
-                      !inMonth && 'text-muted-foreground/50',
+                      !inMonth && 'text-fg-5',
                       isoOf(day) === todayIso && 'bg-primary text-primary-foreground',
                     )}>{day.getDate()}</span>
                   );
@@ -582,7 +582,7 @@ export function UnitGoals({ unit: unitId }: { unit: string }) {
     <ul className="flex flex-col gap-1.5 py-2">
       {(unit.goals ?? []).map(goal => (
         <li key={goal.id} className="flex items-start gap-2">
-          <Circle className="mt-1 size-3 shrink-0 text-muted-foreground" />
+          <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground" />
           <span className="flex flex-col">
             <span className="text-ui">{goal.text}</span>
             {goal.check && <span className="text-meta text-muted-foreground">{goal.check}</span>}
@@ -677,7 +677,7 @@ export function UnitDeliverable({ unit: unitId }: { unit: string }) {
 
       {status === 'manual' && (
         <div className="flex items-center gap-2 rounded-lg bg-success/10 px-3 py-2 text-ui text-success">
-          <CheckCircle2 className="size-3.5" />
+          <Check className="size-3.5" />
           <span className="flex-1">{t.manualNote}</span>
           <Button variant="ghost" size="sm" onClick={undoManual}>{t.undoManual}</Button>
         </div>
@@ -685,7 +685,7 @@ export function UnitDeliverable({ unit: unitId }: { unit: string }) {
 
       {status !== 'manual' && result?.verdict === 'pass' && (
         <div className="flex flex-col gap-1 rounded-lg bg-success/10 px-3 py-2">
-          <span className="flex items-center gap-1.5 text-ui font-semibold text-success"><CheckCircle2 className="size-3.5" />{t.status.passed}</span>
+          <span className="flex items-center gap-1.5 text-ui font-semibold text-success"><Check className="size-3.5" />{t.status.passed}</span>
           <span className="text-ui">{result.summary ?? t.passedNote}</span>
         </div>
       )}

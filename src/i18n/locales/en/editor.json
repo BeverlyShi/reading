@@ -176,6 +176,13 @@
     "assistant": {
       "unavailable": "The assistant isn't available here: only the desktop app can ask the assistant to do things",
       "noResult": "The assistant didn't return a result"
+    },
+    "dataChange": {
+      "title": "The assistant changed this topic's data \"{{name}}\"",
+      "keys": "changed {{keys}}",
+      "sep": ", ",
+      "keep": "Keep this change",
+      "revert": "Undo this change"
     }
   },
   "outputCitations": {

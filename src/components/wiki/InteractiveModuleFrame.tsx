@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import {
@@ -7,7 +7,11 @@ import {
 import { isModuleState, isModuleTexts, type ModulePermission, type ModuleState, type ModuleTexts, type ModuleFormat } from '@/services/wiki/interactiveModule';
 import { createModuleCaller, type ModuleCallContext, type ModulePermissionRequest } from '@/services/wiki/moduleActions';
 import { hasModuleGrant, moduleGrantKey } from '@/services/wiki/modulePermissions';
-import { subscribeTopicData } from '@/services/wiki/topicData';
+import { Check, Sparkles, X } from '@/components/ui/icons';
+import { cn } from '@/lib/utils';
+import {
+  getTopicDataChanges, keepTopicDataChange, revertTopicDataChange, subscribeTopicData, subscribeTopicDataChanges, type TopicDataChange,
+} from '@/services/wiki/topicData';
 import { useWikiStore } from '@/stores/wikiStore';
 import { createModuleRuntime, MODULE_CHANNEL } from './interactiveModuleRuntime';
 
@@ -17,6 +21,51 @@ const NOOP = () => {};
 /** iframe 高度的上下限：上限只防失控（学习路线这类长模块要放得下） */
 const MIN_HEIGHT = 80;
 const MAX_HEIGHT = 8000;
+
+/**
+ * 改动批注卡归谁显示：同一页里几个模块用同一份数据时，只在最先用到它的那个模块上方出一张。
+ * 键 = 根 + 页面 + 数据名，值 = 那个模块的占位符号。
+ */
+const changeCardOwners = new Map<string, symbol>();
+
+const ICON_BTN = 'inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors outline-hidden focus-visible:ring-2 focus-visible:ring-[var(--review-line)] disabled:opacity-40';
+
+/** 助手直接改了这份共享数据：一句说明 + 整张保留 / 撤销 */
+function TopicDataChangeCard({ change }: { change: TopicDataChange }) {
+  const { t } = useTranslation('editor');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const revert = () => {
+    setBusy(true);
+    setFailed('');
+    revertTopicDataChange(change).catch((cause: unknown) => {
+      setFailed(cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
+    });
+  };
+  return (
+    <div role="status" className="mb-1.5 rounded-lg border border-[var(--review-line)] bg-review-soft px-3 py-1.5">
+      <div className="-mr-1.5 flex items-center gap-2">
+        <Sparkles aria-hidden="true" className="size-3 shrink-0 text-review" />
+        <span className="min-w-0 flex-1 truncate text-meta text-fg-2">
+          {t('module.dataChange.title', { name: change.name })}
+          {change.keys.length > 0 && <span className="text-muted-foreground"> · {t('module.dataChange.keys', { keys: change.keys.slice(0, 4).join(t('module.dataChange.sep')) })}</span>}
+        </span>
+        <button type="button" disabled={busy} onClick={() => keepTopicDataChange(change)}
+          aria-label={t('module.dataChange.keep')} title={t('module.dataChange.keep')}
+          className={cn(ICON_BTN, 'text-fg-2 hover:bg-background hover:text-foreground')}>
+          <Check className="size-3.5" />
+        </button>
+        <button type="button" disabled={busy} onClick={revert}
+          aria-label={t('module.dataChange.revert')} title={t('module.dataChange.revert')}
+          className={cn(ICON_BTN, 'hover:bg-background hover:text-foreground')}>
+          <X className="size-3.5" />
+        </button>
+      </div>
+      {failed && <p role="alert" className="text-meta text-destructive">{failed}</p>}
+    </div>
+  );
+}
 
 interface PendingAsk extends ModulePermissionRequest {
   resolve: (allowed: boolean) => void;
@@ -66,6 +115,10 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
+  // 这个模块读写过的共享数据名：外部改了其中一份，在它上方出批注卡
+  const [usedData, setUsedData] = useState<readonly string[]>([]);
+  const owner = useRef(Symbol('module'));
+  const dataChanges = useSyncExternalStore(subscribeTopicDataChanges, getTopicDataChanges);
 
   useEffect(() => {
     const element = frame.current;
@@ -116,8 +169,18 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
           root: now.root, page: now.page, topic: now.topic, id: now.moduleId, title: now.title,
           permissions: now.permissions, readOnly: now.readOnly, openPage: rel => current.current.onOpenPage(rel),
         };
-        void caller.current!(ctx, message.action, message.params).then(
-          value => reply({ ok: true, value: value ?? null }),
+        const action = message.action;
+        const params = message.params as { name?: unknown } | null;
+        void caller.current!(ctx, action, message.params).then(
+          value => {
+            if ((action === 'data.read' || action === 'data.write') && typeof params?.name === 'string') {
+              const name = params.name;
+              const claim = `${now.root}\n${now.page}\n${name}`;
+              if (!changeCardOwners.has(claim)) changeCardOwners.set(claim, owner.current);
+              setUsedData(list => (list.includes(name) ? list : [...list, name]));
+            }
+            reply({ ok: true, value: value ?? null });
+          },
           (cause: unknown) => reply({ ok: false, error: cause instanceof Error ? cause.message : String(cause) }),
         );
       } else if (message.type === 'height' && typeof message.value === 'number' && Number.isFinite(message.value)) {
@@ -195,6 +258,13 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
     });
   }, [root, topic, wantsData]);
 
+  // 卸载时让出批注卡
+  useEffect(() => () => {
+    for (const [key, value] of changeCardOwners) if (value === owner.current) changeCardOwners.delete(key);
+  }, []);
+  const cards = dataChanges.filter(change => change.root === root && change.topic === topic && usedData.includes(change.name)
+    && changeCardOwners.get(`${root}\n${page}\n${change.name}`) === owner.current);
+
   const ask = asks[0];
   // 关闭动画期间还显示刚答完的那一条，不闪成空框
   const lastAsk = useRef<PendingAsk | null>(null);
@@ -209,6 +279,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
 
   return (
     <div className="relative">
+      {cards.map(change => <TopicDataChangeCard key={change.name} change={change} />)}
       {loading && <div className="px-3 py-2 text-meta text-muted-foreground" role="status">{t('module.loading')}</div>}
       {error && <div className="flex items-start gap-2 px-3 py-2 text-meta text-destructive" role="alert">
         <span className="min-w-0 flex-1 break-words">{error}</span>

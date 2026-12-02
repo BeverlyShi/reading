@@ -36,7 +36,10 @@ vi.mock('@/services/wiki/wikiService', () => ({
   }),
 }));
 
-const { __resetTopicData, readTopicData, reloadTopicDataFile, subscribeTopicData, updateTopicData, writeTopicData } = await import('../topicData');
+const {
+  __resetTopicData, getTopicDataChanges, keepTopicDataChange, readTopicData, reloadTopicDataFile, revertTopicDataChange,
+  subscribeTopicData, updateTopicData, writeTopicData,
+} = await import('../topicData');
 const { ensureDir, writeFile } = await import('@/services/wiki/wikiService');
 
 beforeEach(() => {
@@ -168,5 +171,51 @@ describe('广播', () => {
     await reloadTopicDataFile('/r', 'AI/笔记.md');
     warn.mockRestore();
     expect(seen).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('外部改动批注', () => {
+  const REL = 'AI/.data/plan.json';
+  const put = (value: unknown) => disk.files.set(REL, `${JSON.stringify(value, null, 2)}\n`);
+
+  it('自己写的回声不算；app 读过之后文件被外部改了，记一条改动（改前、改后、改了哪些键）', async () => {
+    await writeTopicData('/r', 'AI', 'plan', { hoursPerWeek: 6, units: [] });
+    await reloadTopicDataFile('/r', REL);
+    expect(getTopicDataChanges()).toEqual([]);
+
+    put({ hoursPerWeek: 6, units: [{ id: 'u1' }], startDate: '2026-12-07' });
+    await reloadTopicDataFile('/r', REL);
+    expect(getTopicDataChanges()).toEqual([expect.objectContaining({
+      topic: 'AI', name: 'plan', before: { hoursPerWeek: 6, units: [] }, keys: ['units', 'startDate'],
+    })]);
+
+    // 又改了一次：改前那份留最早的
+    put({ hoursPerWeek: 4, units: [{ id: 'u1' }], startDate: '2026-12-07' });
+    await reloadTopicDataFile('/r', REL);
+    const changes = getTopicDataChanges();
+    expect(changes).toHaveLength(1);
+    expect(changes[0].before).toEqual({ hoursPerWeek: 6, units: [] });
+    expect(changes[0].keys).toEqual(['hoursPerWeek', 'units', 'startDate']);
+
+    keepTopicDataChange(changes[0]);
+    expect(getTopicDataChanges()).toEqual([]);
+  });
+
+  it('app 没读过的数据被改了不出卡（不知道改前是什么）', async () => {
+    put({ a: 1 });
+    await reloadTopicDataFile('/r', REL);
+    expect(getTopicDataChanges()).toEqual([]);
+  });
+
+  it('撤销把改前那份写回去，写回的回声不再记改动', async () => {
+    put({ a: 1 });
+    await readTopicData('/r', 'AI', 'plan');
+    put({ a: 2 });
+    await reloadTopicDataFile('/r', REL);
+    await revertTopicDataChange(getTopicDataChanges()[0]);
+    expect(JSON.parse(disk.files.get(REL)!)).toEqual({ a: 1 });
+    expect(getTopicDataChanges()).toEqual([]);
+    await reloadTopicDataFile('/r', REL);
+    expect(getTopicDataChanges()).toEqual([]);
   });
 });

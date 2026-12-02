@@ -176,6 +176,13 @@
     "assistant": {
       "unavailable": "这里用不了助手：只有桌面版能请助手做事",
       "noResult": "助手没有交回结果"
+    },
+    "dataChange": {
+      "title": "助手改了本主题的数据「{{name}}」",
+      "keys": "改了 {{keys}}",
+      "sep": "、",
+      "keep": "保留这次改动",
+      "revert": "撤销这次改动"
     }
   },
   "outputCitations": {

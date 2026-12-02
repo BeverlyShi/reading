@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InteractiveModuleFrame } from '../InteractiveModuleFrame';
 import { createModuleRuntime, MODULE_CHANNEL } from '../interactiveModuleRuntime';
 import { __resetModulePermissions } from '@/services/wiki/modulePermissions';
-import { __resetTopicData, writeTopicData } from '@/services/wiki/topicData';
+import { __resetTopicData, reloadTopicDataFile, writeTopicData } from '@/services/wiki/topicData';
 import { useWikiStore } from '@/stores/wikiStore';
 
 vi.mock('../interactiveModuleRuntime', () => ({
@@ -200,6 +200,42 @@ describe('模块消息与生命周期', () => {
     call(2);
     await waitFor(() => expect(result(2)).toMatchObject({ ok: false, error: '已拒绝这个模块的请求' }));
     expect(screen.queryByRole('button', { name: '允许' })).toBeNull();
+    view.unmount();
+    useWikiStore.setState({ root: null });
+  });
+
+  it('助手直接改了模块用过的共享数据：同页只在先用到它的模块上方出批注卡，保留后消失、撤销写回改前', async () => {
+    useWikiStore.setState({ root: '/r' });
+    disk.set('AI/.data/plan.json', '{"hoursPerWeek":6}');
+    const view = render(<>
+      <InteractiveModuleFrame html="" title="总览" state={{}} page="AI/指南.md" topic="AI" moduleId="overview" permissions={['data']} />
+      <InteractiveModuleFrame html="" title="单元" state={{}} page="AI/指南.md" topic="AI" moduleId="units" permissions={['data']} />
+    </>);
+    const frames = ['总览', '单元'].map(title => screen.getByTitle(title) as HTMLIFrameElement);
+    const tokens = vi.mocked(createModuleRuntime).mock.calls.map(c => c[1]);
+    const read = (i: number, callId: number) => act(() => {
+      window.dispatchEvent(new MessageEvent('message', { source: frames[i].contentWindow, data: { channel: MODULE_CHANNEL, token: tokens[i], type: 'call', callId, action: 'data.read', params: { name: 'plan' } } }));
+    });
+    read(0, 1);
+    fireEvent.click(await screen.findByRole('button', { name: '允许' }));
+    read(1, 1);
+    fireEvent.click(await screen.findByRole('button', { name: '允许' }));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+
+    disk.set('AI/.data/plan.json', '{"hoursPerWeek":4}');
+    await act(() => reloadTopicDataFile('/r', 'AI/.data/plan.json'));
+    expect(screen.getAllByText(/助手改了本主题的数据「plan」/)).toHaveLength(1);
+    expect(screen.getByText(/改了 hoursPerWeek/)).toBeInTheDocument();
+
+    // 确认框在 jsdom 里收不完（没有动画结束事件），背后的内容被标成 aria-hidden，按标签找
+    fireEvent.click(screen.getByLabelText('撤销这次改动'));
+    await waitFor(() => expect(screen.queryByText(/助手改了本主题的数据/)).toBeNull());
+    expect(JSON.parse(disk.get('AI/.data/plan.json')!)).toEqual({ hoursPerWeek: 6 });
+
+    disk.set('AI/.data/plan.json', '{"hoursPerWeek":5}');
+    await act(() => reloadTopicDataFile('/r', 'AI/.data/plan.json'));
+    fireEvent.click(screen.getByLabelText('保留这次改动'));
+    expect(screen.queryByText(/助手改了本主题的数据/)).toBeNull();
     view.unmount();
     useWikiStore.setState({ root: null });
   });
