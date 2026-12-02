@@ -198,6 +198,50 @@ describe('迁移老计划', () => {
     expect(disk.files.get('AI/Agent Infra 学习/Agent Infra 学习指南.md')).toContain('[[AI/Agent Infra 学习/01 推理/01 推理]]');
   });
 
+  it('学习指南在主题的子文件夹里：计划文件夹建在那一层，只挪指南和单元，不把那一层整个挪走', async () => {
+    const plan = {
+      startDate: '2026-12-07', hoursPerWeek: 8,
+      units: [
+        { id: 'u1', title: 'Runtime', hours: 8, page: 'agent学习/01 Runtime/01 Runtime.md' },
+        { id: 'u2', title: 'Harness', hours: 8, page: 'agent学习/02 Harness/02 Harness.md' },
+        { id: 'u3', title: '还没拆', hours: 8 },
+      ],
+    };
+    disk.files.set('学习/agent学习/Agent Infra 学习指南.md', `${fence('overview', 'PlanOverview')}\n`);
+    disk.files.set('学习/agent学习/01 Runtime/01 Runtime.md', `${fence('goals', 'UnitGoals')}\n`);
+    disk.files.set('学习/agent学习/02 Harness/02 Harness.md', `${fence('goals', 'UnitGoals')}\n`);
+    disk.files.set('学习/agent学习/沙箱设计.md', '用户自己的笔记');
+    disk.files.set('学习/agent学习/agent catch up/a.md', '用户自己的文件夹');
+    disk.files.set('学习/关于画布.md', '主题根的笔记');
+    disk.files.set('学习/.data/plan.json', `${JSON.stringify(plan, null, 2)}\n`);
+
+    const result = await migrateLegacyPlan(ROOT, '学习', ctx());
+    expect(result).toEqual({ topic: '学习', folder: 'agent学习/Agent Infra 学习', id: 'agent-infra' });
+    expect([...disk.files.keys()].filter(rel => rel.endsWith('.md')).sort()).toEqual([
+      '学习/agent学习/Agent Infra 学习/01 Runtime/01 Runtime.md',
+      '学习/agent学习/Agent Infra 学习/02 Harness/02 Harness.md',
+      '学习/agent学习/Agent Infra 学习/Agent Infra 学习指南.md',
+      '学习/agent学习/agent catch up/a.md',
+      '学习/agent学习/沙箱设计.md',
+      '学习/关于画布.md',
+    ]);
+    expect(json('学习/.data/plan-agent-infra.json').units.map((u: { page?: string }) => u.page))
+      .toEqual(['01 Runtime/01 Runtime.md', '02 Harness/02 Harness.md', undefined]);
+  });
+
+  it('找不到学习指南、单元在子文件夹里：计划文件夹建在单元的上一层', async () => {
+    disk.files.set('学习/agent学习/01 Runtime/01 Runtime.md', 'x');
+    disk.files.set('学习/agent学习/02 Harness/02 Harness.md', 'x');
+    disk.files.set('学习/agent学习/沙箱设计.md', '用户自己的笔记');
+    disk.files.set('学习/.data/plan.json', JSON.stringify({ units: [
+      { id: 'u1', page: 'agent学习/01 Runtime/01 Runtime.md' }, { id: 'u2', page: 'agent学习/02 Harness/02 Harness.md' },
+    ] }));
+    const result = await migrateLegacyPlan(ROOT, '学习', ctx());
+    expect(result?.folder).toBe('agent学习/学习计划');
+    expect(disk.files.has('学习/agent学习/沙箱设计.md')).toBe(true);
+    expect(disk.files.has('学习/agent学习/学习计划/01 Runtime/01 Runtime.md')).toBe(true);
+  });
+
   it('只迁一次：再迁什么都不做；同时触发两次也只迁一份', async () => {
     seedLegacy();
     const [a, b] = await Promise.all([migrateLegacyPlan(ROOT, 'AI', ctx()), migrateLegacyPlan(ROOT, 'AI', ctx())]);

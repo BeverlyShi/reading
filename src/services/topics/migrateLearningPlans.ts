@@ -97,9 +97,10 @@ async function exists(root: string, rels: string[]): Promise<boolean[]> {
 async function findGuide(root: string, topic: string, tree: readonly WikiEntry[]): Promise<string | null> {
   const prefix = `${topic}/`;
   const pages = tree
-    .filter(entry => !entry.isDir && entry.relPath.startsWith(prefix) && !entry.relPath.slice(prefix.length).includes('/') && /\.md$/i.test(entry.relPath))
+    .filter(entry => !entry.isDir && entry.relPath.startsWith(prefix) && /\.md$/i.test(entry.relPath))
     .map(entry => entry.relPath)
-    .sort();
+    // 学习指南可能不在主题根（比如主题「学习」下的「agent学习/xx 学习指南.md」）：浅的优先，同层按名字
+    .sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b));
   for (const rel of pages) {
     try {
       if (hasPlanGuideModule(await readFile(root, rel))) return rel;
@@ -110,13 +111,44 @@ async function findGuide(root: string, topic: string, tree: readonly WikiEntry[]
   return null;
 }
 
-/** 主题根里没被占用的文件夹名：名字、名字 2、名字 3…（不分大小写） */
-function freeFolderName(topic: string, name: string, tree: readonly WikiEntry[]): string {
+/** home（相对主题，'' 是主题根）里没被占用的文件夹名：名字、名字 2、名字 3…（不分大小写） */
+function freeFolderName(topic: string, home: string, name: string, tree: readonly WikiEntry[]): string {
   const taken = new Set(tree.map(entry => entry.relPath.toLowerCase()));
+  const base = home ? `${topic}/${home}` : topic;
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? name : `${name} ${n}`;
-    if (!taken.has(`${topic}/${candidate}`.toLowerCase())) return candidate;
+    if (!taken.has(`${base}/${candidate}`.toLowerCase())) return candidate;
   }
+}
+
+const dirOf = (rel: string) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+
+/**
+ * 计划原来所在的那一层（相对主题）：有学习指南就是指南所在的文件夹；没有就取各单元页「单元文件夹的上一层」的公共前缀。
+ * 计划文件夹建在这一层里，只挪这一层下的指南与单元文件夹——不会把这一层本身（连同用户别的笔记）整个挪走。
+ */
+export function planHome(topic: string, guide: string | null, pages: readonly string[]): string {
+  if (guide) return dirOf(guide.slice(topic.length + 1));
+  const parents = pages.map(page => {
+    const dir = dirOf(cleanPage(page));
+    return dir.includes('/') || dir ? dirOf(dir) : '';
+  });
+  if (parents.length === 0) return '';
+  let common = parents[0].split('/').filter(Boolean);
+  for (const parent of parents.slice(1)) {
+    const segs = parent.split('/').filter(Boolean);
+    let i = 0;
+    while (i < common.length && i < segs.length && common[i] === segs[i]) i++;
+    common = common.slice(0, i);
+  }
+  return common.join('/');
+}
+
+/** 相对主题的单元页 → 相对 home；不在 home 下的返回 null */
+function relToHome(page: string, home: string): string | null {
+  const clean = cleanPage(page);
+  if (!home) return clean;
+  return clean.startsWith(`${home}/`) ? clean.slice(home.length + 1) : null;
 }
 
 /** 老数据挪去的 .bak 位置：已有就 .bak2、.bak3… */
@@ -179,20 +211,25 @@ async function migrateOne(root: string, topic: string, ctx: PlanMigrationContext
   const guide = await findGuide(root, topic, tree);
   let entry = plans.find(plan => plan.migrating) ?? null;
   if (!entry) {
-    const folder = freeFolderName(topic, planNameFromGuide(guide ? baseName(guide).replace(/\.md$/i, '') : null), tree);
+    const legacyPages = unitsOf(legacyPlan).flatMap(unit => (typeof unit.page === 'string' && cleanPage(unit.page) ? [unit.page] : []));
+    const home = planHome(topic, guide, legacyPages);
+    const name = freeFolderName(topic, home, planNameFromGuide(guide ? baseName(guide).replace(/\.md$/i, '') : null), tree);
+    const folder = home ? `${home}/${name}` : name;
     const taken = new Set(plans.map(plan => plan.id));
-    let id = planIdFor(folder, taken);
+    let id = planIdFor(name, taken);
     // 登记表外还留着同名数据（删掉的计划）：也算占用
     while (true) {
       const names = planDataNames(id);
       const used = await exists(root, [topicDataRel(topic, names.plan)!, topicDataRel(topic, names.progress)!]);
       if (!used.some(Boolean)) break;
       taken.add(id);
-      id = planIdFor(folder, taken);
+      id = planIdFor(name, taken);
     }
     entry = { id, folder, migrating: true };
   }
   const folderRel = `${topic}/${entry.folder}`;
+  const home = dirOf(entry.folder);
+  const homeRel = home ? `${topic}/${home}` : topic;
   if (!known.has(folderRel.toLowerCase())) {
     const at = folderRel.lastIndexOf('/');
     await makeFolder(root, folderRel.slice(0, at), folderRel.slice(at + 1), { exact: true }, { tree });
@@ -204,7 +241,7 @@ async function migrateOne(root: string, topic: string, ctx: PlanMigrationContext
     ...legacyPlan,
     ...(Array.isArray(legacyPlan.units)
       ? { units: legacyPlan.units.map(unit => (unit && typeof unit === 'object' && !Array.isArray(unit) && typeof (unit as { page?: unknown }).page === 'string'
-        ? { ...unit, page: cleanPage((unit as { page: string }).page) } : unit)) }
+        ? { ...unit, page: relToHome((unit as { page: string }).page, home) ?? cleanPage((unit as { page: string }).page) } : unit)) }
       : {}),
   };
   const [hasNewPlan, hasNewProgress] = await exists(root, [topicDataRel(topic, names.plan)!, topicDataRel(topic, names.progress)!]);
@@ -222,13 +259,16 @@ async function migrateOne(root: string, topic: string, ctx: PlanMigrationContext
   const add = (rel: string, folder: boolean) => {
     const item = byLower.get(rel.toLowerCase());
     if (!item || item.isDir !== folder || seen.has(item.relPath.toLowerCase())) return;
+    // 绝不挪计划文件夹的上层（那会把用户别的笔记一起带走）
+    if (folderRel.toLowerCase().startsWith(`${item.relPath.toLowerCase()}/`)) return;
     seen.add(item.relPath.toLowerCase());
     moves.push({ kind: folder ? 'folder' : 'page', rel: item.relPath });
   };
   if (guide) add(guide, false);
   for (const unit of unitsOf(plan)) {
+    // plan 里的 page 已经是相对 home 的；不在 home 下的单元不挪
     const top = typeof unit.page === 'string' ? topEntryOf(unit.page) : null;
-    if (top) add(`${topic}/${top.name}`, top.folder);
+    if (top) add(`${homeRel}/${top.name}`, top.folder);
   }
   if (moves.length > 0) {
     const { results } = await moveEntries(root, ctx.index, moves, folderRel, { tree });
