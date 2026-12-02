@@ -199,7 +199,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
 
   // Close translation bubble on every page navigation.
   // Root cause: epubjs never emits a "selection cleared" event, and none of the
-  // navigation paths (arrows, click zones) call closeBubble themselves.
+  // navigation paths (edge buttons, arrow keys) call closeBubble themselves.
   // location.cfi changes on every relocated event, making it the single reliable
   // signal that the reader has moved to a different position.
   useEffect(() => {

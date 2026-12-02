@@ -62,6 +62,7 @@
   "tabs": {
     "collapseTree": "收起目录",
     "collapseTreeShortcut": "收起目录（⌘\\）",
+    "resizeTreeHint": "拖动调整宽度，点击收起（⌘\\）",
     "expandTree": "展开目录",
     "expandTreeShortcut": "展开目录（⌘\\）",
     "backToTopicHome": "回到主题首页",

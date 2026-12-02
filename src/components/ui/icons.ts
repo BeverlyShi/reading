@@ -74,6 +74,7 @@ export {
   Lock, //              只读
   ShieldCheck, //       模块权限（允许读写数据、请助手做事）
   CircleDot, //         状态筛选、实况照片
+  CircleHelp, //        助手在向你提问
   Clock, //             时间、最近
   AlarmClock, //        定时
   CalendarDays, //      日期

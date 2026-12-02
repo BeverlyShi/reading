@@ -17,5 +17,6 @@
   "collapseSidebar": "Collapse sidebar",
   "expandSidebarShortcut": "Expand sidebar (⌘B)",
   "collapseSidebarShortcut": "Collapse sidebar (⌘B)",
+  "resizeSidebarHint": "Drag to resize, click to collapse (⌘B)",
   "language": "Language"
 }

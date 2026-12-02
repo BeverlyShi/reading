@@ -22,7 +22,9 @@
  * 展开时这一行右端是收起按钮（与红绿灯同一条中线）；折叠时按钮挪到红绿灯正下方、当窄栏第一格。
  * 尺寸照原型（主题首页文件排版 · Main.dc.html）：每一行 32 高、行与行间距 4（步距 36），展开和折叠都一样；
  * 第一项顶边离红绿灯中线 20（48 的顶行 + 4）。折叠态每项是 32px 方块。图标一律 14、字 13（design-spec §3「侧栏一级项」）。
- * 侧栏与内容之间不画竖线，靠底色分开；那条缝上是 shadcn 的 SidebarRail，悬停出一条细线、点一下收起 / 展开。
+ * 侧栏与内容之间不画竖线，靠底色分开；那条缝上是 shadcn 的 SidebarRail，悬停出一条细线。
+ * 2026-12-02 起这条缝能拖（usePanelResize，照已验收原型「侧边栏拖拽原型」）：展开宽 200–236，最宽就是原来的 236（用户定的，不许更宽），
+ * 往窄拖过 140（200 与窄栏 80 的中点）吸附成窄栏，从窄栏往右拖回来重新展开；点一下照旧收起 / 展开，双击回 236。宽度记在本机。
  * 主题工作区左边文件树的收起照同一套样子（方形面板按钮 + 边缘细线，见 WikiPageShell）。
  * Windows 有原生标题栏，没有灯，这一行只放收起按钮。
  *
@@ -30,6 +32,7 @@
  * 两种形态同时挂在 DOM 里读屏会念两遍。
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { clampPanelWidth, usePanelResize } from '@/hooks/usePanelResize';
 import { Globe, Hash, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, Plus, Rss, Settings, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
@@ -52,8 +55,25 @@ export type TabKey = 'home' | 'questions' | 'feeds';
 /** 折叠态窄栏：红绿灯（x≈10–70）左右各留 10，灯的中线与图标列的中轴重合；比 shadcn 默认的 3rem 宽 */
 export const SIDEBAR_WIDTH_ICON = '5rem';
 
-/** 展开态宽度，照原型 .sb */
-export const SIDEBAR_WIDTH = '236px';
+/** 展开态宽度：默认也是最宽（照原型 .sb），拖窄最多到 200，再窄就吸附成窄栏 */
+export const SIDEBAR_MAX_WIDTH = 236;
+export const SIDEBAR_MIN_WIDTH = 200;
+/** 窄栏宽（= SIDEBAR_WIDTH_ICON），拖拽算吸附点用 */
+const SIDEBAR_RAIL_WIDTH = 80;
+
+// 宽度是单机偏好：落 localStorage，读不到或越界就回到默认
+const SIDEBAR_WIDTH_KEY = 'wenji.sidebar.width';
+export function readSidebarWidth(): number {
+  try {
+    const value = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return value > 0 ? clampPanelWidth(value, SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH) : SIDEBAR_MAX_WIDTH;
+  } catch {
+    return SIDEBAR_MAX_WIDTH;
+  }
+}
+export function writeSidebarWidth(width: number) {
+  try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(width)); } catch { /* 存不下就只记这一程 */ }
+}
 
 /** 折叠态把一级项收成 32px 方块，靠左右内边距把它摆到窄栏正中（(80-32)/2 = 24px） */
 const ICON_INSET = 'group-data-[collapsible=icon]:px-6';
@@ -75,9 +95,13 @@ const PIP = 'pointer-events-none absolute top-[7px] right-[7px] ring-2 ring-side
 type DropHint = { rel: string; after: boolean } | 'zone' | null;
 
 export function AppSidebar({
+  width = SIDEBAR_MAX_WIDTH, onWidthChange,
   activeTab, topicsHomeActive = false, triageActive = false, currentRel = null,
   onOpenOverview, onOpenFeeds, onOpenTopicsHome, onOpenTopic, onOpenTriage, onNewTopic, onOpenSettings,
 }: {
+  /** 展开宽（px）；拖分界线改它 */
+  width?: number;
+  onWidthChange?: (width: number) => void;
   /** 当前属于哪个一级项（详情页按栈里最近的 tab 算） */
   activeTab: TabKey;
   /** 正停在主题首页本身 */
@@ -97,8 +121,21 @@ export function AppSidebar({
   onOpenSettings: () => void;
 }) {
   const { t } = useTranslation(['sidebar', 'common']);
-  const { state, toggleSidebar } = useSidebar();
+  const { state, open, setOpen, toggleSidebar } = useSidebar();
   const collapsed = state === 'collapsed';
+  const rail = usePanelResize({
+    open,
+    width,
+    min: SIDEBAR_MIN_WIDTH,
+    max: SIDEBAR_MAX_WIDTH,
+    defaultWidth: SIDEBAR_MAX_WIDTH,
+    collapsedWidth: SIDEBAR_RAIL_WIDTH,
+    onOpenChange: setOpen,
+    onWidthChange: next => onWidthChange?.(next),
+    // 宽度变量挂在 SidebarProvider 的外层上；拖动中 data-resizing 关掉侧栏的宽度过渡（见 App.css）
+    target: handle => handle.closest<HTMLElement>('[data-slot="sidebar-wrapper"]'),
+    apply: (wrapper, px) => wrapper.style.setProperty('--sidebar-width', `${px}px`),
+  });
   const root = useWikiStore(s => s.root);
   const index = useWikiIndexStore(s => s.index);
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
@@ -355,11 +392,13 @@ export function AppSidebar({
         </SidebarMenu>
       </SidebarFooter>
 
-      {/* 侧栏与内容之间那条缝：悬停出细线、点一下收起 / 展开（键盘走上面的按钮或 ⌘B） */}
+      {/* 侧栏与内容之间那条缝：悬停出细线；拖动调宽、拖过头吸附收起，点一下收起 / 展开，双击回默认宽（键盘走上面的按钮或 ⌘B） */}
       {/* 只给鼠标：tabIndex -1、不进读屏树，免得和上面的按钮重名念两遍 */}
       <SidebarRail
         aria-hidden="true"
-        title={collapsed ? t('expandSidebarShortcut') : t('collapseSidebarShortcut')}
+        title={collapsed ? t('expandSidebarShortcut') : t('resizeSidebarHint')}
+        className="cursor-col-resize! touch-none active:after:bg-fg-4"
+        {...rail}
       />
     </Sidebar>
   );
@@ -394,15 +433,16 @@ function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
     );
   }
 
+  // 侧栏拖窄后这一行放不下「Language」：行宽不到 12.5rem 就只留地球图标 + 分段开关（容器查询，跟着拖动实时变）
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className="@container/lang">
       <div className="flex h-8 w-full items-center gap-2 p-2 text-ui [&_svg]:size-3.5 [&_svg]:shrink-0">
         <Globe className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate">{t('language')}</span>
+        <span className="min-w-0 flex-1 truncate @max-[12.5rem]/lang:hidden">{t('language')}</span>
         <div
           role="radiogroup"
           aria-label={t('language')}
-          className="flex shrink-0 items-center rounded-md border border-sidebar-border bg-sidebar-accent p-0.5"
+          className="ml-auto flex shrink-0 items-center rounded-md border border-sidebar-border bg-sidebar-accent p-0.5"
         >
           {LANGUAGE_OPTIONS.map(opt => {
             const on = opt.value === current;

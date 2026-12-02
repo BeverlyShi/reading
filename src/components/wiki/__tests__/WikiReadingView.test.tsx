@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { EditorView } from '@tiptap/pm/view';
 import type { TopicMeta } from '@/components/wiki/WikiReadingView';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 
@@ -326,6 +327,27 @@ describe('WikiReadingView', () => {
     // 链接点击顺带传 ⌘/Ctrl（后台开标签）与 ⇧（开到右侧分栏）状态，普通点击两个都是 false
     expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md', { background: false, beside: false });
     expect(body.getByText('压根没有的页').title).toBe('这个页面还不存在');
+  });
+
+  it('链接上按住拖动是划选文字，不当点击跳转', async () => {
+    const { onOpenPage, container } = open('questions/利率如何影响估值.md');
+    const link = await within(container.querySelector('.tiptap') as HTMLElement).findByText('折现率');
+    // 按下不能被拦成「什么都不做」以外的事；拖出几像素再松手，紧随的 click 不跳转
+    fireEvent.mouseDown(link, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 10, clientY: 11 });
+    fireEvent.mouseUp(document, { button: 0, clientX: 10, clientY: 11 });
+    fireEvent.click(link, { clientX: 10, clientY: 11 });
+    expect(onOpenPage).toHaveBeenCalledTimes(1);
+    onOpenPage.mockClear();
+
+    const posAtCoords = vi.spyOn(EditorView.prototype, 'posAtCoords').mockReturnValue(null);
+    fireEvent.mouseDown(link, { button: 0, clientX: 10, clientY: 10 });
+    fireEvent.mouseMove(document, { clientX: 60, clientY: 10 });
+    fireEvent.mouseUp(document, { button: 0, clientX: 60, clientY: 10 });
+    fireEvent.click(link, { clientX: 60, clientY: 10 });
+    expect(posAtCoords).toHaveBeenCalled();
+    expect(onOpenPage).not.toHaveBeenCalled();
+    posAtCoords.mockRestore();
   });
 
   it('摘录页：出类型标识，关系图落在右栏且不带视图切换', async () => {

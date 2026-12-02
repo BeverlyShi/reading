@@ -130,6 +130,7 @@ App 级 `hooks/useKnowledgeTopicMigration.ts`（挂法同 `useSourcePageMigratio
     用户全部取消后是空数组、不再种；`wenji.sidebar.topicsOpen` 记子列表开合；
   - `wenji.legacyGroups` = `{ [wikiRoot]: 'migrated' | 'dismissed' }`：旧分组横幅的「已迁移 / 以后再说」，撤销迁移时删掉该根的标记；
   - `pageTabs:<主题rel>`：主题工作区标签布局（改名时搬到新 rel 下）；
+  - `wenji.sidebar.width` / `wiki.topicTreeWidth`：全局侧栏（200–236）与主题文件树（220–400）拖出来的宽度，越界或读不到回默认；
   - `wenji.knowledgeTopicMigrated:<wikiRoot>`：这个根已经给老概念 / 实体推过主题（见「概念 / 实体归到主题下」），值是记下时的时间戳。
 - **旧 SQLite `topics` 表保留**：`topics` 表与 `books.topic_id` 不删不改、不写新数据。应用内只在旧分组迁移时只读一次；
   **MCP 仍在使用**这套旧分组（`browse_library` 等读路径），口径统一留到 MCP-first 阶段。Rust `move_book_to_topic` /

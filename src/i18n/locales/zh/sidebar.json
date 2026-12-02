@@ -17,5 +17,6 @@
   "collapseSidebar": "折叠侧栏",
   "expandSidebarShortcut": "展开侧栏（⌘B）",
   "collapseSidebarShortcut": "折叠侧栏（⌘B）",
+  "resizeSidebarHint": "拖动调整宽度，点击折叠（⌘B）",
   "language": "语言"
 }

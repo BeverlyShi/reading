@@ -1014,7 +1014,7 @@ export function TopicFileTree({
       onDragOver={event => { if (canImportDrop && hasFiles(event)) overTarget(event, topicDir); }}
       onDrop={event => { if (canImportDrop && hasFiles(event)) dropOn(event, topicDir); }}
       className={cn(
-        'relative flex w-[248px] shrink-0 flex-col gap-2 rounded-xl bg-hover px-1.5 pb-2.5 transition-shadow duration-150',
+        'relative flex w-full min-w-0 shrink-0 flex-col gap-2 rounded-xl bg-hover px-1.5 pb-2.5 transition-shadow duration-150',
         fileDragging && fileOver === null && 'ring-1 ring-link/35 ring-inset',
       )}
     >

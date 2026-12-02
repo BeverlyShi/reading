@@ -20,7 +20,7 @@ vi.mock('@/services/wiki/wikiService', async orig => ({
   ...(await orig<typeof import('@/services/wiki/wikiService')>()),
   statPaths: vi.fn(async (_root: string, rels: string[]) => rels.map(rel => ({ rel, kind: null, size: null, mtimeMs: null }))),
   listFiles: vi.fn(async () => []),
-  watchWikiRoot: vi.fn(async () => {}),
+  watchWikiRoot: vi.fn(async () => true),
 }));
 
 beforeEach(() => {

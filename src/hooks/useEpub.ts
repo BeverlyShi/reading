@@ -179,7 +179,7 @@ export function useEpub(
         r.resize(finalW, finalH);
         setTimeout(() => {
           const rr = renditionRef.current;
-          if (rr) rr.display(rr.location?.start?.cfi || undefined).catch(() => {});
+          if (rr) rr.display(rr.location?.start?.cfi || initialCfiRef.current || undefined).catch(() => {});
         }, 80);
       }, 150);
     });
@@ -260,7 +260,10 @@ export function useEpub(
         // a selection-drag as a blank click (replaces the old selectionPending flag).
         let selectionArbiter: { isPending(): boolean } | null = null;
 
-        // ── Left/right click zones: 30% prev / 30% next / center toggle ──
+        // ── Blank-area click: never turns pages ──
+        // Page turns only come from the edge buttons and ArrowLeft/ArrowRight
+        // (see useKeyboardShortcuts). A click on the page just closes the
+        // bubble / toggles chrome.
         rendition.on('click', (e: MouseEvent) => {
           // Guard 1: visible selection in the iframe at click time (Chrome/Firefox).
           const iframeDoc = (e.target as Element)?.ownerDocument;
@@ -274,15 +277,7 @@ export function useEpub(
 
           // Genuine blank-area click: notify caller (e.g. to close bubble).
           onBlankClickRef.current?.();
-
-          const iframe = el.querySelector('iframe') as HTMLIFrameElement | null;
-          const w = iframe?.contentDocument?.documentElement?.clientWidth
-            ?? iframe?.clientWidth
-            ?? el.clientWidth;
-          const relX = e.clientX / w;
-          if (relX < 0.3)      renditionRef.current?.prev();
-          else if (relX > 0.7) renditionRef.current?.next();
-          else                  onCenterClickRef.current?.();
+          onCenterClickRef.current?.();
         });
 
         // ── Relay mousemove + selection handlers from iframe ──
@@ -449,7 +444,7 @@ export function useEpub(
             // not yet set).
             setTimeout(() => {
               const rr = renditionRef.current;
-              if (rr) rr.display(rr.location?.start?.cfi || undefined).catch(() => {});
+              if (rr) rr.display(rr.location?.start?.cfi || initialCfiRef.current || undefined).catch(() => {});
             }, 80);
           }, 150);
         };

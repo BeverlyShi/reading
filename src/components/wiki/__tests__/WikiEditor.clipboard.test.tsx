@@ -314,4 +314,31 @@ describe('跨页面复制携带出处', () => {
     });
     expect(cited).toEqual(payload.blocks.map(block => block.blockId));
   });
+
+  it('复制链接：纯文本是显示文字，HTML 里也是显示文字，粘回还是同一个链接', async () => {
+    const source = await renderPage('questions/链接源.md', true, '1. [[agent session设计]]\n2. [[agent工具设计|工具设计]]');
+    const target = await renderPage('questions/链接目标.md', true);
+    const data = clipboardData();
+    act(() => {
+      source.editor.commands.selectAll();
+      fireEvent.copy(source.editor.view.dom, { clipboardData: data });
+    });
+    expect(data.getData('text/plain')).not.toContain('[[');
+    expect(data.getData('text/plain')).toContain('agent session设计');
+    expect(data.getData('text/plain')).toContain('工具设计');
+    expect(data.getData('text/html')).toContain('>agent session设计</span>');
+    expect(data.getData('text/html')).toContain('>工具设计</span>');
+
+    act(() => {
+      const event = new Event('paste', { cancelable: true });
+      Object.defineProperty(event, 'clipboardData', { value: data });
+      target.editor.view.pasteHTML(data.getData('text/html'), event as ClipboardEvent);
+    });
+    const raws: string[] = [];
+    target.editor.state.doc.descendants(node => {
+      // 带块 id 的是跨页粘贴补的出处角标，另有用例管
+      if (node.type.name === 'wikiLink' && !node.attrs.blockId) raws.push(node.attrs.raw);
+    });
+    expect(raws).toEqual(['[[agent session设计]]', '[[agent工具设计|工具设计]]']);
+  });
 });
