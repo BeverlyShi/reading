@@ -127,6 +127,7 @@ export {
   SquarePen, //         新对话
   SquareTerminal, //    命令行工具调用
   Wrench, //            工具调用
+  GraduationCap, //     学习计划（助手技能）
 
   // ── 编辑器 ─────────────────────────────────────────────────
   Type, //              正文段落类型

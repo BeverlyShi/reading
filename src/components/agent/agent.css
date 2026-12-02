@@ -157,9 +157,28 @@
 
 /* 输入框：InputGroup + Textarea + 底栏 */
 .ag-ig{position:relative;display:flex;width:100%;flex-direction:column;border:1px solid transparent;border-radius:16px;background:color-mix(in srgb,var(--border) 50%,transparent);transition:border-color .2s,box-shadow .2s}
-.ag-ig:has(> textarea:focus){border-color:var(--fg-4);box-shadow:0 0 0 3px color-mix(in srgb,var(--fg-4) 30%,transparent)}
+.ag-ig:has(textarea:focus){border-color:var(--fg-4);box-shadow:0 0 0 3px color-mix(in srgb,var(--fg-4) 30%,transparent)}
 .ag-ig textarea{display:block;width:100%;min-height:44px;max-height:160px;resize:none;border:0;background:transparent;padding:12px 12px 4px;font-size:13px;line-height:20px;scrollbar-width:none}
 .ag-ig textarea::placeholder{color:var(--muted-foreground)}
+/* 输入框 = 透明文字的 textarea 叠在一层「着色副本」上：字和光标照常，开头的技能词能单独上色。两层字体、内边距、行高、折行必须一致 */
+.ag-field{position:relative}
+.ag-field-paint,.ag-ig .ag-field textarea{margin:0;white-space:pre-wrap;overflow-wrap:break-word;word-break:normal;letter-spacing:normal}
+.ag-field-paint{position:absolute;inset:0;padding:12px 12px 4px;font-size:13px;line-height:20px;color:var(--primary);overflow:hidden;pointer-events:none}
+.ag-ig .ag-field textarea{position:relative;color:transparent;caret-color:var(--primary)}
+.ag-ig .ag-field textarea::selection{color:transparent;background:color-mix(in srgb,var(--link) 22%,transparent)}
+.ag-field-hint{color:var(--muted-foreground)}
+/* 技能词：蓝字，斜杠浅一档 */
+.ag-tok{color:var(--link)}
+.ag-tok-sl{color:color-mix(in srgb,var(--link) 55%,var(--background))}
+
+/* 斜杠技能菜单：输入框上沿升起（动效在组件里，照 beui prompt-input），单行条目：图标 · 名字 · 说明 · 右侧命令 */
+.ag-slash{position:absolute;left:0;right:0;bottom:calc(100% + 8px);z-index:5;padding:6px;border-radius:16px;border:1px solid var(--border);background:var(--background);box-shadow:var(--shadow-float);transform-origin:bottom left}
+.ag-root .ag-slash-row{position:relative;isolation:isolate;display:flex;width:100%;align-items:center;gap:10px;padding:6px 10px;border-radius:10px;white-space:nowrap;cursor:default}
+.ag-slash-hl{position:absolute;inset:0;z-index:-1;border-radius:10px;background:color-mix(in srgb,var(--primary) 7%,transparent)}
+.ag-slash-ico{flex:none;color:var(--muted-foreground)}
+.ag-slash-t{flex:none;font-size:13px;color:var(--primary)}
+.ag-slash-d{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted-foreground)}
+.ag-slash-c{margin-left:auto;flex:none;font-family:var(--font-mono);font-size:12px;color:var(--fg-4)}
 .ag-ig-addon{display:flex;width:100%;align-items:center;gap:8px;padding:6px 10px 8px;font-size:12px;color:var(--muted-foreground)}
 .ag-root .ag-igb{display:inline-flex;flex:none;align-items:center;justify-content:center;width:32px;height:32px;border-radius:999px;transition:all .15s}
 .ag-root .ag-igb:active{transform:translateY(1px)}

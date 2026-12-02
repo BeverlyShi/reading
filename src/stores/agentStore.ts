@@ -49,10 +49,11 @@ import {
   startAgent,
   stopAgent,
 } from '@/services/agentService';
+import { skillText, splitSkillText, toWireText, typedSkillText } from '@/services/agent/slashSkills';
 
 export type AgentBlock =
-  /** images：能直接显示的地址；files：图片以外的附件 */
-  | { kind: 'user'; text: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
+  /** images：能直接显示的地址；files：图片以外的附件；skill：开头点名的技能 id（text 是技能词后面的话） */
+  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
   | { kind: 'thinking'; text: string }
   | { kind: 'text'; text: string }
   /** progress：命令跑着时输出的最新一行（下载进度等），跑完清掉 */
@@ -119,7 +120,7 @@ interface AgentState {
   title: string | null;
   model: AgentModelId;
   sessions: AgentSessionInfo[];
-  /** 发出去但因缺 key 没跑成的那句，填完 key 自动重发 */
+  /** 发出去但因缺 key 没跑成的那句（输入框里的写法，带技能词），填完 key 自动重发 */
   pendingText: string | null;
   pendingAttachments: AgentAttachment[];
   pendingQuote: AgentQuote | null;
@@ -176,7 +177,7 @@ let draftSeq = 0;
 function historyToBlocks(items: AgentHistoryItem[]): AgentBlock[] {
   const blocks: AgentBlock[] = [];
   for (const it of items) {
-    if (it.kind === 'user') blocks.push({ kind: 'user', text: it.text, images: it.images, files: it.files, ...(it.quote ? { quote: it.quote } : {}) });
+    if (it.kind === 'user') blocks.push({ kind: 'user', text: it.text, ...(it.skill ? { skill: it.skill } : {}), images: it.images, files: it.files, ...(it.quote ? { quote: it.quote } : {}) });
     else if (it.kind === 'assistant') {
       if (it.thinking) blocks.push({ kind: 'thinking', text: it.thinking });
       if (it.text) blocks.push({ kind: 'text', text: it.text });
@@ -287,7 +288,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
           }
           if (e.type === 'error' && (e.kind === 'missing_key' || e.kind === 'invalid_key')) {
             const lastUser = [...s.blocks].reverse().find(b => b.kind === 'user');
-            next.pendingText = lastUser?.kind === 'user' ? lastUser.text : null;
+            next.pendingText = lastUser?.kind === 'user' ? typedSkillText(lastUser.skill, lastUser.text) : null;
             next.pendingQuote = lastUser?.kind === 'user' ? lastUser.quote ?? null : null;
           }
           return next;
@@ -322,20 +323,23 @@ export const useAgentStore = create<AgentState>((set, get) => {
     },
 
     async send(raw, resend) {
-      const text = raw.trim();
+      const typed = raw.trim();
+      // 开头的技能词：消息里分开存（界面显示成蓝色技能词 + 后面的话），发给助手换成 /skill:<id>
+      const { skill, text } = splitSkillText(typed);
+      const wire = skill ? toWireText(typed) : typed;
       const { busy, title, drafts, model } = get();
       const fromDrafts = !resend;
       if (fromDrafts && drafts.some(d => d.status !== 'done' || !modelCanRead(model, d.kind))) return;
       const attachments = resend?.attachments ?? drafts.map(d => d.att!).filter(Boolean);
       const quote = resend ? resend.quote : get().quote;
-      if (!text && attachments.length === 0 && !quote) return;
+      if (!typed && attachments.length === 0 && !quote) return;
       const images = attachments.filter(a => a.kind === 'image').map(a => convertFileSrc(a.path));
       const files = attachments.filter(a => a.kind !== 'image');
       set(s => ({
         blocks: [...s.blocks.filter(b => b.kind !== 'needKey'), {
-          kind: 'user', text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}),
+          kind: 'user', text, ...(skill ? { skill: skill.id } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}),
         }],
-        title: title ?? (text || quote?.text || attachments[0]?.name || null),
+        title: title ?? (text || (skill ? skillText(skill).title : '') || quote?.text || attachments[0]?.name || null),
         busy: true,
         outcome: null,
         pendingText: null,
@@ -345,15 +349,15 @@ export const useAgentStore = create<AgentState>((set, get) => {
       }));
       if (busy) {
         // 生成中再发：核心按「做完这步再插进来」处理
-        await sendToAgent(text, attachments, quote).catch(() => {});
+        await sendToAgent(wire, attachments, quote).catch(() => {});
         return;
       }
       try {
         await ensureSession();
-        await sendToAgent(text, attachments, quote);
+        await sendToAgent(wire, attachments, quote);
       } catch (e) {
         if (e instanceof AgentMissingKeyError) {
-          set(s => ({ busy: false, pendingText: text, pendingAttachments: attachments, pendingQuote: quote, blocks: [...s.blocks, { kind: 'needKey', invalid: false }], outcome: s.panelOpen ? null : { kind: 'needKey' } }));
+          set(s => ({ busy: false, pendingText: typed, pendingAttachments: attachments, pendingQuote: quote, blocks: [...s.blocks, { kind: 'needKey', invalid: false }], outcome: s.panelOpen ? null : { kind: 'needKey' } }));
         } else {
           const message = e instanceof Error ? e.message : String(e);
           set(s => ({ busy: false, blocks: [...s.blocks, { kind: 'error', errorKind: 'other', message }], outcome: s.panelOpen ? null : { kind: 'error' } }));
@@ -437,7 +441,8 @@ export const useAgentStore = create<AgentState>((set, get) => {
       if (pendingText !== null) {
         // send 会再加一条用户消息：把原来那条先去掉
         set(s => {
-          const idx = s.blocks.map(b => b.kind === 'user' && b.text === pendingText).lastIndexOf(true);
+          const sent = splitSkillText(pendingText);
+          const idx = s.blocks.map(b => b.kind === 'user' && b.text === sent.text && (b.skill ?? null) === (sent.skill?.id ?? null)).lastIndexOf(true);
           return { blocks: idx >= 0 ? s.blocks.filter((_, i) => i !== idx) : s.blocks };
         });
         await get().send(pendingText, { attachments: pendingAttachments, quote: pendingQuote });

@@ -223,11 +223,26 @@ export function splitQuoteBlock(text: string): { text: string; quote?: AgentQuot
   return { text: rest };
 }
 
+// ── 技能（输入框开头 /技能词）──────────────────────────────────────────────────
+//
+// 界面把开头的技能词换成 `/skill:<名字>` 发出去，Pi 展开成整段技能说明 + 用户那句（见 Pi 的 parseSkillBlock）。
+// 回放、起标题时再拆回「哪个技能 + 用户自己写的话」，技能全文不显示。
+
+const SKILL_RE = /^<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n([\s\S]+))?$/;
+
+/** 从 Pi 展开后的那句话里拿出技能名和用户的话；不是技能段就原样返回 */
+export function splitSkillBlock(text: string): { skill: string | null; text: string } {
+  const m = SKILL_RE.exec(text);
+  if (!m) return { skill: null, text };
+  return { skill: m[1], text: (m[4] ?? '').trim() };
+}
+
 // ── 打开老会话时回放给界面的记录 ───────────────────────────────────────────
 
 export type AgentHistoryItem =
   /** images：data: 地址（会话里存的是缩小后的图）；files：图片以外的附件 */
-  | { kind: 'user'; text: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
+  /** skill：这句点名用了哪个技能（技能 id），text 只是用户自己写的话 */
+  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
   | { kind: 'assistant'; text: string; thinking?: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; ok: boolean; error?: string }
   | { kind: 'page'; change: PageChange }

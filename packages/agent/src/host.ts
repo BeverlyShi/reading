@@ -8,7 +8,7 @@
  */
 
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { splitAttachmentBlock, splitQuoteBlock } from '@reading/core/agent';
+import { splitAttachmentBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
 import { setHandedKeys } from '@reading/core/keychain';
 import type {
   AgentAttachment,
@@ -56,15 +56,18 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
   for (const raw of messages as unknown as Array<Record<string, unknown>>) {
     const role = raw.role;
     if (role === 'user') {
-      const split = splitAttachmentBlock(textParts(raw.content).trim());
+      // 点名技能的一句：Pi 存的是展开后的技能全文，回放只显示技能词 + 用户的话。
+      // 先拆技能段（锚定开头），免得技能正文里出现的 <quote> / <attachments> 被误拆
+      const { skill, text: afterSkill } = splitSkillBlock(textParts(raw.content).trim());
+      const split = splitAttachmentBlock(afterSkill);
       const { attachments } = split;
       const { text, quote } = splitQuoteBlock(split.text);
       const images = Array.isArray(raw.content)
         ? (raw.content as ContentPart[]).filter(p => p.type === 'image' && p.data).map(p => `data:${p.mimeType ?? 'image/png'};base64,${p.data}`)
         : [];
       const files = attachments.filter((a): a is AgentAttachment => a.kind !== 'image' && typeof a.path === 'string');
-      if (text || images.length || files.length || quote) {
-        items.push({ kind: 'user', text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
+      if (text || skill || images.length || files.length || quote) {
+        items.push({ kind: 'user', text, ...(skill ? { skill } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
       }
     } else if (role === 'assistant') {
       const parts = (raw.content ?? []) as ContentPart[];

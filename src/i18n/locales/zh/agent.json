@@ -14,6 +14,7 @@
   "suggest2": "我现在看的这页讲了什么？",
   "suggest3": "我最近在研究哪些主题？",
   "placeholder": "问点什么…",
+  "placeholderIdle": "问点什么…（打 / 用技能）",
   "placeholderBusy": "补充一句，做完这步就看",
   "send": "发送",
   "stop": "停止",
@@ -145,5 +146,14 @@
     "placeholder": "想让助手对这段做什么？比如：解释一下、改简洁点",
     "expand": "点一下展开全文",
     "ask": "AI 伴读"
+  },
+  "skills": {
+    "menu": "技能",
+    "learningPlan": {
+      "command": "学习计划",
+      "title": "学习计划制定",
+      "desc": "排成能跟进的学习计划",
+      "hint": "说说要学什么，可以贴路线、链接或截图"
+    }
   }
 }
