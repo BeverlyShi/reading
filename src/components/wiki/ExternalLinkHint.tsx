@@ -27,8 +27,26 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { LINK_HINT_DELAY } from './LinkHint';
 import { importLinkIntoPage, relinkPage } from './linkImportActions';
 
-/** 离开链接 / 卡片后多久收起：给鼠标从链接挪到卡上留出路 */
-const CARD_HIDE_DELAY = 180;
+/** 鼠标离开「链接 + 通道 + 卡片」这块区域后多久收起 */
+const CARD_HIDE_DELAY = 250;
+/** 判定区域往外放宽的像素，免得擦边就收 */
+const CARD_SLACK = 6;
+
+/** 鼠标是否在链接、卡片，或两者之间的通道里（从链接挪到卡上的路上不收） */
+export function inCardZone(x: number, y: number, link: DOMRect, card: DOMRect | null): boolean {
+  const inside = (r: { left: number; right: number; top: number; bottom: number }) =>
+    x >= r.left - CARD_SLACK && x <= r.right + CARD_SLACK && y >= r.top - CARD_SLACK && y <= r.bottom + CARD_SLACK;
+  if (inside(link)) return true;
+  if (!card) return false;
+  if (inside(card)) return true;
+  const bridge = {
+    left: Math.min(link.left, card.left),
+    right: Math.max(link.right, card.right),
+    top: Math.min(link.bottom, card.bottom),
+    bottom: Math.max(link.top, card.top),
+  };
+  return bridge.top <= bridge.bottom && inside(bridge);
+}
 
 /** 只认会离开 app 的地址；其余（站内 scheme、锚点）不管 */
 export function externalHref(target: EventTarget | null, root: HTMLElement): HTMLAnchorElement | null {
@@ -51,21 +69,15 @@ export function ExternalLinkHint({ container, editable = false, rel, getTopicRel
 }) {
   const [anchor, setAnchor] = useState<HTMLAnchorElement | null>(null);
   const hideTimer = useRef<number | undefined>(undefined);
+  const cardRef = useRef<HTMLDivElement | null>(null);
   const withCard = editable && !!rel;
 
   useEffect(() => {
     if (!container) return;
     let timer: number | undefined;
-    const cancelHide = () => window.clearTimeout(hideTimer.current);
-    const hide = (link: HTMLAnchorElement | null) => {
-      // 卡片要留时间让鼠标挪上去；小黑条照旧立刻收
-      if (withCard && link === null) {
-        cancelHide();
-        hideTimer.current = window.setTimeout(() => setAnchor(null), CARD_HIDE_DELAY);
-      } else {
-        setAnchor(null);
-      }
-    };
+    const cancelHide = () => { window.clearTimeout(hideTimer.current); hideTimer.current = undefined; };
+    // 卡片何时收起交给下面的 pointermove 判定区域；小黑条照旧立刻收
+    const hide = () => { if (!withCard) setAnchor(null); };
     const onClick = (event: MouseEvent) => {
       const link = externalHref(event.target, container);
       if (!link) return;
@@ -76,11 +88,11 @@ export function ExternalLinkHint({ container, editable = false, rel, getTopicRel
     const onOver = (event: MouseEvent) => {
       const link = externalHref(event.target, container);
       window.clearTimeout(timer);
-      if (!link) { hide(null); return; }
+      if (!link) { hide(); return; }
       cancelHide();
       timer = window.setTimeout(() => setAnchor(link), LINK_HINT_DELAY);
     };
-    const onLeave = () => { window.clearTimeout(timer); hide(null); };
+    const onLeave = () => { window.clearTimeout(timer); hide(); };
     container.addEventListener('click', onClick);
     container.addEventListener('mouseover', onOver);
     container.addEventListener('mouseleave', onLeave);
@@ -93,6 +105,26 @@ export function ExternalLinkHint({ container, editable = false, rel, getTopicRel
     };
   }, [container, withCard]);
 
+  // 卡片开着时跟踪鼠标：在链接、通道、卡片里就保持，离开这块区域 CARD_HIDE_DELAY 后收起
+  useEffect(() => {
+    if (!withCard || !anchor) return;
+    const onMove = (event: PointerEvent) => {
+      const card = cardRef.current?.getBoundingClientRect() ?? null;
+      if (inCardZone(event.clientX, event.clientY, anchor.getBoundingClientRect(), card)) {
+        window.clearTimeout(hideTimer.current);
+        hideTimer.current = undefined;
+      } else if (hideTimer.current === undefined) {
+        hideTimer.current = window.setTimeout(() => { hideTimer.current = undefined; setAnchor(null); }, CARD_HIDE_DELAY);
+      }
+    };
+    document.addEventListener('pointermove', onMove);
+    return () => {
+      document.removeEventListener('pointermove', onMove);
+      window.clearTimeout(hideTimer.current);
+      hideTimer.current = undefined;
+    };
+  }, [withCard, anchor]);
+
   const href = anchor?.getAttribute('href') ?? '';
   const open = anchor !== null && anchor.isConnected;
 
@@ -103,12 +135,8 @@ export function ExternalLinkHint({ container, editable = false, rel, getTopicRel
           <TooltipPrimitive.Portal>
             <TooltipPrimitive.Positioner anchor={anchor} side="bottom" align="start" sideOffset={6} className="isolate z-50">
               <TooltipPrimitive.Popup
+                ref={cardRef}
                 data-slot="link-import-card"
-                onMouseEnter={() => window.clearTimeout(hideTimer.current)}
-                onMouseLeave={() => {
-                  window.clearTimeout(hideTimer.current);
-                  hideTimer.current = window.setTimeout(() => setAnchor(null), CARD_HIDE_DELAY);
-                }}
                 className={cn(
                   'flex w-72 flex-col gap-2 rounded-lg border border-border bg-popover px-3 py-2.5 text-xs shadow-float outline-none',
                   'data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0',

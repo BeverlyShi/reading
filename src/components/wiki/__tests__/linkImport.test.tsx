@@ -227,3 +227,25 @@ describe('编辑器里导入与换链接', () => {
     expect(toastMock.mock.calls[0][0]).toBe('本页 2 处链接改为指向已收录的这篇');
   });
 });
+
+describe('inCardZone：从链接挪到卡片的路上不收', () => {
+  const rect = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  const link = rect(100, 100, 200, 20); // 链接 100–300 × 100–120
+  const card = rect(90, 126, 288, 70);  // 卡片在下方 6px
+
+  it('链接、卡片、两者之间的空隙都算在里面', async () => {
+    const { inCardZone } = await import('../ExternalLinkHint');
+    expect(inCardZone(150, 110, link, card)).toBe(true);
+    expect(inCardZone(150, 123, link, card)).toBe(true);
+    expect(inCardZone(350, 150, link, card)).toBe(true);
+  });
+
+  it('离开这块区域就不算', async () => {
+    const { inCardZone } = await import('../ExternalLinkHint');
+    expect(inCardZone(150, 60, link, card)).toBe(false);
+    expect(inCardZone(500, 110, link, card)).toBe(false);
+    expect(inCardZone(150, 260, link, card)).toBe(false);
+    expect(inCardZone(150, 60, link, null)).toBe(false);
+  });
+});
