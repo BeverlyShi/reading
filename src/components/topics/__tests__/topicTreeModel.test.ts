@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTopicTree, canDropInto, filterTopicTree, flattenTopicTree, type TopicTreeNode } from '../topicTreeModel';
+import { applyTreeOp, buildTopicTree, canDropInto, filterTopicTree, flattenTopicTree, reorderTreeLevel, type TopicTreeNode, type TreeOrder } from '../topicTreeModel';
 
 const T = 'AI 记忆';
 const entries = [
@@ -42,8 +42,8 @@ const names = (nodes: TopicTreeNode[]) => nodes.map(n => n.name);
 describe('buildTopicTree', () => {
   const tree = buildTopicTree(T, entries, index, books);
 
-  it('文件夹在前，同层文件里概念实体排在总结和原文后面；主题文件不进树', () => {
-    expect(names(tree)).toEqual(['概念与实体', '论文', '文章', '京都相册', '研究笔记', '工作记忆', 'OpenAI']);
+  it('没手排过：文件夹和文件混在一起按名字排；主题文件不进树', () => {
+    expect(names(tree)).toEqual(['概念与实体', '工作记忆', '京都相册', '论文', '文章', '研究笔记', 'OpenAI']);
   });
 
   it('原文按书出，网页快照算原文不算页面，照片集文件夹整个算一份原文', () => {
@@ -145,5 +145,62 @@ describe('buildTopicTree：二进制原文与替身', () => {
 
   it('别的主题里的书不混进来', () => {
     expect(tree.filter(n => n.kind === 'book' && !n.reference && n.bookId === 'o1')).toEqual([]);
+  });
+});
+
+describe('混排与手排', () => {
+  const S = '学习路线';
+  const mixed = [
+    { relPath: S, name: S, isDir: true },
+    { relPath: `${S}/10 b`, name: '10 b', isDir: true },
+    { relPath: `${S}/学习指南.md`, name: '学习指南.md', isDir: false },
+    { relPath: `${S}/01 a`, name: '01 a', isDir: true },
+    { relPath: `${S}/01 a/甲.md`, name: '甲.md', isDir: false },
+    { relPath: `${S}/01 a/乙.md`, name: '乙.md', isDir: false },
+    { relPath: `${S}/02 c.md`, name: '02 c.md', isDir: false },
+  ];
+  const pages = {
+    byRel: new Map<string, any>([
+      page(`${S}/学习指南.md`, '学习指南', 'output'),
+      page(`${S}/02 c.md`, '02 c', 'output'),
+      page(`${S}/01 a/甲.md`, '甲', 'output'),
+      page(`${S}/01 a/乙.md`, '乙', 'output'),
+    ]),
+  };
+
+  it('没手排过：文件夹和页面不分先后，按名字自然排序（02 在 10 前面）', () => {
+    expect(names(buildTopicTree(S, mixed, pages, []))).toEqual(['01 a', '02 c', '10 b', '学习指南']);
+  });
+
+  it('按顺序记录排；记录外的按名字排在后面，记录里已经没有的名字跳过', () => {
+    const order: TreeOrder = new Map([
+      [S, ['学习指南.md', '已删掉.md', '10 b']],
+      [`${S}/01 a`, ['乙.md', '甲.md']],
+    ]);
+    const tree = buildTopicTree(S, mixed, pages, [], order);
+    expect(names(tree)).toEqual(['学习指南', '10 b', '01 a', '02 c']);
+    const inner = (tree.find(node => node.name === '01 a') as Extract<TopicTreeNode, { kind: 'folder' }>).children;
+    expect(names(inner)).toEqual(['乙', '甲']);
+  });
+
+  it('拖到两项之间：这一层的新顺序（一组保持相对顺序，跨层来的用落盘后的名字）', () => {
+    const level = buildTopicTree(S, mixed, pages, []);
+    // 「学习指南」插到「01 a」前面
+    expect(reorderTreeLevel(level, [{ rel: `${S}/学习指南.md`, name: '学习指南.md' }], `${S}/01 a`)).toEqual(['学习指南.md', '01 a', '02 c.md', '10 b']);
+    // 两项一起放到最后，外面挪进来的那项叫「甲 2.md」
+    expect(reorderTreeLevel(level, [{ rel: `${S}/01 a`, name: '01 a' }, { rel: `${S}/x/甲.md`, name: '甲 2.md' }], null))
+      .toEqual(['02 c.md', '10 b', '学习指南.md', '01 a', '甲 2.md']);
+  });
+
+  it('松手先变样：挪进来的按顺序记录落位，改名原地换名字', () => {
+    const order: TreeOrder = new Map([[S, ['学习指南.md', '甲.md', '01 a', '02 c.md', '10 b']]]);
+    const tree = buildTopicTree(S, mixed, pages, [], order);
+    const jia = (tree.find(node => node.name === '01 a') as Extract<TopicTreeNode, { kind: 'folder' }>).children.find(node => node.name === '甲')!;
+    const moved = applyTreeOp(S, tree, { kind: 'move', targetDir: S, moves: [{ from: jia.rel, to: `${S}/甲.md` }], nodes: [jia] }, order);
+    expect(names(moved)).toEqual(['学习指南', '甲', '01 a', '02 c', '10 b']);
+
+    const guide = tree.find(node => node.name === '学习指南')!;
+    const renamed = applyTreeOp(S, tree, { kind: 'rename', from: guide.rel, to: `${S}/总览.md`, name: '总览', node: guide }, order);
+    expect(names(renamed)).toEqual(['总览', '01 a', '02 c', '10 b']);
   });
 });
