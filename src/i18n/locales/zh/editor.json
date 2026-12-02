@@ -465,5 +465,19 @@
     "deleteFailed": "删除失败",
     "askAssistant": "让助手做一个",
     "askDraft": "帮我做一个新组件："
+  },
+  "linkImport": {
+    "importToTopic": "导入到本主题",
+    "importing": "正在导入",
+    "keepWriting": "可以先接着写",
+    "linkExisting": "链接到已收录的这篇",
+    "inOtherTopic": "已在资料库，属于「{{topic}}」主题",
+    "failed": "没导入成功：{{reason}}。链接保持原样。",
+    "retry": "重试",
+    "reasonFallback": "网页打不开",
+    "imported_other": "已导入「{{title}}」，本页 {{count}} 处链接改为指向它",
+    "importedNoLinks": "已导入「{{title}}」",
+    "linked_other": "本页 {{count}} 处链接改为指向已收录的这篇",
+    "undo": "撤销"
   }
 }

@@ -499,6 +499,16 @@ body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .
   .cite-flash { animation: none; }
 }
 
+/* 正文链接一键导入：换成指向资料的链接后闪一下淡链接蓝（bg-link/10），1.4s 淡出 */
+.link-import-flash { animation: linkImportFlash 1400ms ease-out 1; border-radius: 4px; }
+@keyframes linkImportFlash {
+  0%, 30% { background-color: color-mix(in srgb, var(--link) 10%, transparent); }
+  100% { background-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .link-import-flash { animation: none; }
+}
+
 /* 照片放进总结页后，落点那个标签闪一下（PhotoSelectionBar 的 flashTab） */
 .tab-flash { animation: tabFlash 600ms ease-out 1; }
 /* 主题文件树：拖入导入的占位行进场、导入完蓝底褪掉、撞上已有文件时闪两下 */

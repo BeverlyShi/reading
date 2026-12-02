@@ -467,5 +467,21 @@
     "deleteFailed": "Couldn't delete",
     "askAssistant": "Ask the assistant to make one",
     "askDraft": "Make me a new component: "
+  },
+  "linkImport": {
+    "importToTopic": "Import to this topic",
+    "importing": "Importing",
+    "keepWriting": "Keep writing meanwhile",
+    "linkExisting": "Link to the saved copy",
+    "inOtherTopic": "Already in your library, in the “{{topic}}” topic",
+    "failed": "Couldn't import: {{reason}}. The link is unchanged.",
+    "retry": "Retry",
+    "reasonFallback": "the page couldn't be opened",
+    "imported_one": "Imported “{{title}}”; {{count}} link on this page now points to it",
+    "imported_other": "Imported “{{title}}”; {{count}} links on this page now point to it",
+    "importedNoLinks": "Imported “{{title}}”",
+    "linked_one": "{{count}} link on this page now points to the saved copy",
+    "linked_other": "{{count}} links on this page now point to the saved copy",
+    "undo": "Undo"
   }
 }
