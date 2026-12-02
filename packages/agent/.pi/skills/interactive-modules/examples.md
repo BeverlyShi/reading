@@ -124,3 +124,94 @@ export default function SizeTradeoff() {
   )
 }
 ```
+
+## 范例四：跨页面共用一份学习计划（清单 + 进度条）
+
+两个模块放在同一主题的两页里，读写同一份共享数据 plan（存在 <主题>/.data/plan.json）。清单在单元页里勾选，总览页上的进度条实时跟着变，按钮打开单元页。两个模块都要声明 "data" 权限并各有 id。
+
+单元页（如「单元/第一周.md」）里的清单，围栏 JSON：{"version":1,"title":"第一周清单","format":"react","id":"week1-checklist","permissions":["data"]}
+
+```tsx
+import { Check, Circle } from "lucide-react"
+import { EditableText } from "@/components/ui/editable-text"
+import { useModuleContext, useTopicData } from "@/lib/reading-app"
+import { cn } from "@/lib/utils"
+
+const TASKS = [
+  { id: "read-ch1", title: "读完第一章" },
+  { id: "notes", title: "写一页读书笔记" },
+  { id: "quiz", title: "做完课后小测" },
+]
+
+type Plan = { done: string[]; total: number }
+
+function Checklist() {
+  const [plan, setPlan] = useTopicData<Plan>("plan", { done: [], total: TASKS.length })
+  const toggle = (id: string) => setPlan(prev => ({
+    total: TASKS.length,
+    done: prev.done.includes(id) ? prev.done.filter(item => item !== id) : [...prev.done, id],
+  })).catch(() => { /* 写失败已退回原值 */ })
+  return (
+    <ul className="flex flex-col gap-1 py-2">
+      {TASKS.map(task => {
+        const done = plan.done.includes(task.id)
+        return (
+          <li key={task.id}>
+            <button type="button" onClick={() => toggle(task.id)} className="flex items-center gap-2 text-[13px]">
+              {done ? <Check className="size-3.5 text-success" /> : <Circle className="size-3.5 text-muted-foreground" />}
+              <span className={cn(done && "text-muted-foreground line-through")}>
+                <EditableText id={`${task.id}-title`}>{task.title}</EditableText>
+              </span>
+            </button>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+export default function Pattern() {
+  const { topic } = useModuleContext()
+  if (!topic) return <p className="py-2 text-xs text-muted-foreground">这一页不在主题里，清单存不了进度</p>
+  return <Checklist />
+}
+```
+
+总览页里的进度条，围栏 JSON：{"version":1,"title":"学习进度","format":"react","id":"plan-progress","permissions":["data"]}
+
+```tsx
+import { useState } from "react"
+import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
+import { EditableText } from "@/components/ui/editable-text"
+import { callApp, useModuleContext, useTopicData } from "@/lib/reading-app"
+
+type Plan = { done: string[]; total: number }
+
+function PlanProgress() {
+  const [plan] = useTopicData<Plan>("plan", { done: [], total: 0 })
+  const [message, setMessage] = useState("")
+  const percent = plan.total > 0 ? Math.round((plan.done.length / plan.total) * 100) : 0
+  const open = () => callApp("page.open", { path: "单元/第一周" })
+    .catch(error => setMessage(error instanceof Error ? error.message : String(error)))
+  return (
+    <div className="flex flex-col gap-2 py-2">
+      <div className="flex items-center justify-between text-xs">
+        <span className="font-semibold"><EditableText id="title">第一周进度</EditableText></span>
+        <span className="tabular-nums text-muted-foreground">{plan.done.length} / {plan.total}</span>
+      </div>
+      <Progress value={percent} />
+      <div className="flex items-center gap-2">
+        <Button size="sm" variant="outline" onClick={open}>去第一周</Button>
+        {message && <span className="text-xs text-danger">{message}</span>}
+      </div>
+    </div>
+  )
+}
+
+export default function Pattern() {
+  const { topic } = useModuleContext()
+  if (!topic) return <p className="py-2 text-xs text-muted-foreground">这一页不在主题里，看不到学习进度</p>
+  return <PlanProgress />
+}
+```

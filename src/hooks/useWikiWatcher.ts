@@ -6,6 +6,7 @@
  * 一批批排队处理（前一批的改键、改链接、主题收尾、导入做完再看下一批）；处理口径见 services/wiki/wikiExternalChanges，
  * 主题与链接收尾的写盘在 services/topics/externalTopicChanges。
  * 窗口聚焦时的全量重读（useWikiIndex / useWikiDocument）照旧留着兜底；监听接上后索引那边降成 5 分钟一次。
+ * 主题共享数据（`<主题>/.data/<名>.json`）不进这条队列：重读后直接广播给打开着的模块（services/wiki/topicData）。
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
@@ -21,6 +22,8 @@ import {
   rewriteExternalMoveRefs,
 } from '@/services/topics/externalTopicChanges';
 import { syncStatusesFromIntro } from '@/services/topics/topicIntroSync';
+import { parseTopicDataRel } from '@reading/core/wikiModuleSpec';
+import { reloadTopicDataFile } from '@/services/wiki/topicData';
 import { createPageAttributionPorts, hashContent } from '@/services/wiki/pageAttribution';
 import { rekeyRelState } from '@/services/wiki/relocate';
 import {
@@ -174,8 +177,11 @@ export function useWikiWatcher(): void {
     let unlisten: (() => void) | null = null;
     void listen<WikiChangedPayload>('wiki:changed', event => {
       if (!alive || event.payload?.root !== root || !Array.isArray(event.payload.paths)) return;
-      const paths = event.payload.resync ? [...new Set([...event.payload.paths, ...knownTopLevelDirs(root)])] : event.payload.paths;
-      enqueue(root, paths);
+      const data = event.payload.paths.filter(rel => parseTopicDataRel(rel));
+      for (const rel of data) void reloadTopicDataFile(root, rel);
+      const changed = data.length > 0 ? event.payload.paths.filter(rel => !parseTopicDataRel(rel)) : event.payload.paths;
+      const paths = event.payload.resync ? [...new Set([...changed, ...knownTopLevelDirs(root)])] : changed;
+      if (paths.length > 0) enqueue(root, paths);
     }).then(off => {
       if (alive) unlisten = off;
       else off();

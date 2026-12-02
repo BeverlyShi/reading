@@ -5,6 +5,13 @@ import bridgeUrl from './interactiveModuleBridge.js?url&no-inline';
 
 export const MODULE_CHANNEL = 'reading-module-v1';
 
+/** 模块在哪（桥里 readingModule.getContext() 的返回值） */
+export interface ModuleContext {
+  page: string;
+  topic: string | null;
+  id: string | null;
+}
+
 /** 检查规则在 core（MCP 写入前也跑同一套），这里只把问题种类翻成界面文案 */
 const HTML_ISSUE_TEXT = {
   'too-large': 'editor:module.htmlTooLarge',
@@ -21,7 +28,7 @@ function parseModule(html: string): Document {
 export function validateModuleHtml(html: string): void { parseModule(html); }
 
 /** blob 文档继承宿主 CSP；宿主只需允许 blob 脚本，不需要 unsafe-inline/eval。 */
-export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string; runtimes?: readonly string[] }, texts: ModuleTexts = {}) {
+export function createModuleRuntime(html: string, token: string, initialState: ModuleState, reactModule?: { code: string; css: string; runtimes?: readonly string[] }, texts: ModuleTexts = {}, context: ModuleContext = { page: '', topic: null, id: null }) {
   const doc = parseModule(html);
   const urls: string[] = [];
   const blobUrl = (source: string, type: string) => {
@@ -55,6 +62,7 @@ export function createModuleRuntime(html: string, token: string, initialState: M
     boot.dataset.token = token;
     boot.dataset.state = JSON.stringify(initialState);
     boot.dataset.texts = JSON.stringify(texts);
+    boot.dataset.context = JSON.stringify(context);
     boot.dataset.lang = currentUiLanguage();
     doc.head.prepend(charset, policy, style, boot);
     if (reactModule) {

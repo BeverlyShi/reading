@@ -17,6 +17,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseTopicDataRel } from '../wikiModuleSpec.js';
 
 /** 自写登记的有效期 */
 export const SELF_WRITE_TTL_MS = 2000;
@@ -72,10 +73,12 @@ export function __resetSelfWrites(): void {
 /**
  * 监听不报的 rel：任何一段是隐藏项（`.git/`、`.reading/`、`.DS_Store`、`.gitkeep`、写主题文档的临时文件……），
  * 或文件名是编辑器临时文件（Office 的 `~$x.docx`、vim 的 `x.swp`、各种 `x~`）。
+ * 例外：主题共享数据 `<主题>/.data/<名>.json` 要报（助手直接改了它，打开着的模块得跟上）。
  */
 export function isIgnoredWikiRel(rel: string): boolean {
   const segs = rel.split(/[\\/]/).filter(Boolean);
   if (segs.length === 0) return true;
+  if (parseTopicDataRel(segs.join('/'))) return false;
   if (segs.some(seg => seg.startsWith('.'))) return true;
   const name = segs[segs.length - 1];
   return name.startsWith('~$') || /\.swp$/i.test(name) || name.endsWith('~');

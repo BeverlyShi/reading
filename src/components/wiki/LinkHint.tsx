@@ -5,7 +5,7 @@
  * 由 Tooltip.Trigger 的 render 接管，原来的 onClick / onMouseDown / className 照常生效。
  */
 
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Tooltip as TooltipPrimitive } from '@base-ui/react/tooltip';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -15,9 +15,25 @@ import { TYPE_META, typeDotClass } from './wikiVisuals';
 
 export const LINK_HINT_DELAY = 300;
 
+/**
+ * 按着鼠标（正在划选）时不弹：从链接上拖着选字，预览卡会盖住下面一行，拖过去就停在卡片上了
+ * （2026-12-02）。按下时已经开着的也收起来。
+ */
+let pressing = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', () => { pressing = true; }, true);
+  window.addEventListener('pointerup', () => { pressing = false; }, true);
+  window.addEventListener('blur', () => { pressing = false; });
+}
+
+function useHintOpen() {
+  const [open, setOpen] = useState(false);
+  return { open, onOpenChange: (next: boolean) => setOpen(next && !pressing) };
+}
+
 export function LinkHint({ hint, children }: { hint: string; children: ReactElement }) {
   return (
-    <Tooltip>
+    <Tooltip {...useHintOpen()}>
       <TooltipTrigger delay={LINK_HINT_DELAY} render={children} />
       <TooltipContent className="max-w-sm break-all">{hint}</TooltipContent>
     </Tooltip>
@@ -39,7 +55,7 @@ export function PagePreviewHint({ page, children }: {
 }) {
   const { t } = useTranslation('editor');
   return (
-    <TooltipPrimitive.Root>
+    <TooltipPrimitive.Root {...useHintOpen()}>
       <TooltipPrimitive.Trigger delay={PAGE_PREVIEW_DELAY} render={children} />
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Positioner side="bottom" align="start" sideOffset={6} className="isolate z-50">

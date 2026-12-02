@@ -62,9 +62,9 @@ describe('导入占位行', () => {
   const row = (over: Partial<TreeImportRow>): TreeImportRow => ({ id: '1', dir: 't', name: '乙', format: 'pdf', size: 1, status: 'queued', ...over });
   const names = (level: TopicTreeNode[]) => level.map(node => node.name);
 
-  it('按最终顺序插进去：文件夹在前，文件按名字', () => {
+  it('占位行排在落点那一层的最后，原有的行不动', () => {
     const merged = mergeTreeImports('t', [folder('t/报告'), page('t/甲', '甲'), page('t/丙', '丙')], [row({})]);
-    expect(names(merged)).toEqual(['报告', '丙', '甲', '乙']);
+    expect(names(merged)).toEqual(['报告', '甲', '丙', '乙']);
     expect(merged.find(node => node.name === '乙')).toMatchObject({ kind: 'book', pending: { id: '1' } });
   });
 

@@ -9,6 +9,8 @@
 import i18n, { currentUiLanguage } from '@/i18n';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
+import { parseTopicDataRel } from '@reading/core/wikiModuleSpec';
+import { isTreeOrderRel } from '@reading/core/topicTreeOrder';
 import { isWikiLayoutV2 } from './wikiLayoutFlag';
 
 export interface WikiEntry {
@@ -113,12 +115,15 @@ export async function listTree(root: string): Promise<WikiEntry[]> {
 }
 
 export async function readFile(root: string, rel: string): Promise<string> {
-  if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  if (!validateWikiRel(rel) && !parseTopicDataRel(rel) && !isTreeOrderRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@/platform');
   return await invoke<string>('wiki_read_file', { root, rel });
 }
 
 /**
+ * readFile / writeFile 除 .md 外还认主题共享数据 `<主题>/.data/<名>.json`（形状见 core 的 parseTopicDataRel）
+ * 与左栏顺序文件 `<主题>/.tree-order.json`（见 core 的 topicTreeOrder）。
+ *
  * 写入后 Rust 侧自动提交一次 git（失败静默降级，不影响写入）。
  *
  * `commit: false` 只落盘不提交——编辑器的自动保存靠它：敲字期间频繁落盘保命，
@@ -130,7 +135,7 @@ export async function writeFile(
   content: string,
   opts?: { commit?: boolean },
 ): Promise<void> {
-  if (!validateWikiRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  if (!validateWikiRel(rel) && !parseTopicDataRel(rel) && !isTreeOrderRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
   const { invoke } = await import('@/platform');
   await invoke('wiki_write_file', { root, rel, content, commit: opts?.commit ?? true });
 }

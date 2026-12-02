@@ -3,13 +3,16 @@
  * 分隔线、报错、填 key 卡），每轮末尾放这一轮建了/改了的页面卡片。
  */
 
-import { useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, BookOpen, Brain, Check, ChevronRight, FileCode, FileText, SquareTerminal, TextQuote, TriangleAlert, Wrench } from '@/components/ui/icons';
+import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
+import { slashSkillById, skillText } from '@/services/agent/slashSkills';
 import { openAttachment } from '@/services/agentAttachments';
 import { openUrl } from '@/platform';
 import { saveApiKey } from '@/services/translationService';
@@ -168,87 +171,274 @@ function QuestionTrace({ block, t }: { block: Extract<AgentBlock, { kind: 'quest
   return <Collapsible label={t('qAsked')} icon={<Check size={14} aria-hidden />}>{lines}</Collapsible>;
 }
 
-/** 问卷：单选点了就到下一题（最后一题直接提交），多选、自己写用「下一题 / 提交」 */
-function Questionnaire({ block, t }: { block: Extract<AgentBlock, { kind: 'question' }>; t: T }) {
+/** 动效参数照参考组件：切题 0.2s 滑入 / 0.12s 滑出，卡片变高 0.3s、变矮 0.24s */
+const Q_EASE = [0.22, 1, 0.36, 1] as const;
+const Q_SPRING = { type: 'spring', stiffness: 520, damping: 32, mass: 0.7 } as const;
+/** 答完后卡片停在「已回答」多久再收起 */
+const Q_LINGER_MS = 1100;
+const Q_VARIANTS = {
+  enter: (dir: number) => ({ opacity: 0, x: 10 * dir }),
+  center: { opacity: 1, x: 0, transition: { duration: 0.2, ease: Q_EASE } },
+  exit: (dir: number) => ({ opacity: 0, x: -8 * dir, transition: { duration: 0.12, ease: Q_EASE } }),
+};
+
+/** 图标替换：旧的缩小、模糊、淡出，新的弹出 */
+function IconSwap({ id, children }: { id: string; children: ReactNode }) {
+  const hidden = { opacity: 0, scale: 0.6, filter: 'blur(2px)' };
+  return (
+    <span className="ag-qn-ic" aria-hidden>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span key={id} initial={hidden} animate={{ opacity: 1, scale: 1, filter: 'blur(0px)' }} exit={hidden} transition={Q_SPRING}>
+          {children}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
+/** 文字替换：旧的往上滚走，新的从下面滚上来 */
+function RollText({ id, className, children }: { id: string; className?: string; children: ReactNode }) {
+  return (
+    <span className={`ag-qn-roll ${className ?? ''}`}>
+      <AnimatePresence mode="popLayout" initial={false}>
+        <motion.span
+          key={id}
+          initial={{ opacity: 0, y: '70%', filter: 'blur(3px)' }}
+          animate={{ opacity: 1, y: 0, filter: 'blur(0px)', transition: { duration: 0.28, ease: Q_EASE } }}
+          exit={{ opacity: 0, y: '-70%', filter: 'blur(3px)', transition: { duration: 0.2, ease: Q_EASE } }}
+        >
+          {children}
+        </motion.span>
+      </AnimatePresence>
+    </span>
+  );
+}
+
+/** 卡片高度跟着内容滑动，不瞬间跳 */
+function useAnimatedHeight() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | 'auto'>('auto');
+  const grew = useRef(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const h = el.offsetHeight;
+      setHeight(prev => {
+        grew.current = prev === 'auto' || h >= prev;
+        return h;
+      });
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return { ref, height, transition: { duration: grew.current ? 0.3 : 0.24, ease: Q_EASE } };
+}
+
+type QStatus = 'pending' | 'answered' | 'dismissed';
+
+/**
+ * 问卷：单选点了 0.24s 后到下一题，最后一题单选点了直接提交；多选、自己写用箭头 / 提交。
+ * 提交后卡片原地收成「已回答」停一会儿（onSettled 后由外面卸掉），历史里再留一行可展开的记录。
+ */
+function Questionnaire({ block, t, onAnswered, onSettled }: {
+  block: Extract<AgentBlock, { kind: 'question' }>;
+  t: T;
+  onAnswered: () => void;
+  onSettled: () => void;
+}) {
   const answerQuestion = useAgentStore(s => s.answerQuestion);
   const [step, setStep] = useState(0);
+  const [dir, setDir] = useState(1);
   const [answers, setAnswers] = useState<AskAnswer[]>(() => block.questions.map(() => null));
   const [custom, setCustom] = useState('');
+  const [status, setStatus] = useState<QStatus>('pending');
+  const timer = useRef(0);
+  const frame = useAnimatedHeight();
   const q: AskQuestion = block.questions[step];
   const total = block.questions.length;
   const isLast = step === total - 1;
-
-  const commit = (next: AskAnswer[]) => {
-    setAnswers(next);
-    setCustom('');
-    if (isLast) answerQuestion(block.id, next);
-    else setStep(step + 1);
-  };
-  const setAt = (value: AskAnswer): AskAnswer[] => answers.map((a, i) => (i === step ? value : a));
   const current = answers[step];
   const picked = (opt: string) => (Array.isArray(current) ? current.includes(opt) : current === opt);
+  const pickedCount = Array.isArray(current) ? current.length : 0;
+  const answered = custom.trim() !== '' || (q.multiple ? pickedCount > 0 : current != null);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useEffect(() => {
+    if (status === 'pending') return;
+    const id = window.setTimeout(onSettled, Q_LINGER_MS);
+    return () => window.clearTimeout(id);
+  }, [status, onSettled]);
+
+  const settle = (final: AskAnswer[] | null) => {
+    window.clearTimeout(timer.current);
+    if (final) setAnswers(final);
+    setStatus(final ? 'answered' : 'dismissed');
+    onAnswered();
+    answerQuestion(block.id, final);
+  };
+  const goTo = (n: number) => {
+    window.clearTimeout(timer.current);
+    setDir(n < step ? -1 : 1);
+    setStep(n);
+    setCustom('');
+  };
+  const commit = (next: AskAnswer[]) => {
+    setAnswers(next);
+    if (isLast) settle(next);
+    else goTo(step + 1);
+  };
+  const setAt = (value: AskAnswer): AskAnswer[] => answers.map((a, i) => (i === step ? value : a));
 
   const pick = (opt: string) => {
+    if (status !== 'pending') return;
     if (q.multiple) {
       const list = Array.isArray(current) ? current : [];
       const next = list.includes(opt) ? list.filter(o => o !== opt) : [...list, opt];
       setAnswers(setAt(next.length ? next : null));
-    } else {
-      commit(setAt(opt));
+      return;
     }
+    const next = setAt(opt);
+    setAnswers(next);
+    setCustom('');
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => commit(next), 240);
   };
   const next = () => {
+    if (!answered) return;
     const text = custom.trim();
     commit(setAt(text ? (q.multiple ? [...(Array.isArray(current) ? current : []), text] : text) : current));
   };
 
+  const pending = status === 'pending';
   return (
-    <div className="ag-qc-wrap">
-      <div className="ag-qc" role="group">
-        {total > 1 && <div className="ag-qn-prog">{t('qProgress', { n: step + 1, total })}</div>}
-        <div className="ag-qn-title">{q.question}</div>
-        {q.options && q.options.length > 0 && (
-          <div className="ag-qn-choices">
-            {q.options.map(opt => (
-              <button
-                key={opt}
-                type="button"
-                className="ag-qn-choice"
-                data-type={q.multiple ? 'checkbox' : 'radio'}
-                data-checked={picked(opt) ? '1' : '0'}
-                role={q.multiple ? 'menuitemcheckbox' : 'menuitemradio'}
-                aria-checked={picked(opt)}
-                onClick={() => pick(opt)}
-              >
-                <span className="ag-qn-ind">{picked(opt) && (q.multiple ? <Check size={10} aria-hidden /> : <span style={{ width: 6, height: 6, borderRadius: 999, background: 'var(--sidebar)' }} />)}</span>
-                <span style={{ minWidth: 0, flex: 1 }}>{opt}</span>
+    <motion.div
+      className="ag-qc-wrap"
+      initial={{ opacity: 0, y: 10 }}
+      animate={{ opacity: 1, y: 0, transition: { duration: 0.26, ease: Q_EASE } }}
+      exit={{ opacity: 0, y: 8, transition: { duration: 0.18, ease: Q_EASE } }}
+    >
+      <motion.div className="ag-qc" role="group" data-state={status} initial={false} animate={{ height: frame.height }} transition={frame.transition}>
+        <div ref={frame.ref} className="ag-qc-in">
+          <div className="ag-qn-hd">
+            <IconSwap id={status}>
+              {status === 'pending' ? <CircleHelp size={16} /> : status === 'answered' ? <Check size={16} /> : <X size={16} />}
+            </IconSwap>
+            <RollText id={pending ? `q${step}` : status} className="ag-qn-title">
+              {pending ? q.question : status === 'answered' ? t('qAnswered') : t('qClosed')}
+            </RollText>
+            {pending ? (
+              total > 1 && <RollText id={`n${step}`} className="ag-qn-prog">{`${step + 1} / ${total}`}</RollText>
+            ) : (
+              <RollText id={`b${status}`} className="ag-qn-badge">{status === 'answered' ? t('qBadgeAnswered') : t('qBadgeClosed')}</RollText>
+            )}
+            {pending && (
+              <button type="button" className="ag-qn-x" aria-label={t('qDismiss')} title={t('qDismiss')} onClick={() => settle(null)}>
+                <X size={14} aria-hidden />
               </button>
-            ))}
+            )}
           </div>
-        )}
-        <input
-          className="ag-qn-field"
-          value={custom}
-          placeholder={t('qOtherPlaceholder')}
-          onChange={e => setCustom(e.target.value)}
-          onKeyDown={e => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing && custom.trim()) {
-              e.preventDefault();
-              next();
-            }
-          }}
-        />
-        <div className="ag-qn-actions">
-          {step > 0 && <button type="button" className="ag-btn ag-btn-outline" onClick={() => setStep(step - 1)}>{t('qPrev')}</button>}
-          <button type="button" className="ag-btn ag-btn-outline" onClick={() => answerQuestion(block.id, null)}>{t('qDismiss')}</button>
-          <span style={{ flex: 1 }} />
-          <button type="button" className="ag-btn ag-btn-outline" onClick={() => commit(setAt(null))}>{t('qSkip')}</button>
-          {(q.multiple || custom.trim()) && (
-            <button type="button" className="ag-btn ag-btn-default" onClick={next}>{isLast ? t('qSubmit') : t('qNext')}</button>
-          )}
+          <div className="ag-qn-body">
+            <AnimatePresence mode="popLayout" initial={false}>
+              {pending ? (
+                <motion.div key="form" exit={{ opacity: 0, transition: { duration: 0.14, ease: Q_EASE } }}>
+                  <AnimatePresence mode="wait" initial={false} custom={dir}>
+                    <motion.div key={step} className="ag-qn-q" custom={dir} variants={Q_VARIANTS} initial="enter" animate="center" exit="exit">
+                      {q.multiple && <div className="ag-qn-sub" style={{ marginTop: -8 }}>{t('qMultiple')}</div>}
+                      {q.options && q.options.length > 0 && (
+                        <div className="ag-qn-choices" role={q.multiple ? 'group' : 'radiogroup'}>
+                          {q.options.map(opt => (
+                            <button
+                              key={opt}
+                              type="button"
+                              className="ag-qn-choice"
+                              data-type={q.multiple ? 'checkbox' : 'radio'}
+                              data-checked={picked(opt) ? '1' : '0'}
+                              role={q.multiple ? 'checkbox' : 'radio'}
+                              aria-checked={picked(opt)}
+                              onClick={() => pick(opt)}
+                            >
+                              <span className="ag-qn-ind">
+                                <AnimatePresence initial={false}>
+                                  {picked(opt) && (
+                                    <motion.span
+                                      style={{ display: 'grid' }}
+                                      initial={{ scale: 0.4, opacity: 0 }}
+                                      animate={{ scale: 1, opacity: 1 }}
+                                      exit={{ scale: 0.4, opacity: 0, transition: { duration: 0.1 } }}
+                                      transition={Q_SPRING}
+                                    >
+                                      {q.multiple ? <Check size={10} aria-hidden /> : <span className="ag-qn-dot" />}
+                                    </motion.span>
+                                  )}
+                                </AnimatePresence>
+                              </span>
+                              <span style={{ minWidth: 0, flex: 1 }}>{opt}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      <input
+                        className="ag-qn-field"
+                        value={custom}
+                        placeholder={q.multiple ? t('qOtherPlaceholderMulti') : t('qOtherPlaceholder')}
+                        onChange={e => {
+                          setCustom(e.target.value);
+                          // 单选自己写了就不算选中的那项
+                          if (!q.multiple && e.target.value.trim() && current != null) {
+                            window.clearTimeout(timer.current);
+                            setAnswers(setAt(null));
+                          }
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing && answered) {
+                            e.preventDefault();
+                            next();
+                          }
+                        }}
+                      />
+                    </motion.div>
+                  </AnimatePresence>
+                  <div className="ag-qn-actions">
+                    {total > 1 && (
+                      <>
+                        <button type="button" className="ag-qn-nav" aria-label={t('qPrev')} title={t('qPrev')} disabled={step === 0} onClick={() => goTo(step - 1)}>
+                          <ChevronLeft size={16} aria-hidden />
+                        </button>
+                        <span className="ag-qn-dots" role="img" aria-label={t('qProgress', { n: step + 1, total })}>
+                          {block.questions.map((_, i) => (
+                            <motion.span key={i} initial={false} animate={{ scale: i > step ? 0.75 : 1, opacity: i > step ? 0.35 : 1 }} transition={Q_SPRING} />
+                          ))}
+                        </span>
+                      </>
+                    )}
+                    <button type="button" className="ag-qn-skip" onClick={() => (isLast ? settle(setAt(null)) : goTo(step + 1))}>{t('qSkip')}</button>
+                    {isLast ? (
+                      <button type="button" className="ag-btn ag-btn-default ag-qn-go wide" disabled={!answered} onClick={next}>
+                        {q.multiple && pickedCount > 0 ? t('qSubmitCount', { count: pickedCount }) : t('qSubmit')}
+                        <ArrowRight size={14} aria-hidden />
+                      </button>
+                    ) : (
+                      <button type="button" className="ag-btn ag-btn-default ag-qn-go" aria-label={t('qNext')} title={t('qNext')} disabled={!answered} onClick={next}>
+                        <ChevronRight size={16} aria-hidden />
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              ) : (
+                <motion.div key="result" className="ag-qn-res" initial={{ opacity: 0 }} animate={{ opacity: 1, transition: { duration: 0.2, delay: 0.06, ease: Q_EASE } }}>
+                  {status === 'answered'
+                    ? block.questions.map((qq, i) => (
+                        <div key={i}>{qq.question} <b>{answerText(answers[i], t)}</b></div>
+                      ))
+                    : <div>{t('qClosedNote')}</div>}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
         </div>
-      </div>
-    </div>
+      </motion.div>
+    </motion.div>
   );
 }
 
@@ -356,11 +546,17 @@ function SentQuote({ text }: { text: string }) {
   );
 }
 
+/** 技能词：蓝字，斜杠浅一档（输入框里和发出去的消息里同一个样子） */
+export function SkillWord({ command }: { command: string }) {
+  return <span className="ag-tok"><span className="ag-tok-sl">/</span>{command}</span>;
+}
+
 function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }) {
   const { t } = useTranslation('agent');
   const setPreview = useAgentStore(s => s.setPreview);
   const images = block.images ?? [];
   const files: AgentAttachment[] = block.files ?? [];
+  const skill = slashSkillById(block.skill);
   return (
     <div className="ag-msg end ag-msg-in">
       {block.quote && <SentQuote text={block.quote.text} />}
@@ -387,7 +583,12 @@ function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }
           ))}
         </div>
       )}
-      {block.text && <div className="ag-bub">{block.text}</div>}
+      {skill ? (
+        <div className="ag-bub">
+          <SkillWord command={skillText(skill).command} />
+          {block.text ? ` ${block.text}` : null}
+        </div>
+      ) : block.text && <div className="ag-bub">{block.text}</div>}
     </div>
   );
 }
@@ -410,7 +611,10 @@ export function AgentMessages({ onOpenPage }: { onOpenPage: (change: PageChange)
   const busy = useAgentStore(s => s.busy);
   const turns = toTurns(blocks);
   const lastBlock = blocks[blocks.length - 1];
-  const pendingQuestion = blocks.find((b): b is Extract<AgentBlock, { kind: 'question' }> => b.kind === 'question' && !b.done);
+  // 答完的问卷在原处停一会儿显示「已回答」再收起，这段时间历史里先不出那一行记录
+  const [lingerId, setLingerId] = useState<string | null>(null);
+  const shownQuestion = blocks.find((b): b is Extract<AgentBlock, { kind: 'question' }> => b.kind === 'question' && (!b.done || b.id === lingerId));
+  const clearLinger = useCallback(() => setLingerId(null), []);
   const waitingFirstToken = busy && (lastBlock?.kind === 'user' || lastBlock?.kind === 'tool' && lastBlock.status !== 'running');
 
   return (
@@ -433,7 +637,7 @@ export function AgentMessages({ onOpenPage }: { onOpenPage: (change: PageChange)
                 {thoughts && (
                   <Collapsible label={t('thought')} icon={<Brain size={14} aria-hidden />}>{thoughts}</Collapsible>
                 )}
-                {turn.blocks.map((b, bi) => b.kind === 'page' ? null : (
+                {turn.blocks.map((b, bi) => b.kind === 'page' || (b.kind === 'question' && b.id === lingerId) ? null : (
                   <AssistantBlock key={bi} block={b} live={busy && isLastTurn && b === lastBlock} t={t} />
                 ))}
                 {isLastTurn && waitingFirstToken && <span className="ag-shim ag-in">{t('thinking')}</span>}
@@ -447,7 +651,13 @@ export function AgentMessages({ onOpenPage }: { onOpenPage: (change: PageChange)
           </div>
         );
       })}
-      {pendingQuestion && <Questionnaire key={pendingQuestion.id} block={pendingQuestion} t={t} />}
+      <MotionConfig reducedMotion="user">
+        <AnimatePresence>
+          {shownQuestion && (
+            <Questionnaire key={shownQuestion.id} block={shownQuestion} t={t} onAnswered={() => flushSync(() => setLingerId(shownQuestion.id))} onSettled={clearLinger} />
+          )}
+        </AnimatePresence>
+      </MotionConfig>
     </>
   );
 }

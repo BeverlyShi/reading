@@ -9,7 +9,9 @@
  * - 在 wiki 索引里 → 页面（总结 / 概念 / 实体）；摘录页不单列——它跟着原文走，打开原文后在地图抽屉的「我的摘录」里看
  * - 都不是 → 不出（.gitkeep、外来的零散文件）
  *
- * 排序：文件夹在前（按名字），再下面是文件（按标题）；同一层里概念、实体排在总结和原文后面，免得助手写一批概念把总结冲散。
+ * 排序（2026-12 改混排，照 Notion / 飞书知识库）：同一层里文件夹和文件不分先后。用户手排过的按顺序记录（TreeOrder，
+ * 盘上是 `<主题>/.tree-order.json`，见 services/topics/topicTreeOrder）；记录外的项按名字自然排序（「02」在「10」前面）排在后面；
+ * 导入中的占位行排在最后。
  * 主题本身那份文件（主题.md）不进树——它就是首页。
  */
 
@@ -60,6 +62,11 @@ export interface TreeImportRow {
 
 const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' });
 
+/** 左栏手排顺序：文件夹 rel（主题根就是主题文件夹）→ 子项名字（磁盘上的文件名 / 文件夹名）的有序列表 */
+export type TreeOrder = ReadonlyMap<string, readonly string[]>;
+
+export const NO_TREE_ORDER: TreeOrder = new Map();
+
 function baseName(rel: string): string {
   return rel.split('/').pop() ?? rel;
 }
@@ -69,12 +76,57 @@ function parentOf(rel: string): string {
   return i < 0 ? '' : rel.slice(0, i);
 }
 
-function compareNodes(a: TopicTreeNode, b: TopicTreeNode): number {
-  const rank = (n: TopicTreeNode) => {
-    if (n.kind === 'folder') return 0;
-    return n.kind === 'page' && (n.pageType === 'concept' || n.pageType === 'entity') ? 2 : 1;
+const isPendingNode = (node: TopicTreeNode) => node.kind === 'book' && !!node.pending;
+
+/**
+ * 一层排好：记录里有的按记录，记录外的按名字自然排序排在后面（文件夹和文件不分先后），导入中的占位行垫底。
+ * 记录里有、这一层已经没有的名字自然被跳过。
+ */
+export function sortTreeLevel(nodes: TopicTreeNode[], dir: string, order: TreeOrder): TopicTreeNode[] {
+  const recorded = order.get(dir);
+  const at = new Map((recorded ?? []).map((name, i) => [name, i]));
+  const rank = (node: TopicTreeNode) => (isPendingNode(node) ? Infinity : at.get(baseName(node.rel)) ?? -1);
+  return nodes.sort((a, b) => {
+    const ra = rank(a), rb = rank(b);
+    if (ra === rb) return ra === Infinity ? 0 : collator.compare(a.name, b.name);
+    if (ra === Infinity || rb === Infinity) return ra === Infinity ? 1 : -1;
+    // 记录外的（-1）排在记录里的后面
+    if (ra === -1) return 1;
+    if (rb === -1) return -1;
+    return ra - rb;
+  });
+}
+
+/** 整棵树按顺序记录重排（就地排，返回同一个数组） */
+export function sortTopicTree(topicDir: string, nodes: TopicTreeNode[], order: TreeOrder): TopicTreeNode[] {
+  const walk = (level: TopicTreeNode[], dir: string) => {
+    sortTreeLevel(level, dir, order);
+    for (const node of level) if (node.kind === 'folder') walk(node.children, node.rel);
   };
-  return rank(a) - rank(b) || collator.compare(a.name, b.name);
+  walk(nodes, topicDir);
+  return nodes;
+}
+
+/** 一层里能记进顺序的名字（占位行不算），按现在的显示顺序 */
+export function treeLevelNames(level: readonly TopicTreeNode[]): string[] {
+  return level.filter(node => !isPendingNode(node)).map(node => baseName(node.rel));
+}
+
+/**
+ * 拖动松手后这一层的新顺序：picked 是落进这一层的几项（名字已按落盘后的算好、保持原来的相对顺序），
+ * 插在 before 这一行前面（null = 放到最后）；这一层里原有的 picked 项先拿掉。
+ */
+export function reorderTreeLevel(
+  level: readonly TopicTreeNode[],
+  picked: ReadonlyArray<{ rel: string; name: string }>,
+  before: string | null,
+): string[] {
+  const leaving = new Set(picked.map(item => item.rel));
+  const rest = level.filter(node => !isPendingNode(node) && !leaving.has(node.rel));
+  const at = before === null ? -1 : rest.findIndex(node => node.rel === before);
+  const names = rest.map(node => baseName(node.rel));
+  const i = at === -1 ? names.length : at;
+  return [...names.slice(0, i), ...picked.map(item => item.name), ...names.slice(i)];
 }
 
 /**
@@ -85,6 +137,7 @@ export function buildTopicTree(
   entries: readonly WikiEntry[],
   index: Pick<WikiIndex, 'byRel' | 'sourceRefs'>,
   books: readonly Pick<Book, 'id' | 'title' | 'format' | 'relPath' | 'firstOpenedAt'>[],
+  order: TreeOrder = NO_TREE_ORDER,
 ): TopicTreeNode[] {
   const prefix = `${topicDir}/`;
   const bookByRel = new Map<string, (typeof books)[number]>();
@@ -165,12 +218,7 @@ export function buildTopicTree(
     (childrenOf(parentOf(rel)) ?? rootChildren).push(bookNode(book, rel));
   }
 
-  const sortLevel = (nodes: TopicTreeNode[]) => {
-    nodes.sort(compareNodes);
-    for (const node of nodes) if (node.kind === 'folder') sortLevel(node.children);
-  };
-  sortLevel(rootChildren);
-  return rootChildren;
+  return sortTopicTree(topicDir, rootChildren, order);
 }
 
 /** 搜索：留下名字含关键词的节点和它们的上级文件夹；返回新树（文件夹里没命中的孩子去掉） */
@@ -191,7 +239,7 @@ export function filterTopicTree(nodes: readonly TopicTreeNode[], query: string):
 }
 
 /**
- * 把导入中的文件按最终位置插进树（和真文件同一套排序）；还不存在的子文件夹先搭出来。
+ * 把导入中的文件按最终位置插进树（落点文件夹的最后，导入完会按这个位置记进顺序）；还不存在的子文件夹先搭出来。
  * 导入完、真文件已经进树的不再出占位；真文件还没刷出来时占位继续转。
  */
 export function mergeTreeImports(topicDir: string, nodes: readonly TopicTreeNode[], items: readonly TreeImportRow[]): TopicTreeNode[] {
@@ -204,7 +252,6 @@ export function mergeTreeImports(topicDir: string, nodes: readonly TopicTreeNode
     return node.kind === 'folder' ? { ...node, children: clone(node.children) } : node;
   });
   const root = clone(nodes);
-  const touched = new Set<TopicTreeNode[]>();
   for (const item of own) {
     if (item.status === 'done' && (!item.rel || known.has(item.rel))) continue;
     let level = root;
@@ -215,7 +262,6 @@ export function mergeTreeImports(topicDir: string, nodes: readonly TopicTreeNode
       if (!folder) {
         folder = { kind: 'folder', rel: dir, name: segment, children: [] };
         level.push(folder);
-        touched.add(level);
       }
       level = folder.children;
     }
@@ -229,9 +275,7 @@ export function mergeTreeImports(topicDir: string, nodes: readonly TopicTreeNode
       fileRel: '',
       pending: item,
     });
-    touched.add(level);
   }
-  for (const level of touched) level.sort(compareNodes);
   return root;
 }
 
@@ -315,7 +359,11 @@ function rebaseNode(node: TopicTreeNode, to: string): TopicTreeNode {
   return { ...node, rel: to };
 }
 
-export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp): TopicTreeNode[] {
+/**
+ * 新到的行插进落点那一层后按 order 排（新建、挪进来的项由调用方先记进顺序；没记的按名字排在记录后面）；
+ * 改名原地换掉，位置不动。
+ */
+export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOptimisticOp, order: TreeOrder = NO_TREE_ORDER): TopicTreeNode[] {
   if (op.kind === 'add') {
     if (findTreeNode(nodes, op.node.rel)) return nodes;
     const dir = parentOf(op.node.rel);
@@ -324,18 +372,28 @@ export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOp
     const level = levelOf(topicDir, root, dir);
     if (!level) return nodes;
     level.push(op.node);
-    level.sort(compareNodes);
+    sortTreeLevel(level, dir, order);
     return root;
   }
   const moves = op.kind === 'move' ? op.moves : op.kind === 'rename' ? [{ from: op.from, to: op.to }] : [];
   const leaving = new Set(op.kind === 'delete' ? op.rels : moves.map(move => move.from));
   const pulled = new Map<string, TopicTreeNode>();
   const present = new Set<string>();
-  const strip = (level: readonly TopicTreeNode[]): TopicTreeNode[] => level.flatMap<TopicTreeNode>(node => {
-    present.add(node.rel);
-    if (leaving.has(node.rel)) { pulled.set(node.rel, node); return []; }
-    return node.kind === 'folder' ? [{ ...node, children: strip(node.children) }] : [node];
-  });
+  /** 改名：原来那一行在它那一层的位置，新名字插回同一个位置 */
+  let renameSlot: { level: TopicTreeNode[]; at: number } | null = null;
+  const strip = (level: readonly TopicTreeNode[]): TopicTreeNode[] => {
+    const out: TopicTreeNode[] = [];
+    for (const node of level) {
+      present.add(node.rel);
+      if (leaving.has(node.rel)) {
+        pulled.set(node.rel, node);
+        if (op.kind === 'rename') renameSlot = { level: out, at: out.length };
+        continue;
+      }
+      out.push(node.kind === 'folder' ? { ...node, children: strip(node.children) } : node);
+    }
+    return out;
+  };
   const root = strip(nodes);
   if (op.kind === 'delete') return pulled.size > 0 ? root : nodes;
   // 新位置已经有了（真结果进树）就不再补；原处还在就挪过去；原处也没了（刷新到一半）就拿松手时那一行顶上
@@ -347,10 +405,16 @@ export function applyTreeOp(topicDir: string, nodes: TopicTreeNode[], op: TreeOp
     return [op.kind === 'rename' ? { ...moved, name: op.name } : moved];
   });
   if (pulled.size === 0 && arriving.length === 0) return nodes;
-  const level = levelOf(topicDir, root, op.kind === 'move' ? op.targetDir : parentOf(op.from));
+  const slot = renameSlot as { level: TopicTreeNode[]; at: number } | null;
+  if (op.kind === 'rename' && slot) {
+    slot.level.splice(slot.at, 0, ...arriving);
+    return root;
+  }
+  const dir = op.kind === 'move' ? op.targetDir : parentOf(op.from);
+  const level = levelOf(topicDir, root, dir);
   if (!level) return nodes;
   level.push(...arriving);
-  level.sort(compareNodes);
+  sortTreeLevel(level, dir, order);
   return root;
 }
 

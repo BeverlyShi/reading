@@ -223,11 +223,26 @@ export function splitQuoteBlock(text: string): { text: string; quote?: AgentQuot
   return { text: rest };
 }
 
+// ── 技能（输入框开头 /技能词）──────────────────────────────────────────────────
+//
+// 界面把开头的技能词换成 `/skill:<名字>` 发出去，Pi 展开成整段技能说明 + 用户那句（见 Pi 的 parseSkillBlock）。
+// 回放、起标题时再拆回「哪个技能 + 用户自己写的话」，技能全文不显示。
+
+const SKILL_RE = /^<skill name="([^"]+)" location="([^"]+)">\n([\s\S]*?)\n<\/skill>(?:\n\n([\s\S]+))?$/;
+
+/** 从 Pi 展开后的那句话里拿出技能名和用户的话；不是技能段就原样返回 */
+export function splitSkillBlock(text: string): { skill: string | null; text: string } {
+  const m = SKILL_RE.exec(text);
+  if (!m) return { skill: null, text };
+  return { skill: m[1], text: (m[4] ?? '').trim() };
+}
+
 // ── 打开老会话时回放给界面的记录 ───────────────────────────────────────────
 
 export type AgentHistoryItem =
   /** images：data: 地址（会话里存的是缩小后的图）；files：图片以外的附件 */
-  | { kind: 'user'; text: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
+  /** skill：这句点名用了哪个技能（技能 id），text 只是用户自己写的话 */
+  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
   | { kind: 'assistant'; text: string; thinking?: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; ok: boolean; error?: string }
   | { kind: 'page'; change: PageChange }
@@ -255,6 +270,30 @@ export interface AgentStartOptions {
   allowBash: boolean;
 }
 
+/**
+ * 后台任务（模块请助手做事，学习路线批 2）：独立会话、只读，跑完把最后输出的 JSON 交回。
+ * 和聊天的会话互不影响：关掉、切换聊天不会打断任务
+ */
+export interface AgentTaskOptions {
+  /** 任务号（界面生成）：同一个号同时只能有一个任务 */
+  id: string;
+  /** 要助手做的事 */
+  task: string;
+  /** 交给助手的数据（任意 JSON） */
+  input?: unknown;
+  /** 模块所在的主题目录（相对 wiki 根）；不在主题里为 null */
+  topic: string | null;
+  model?: AgentModelId;
+  /** 提示词与错误文案的语言；默认读 app 设置 */
+  lang?: 'zh' | 'en';
+  apiKey?: string;
+  /** 同 AgentStartOptions.keys */
+  keys?: Record<string, string>;
+}
+
+/** task 的回复：任务失败也是正常回复（ok: false），不走请求失败 */
+export type AgentTaskResult = { ok: true; value: unknown } | { ok: false; error: string };
+
 export type AgentHostRequest =
   | { op: 'start'; options: AgentStartOptions }
   | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote }
@@ -264,7 +303,11 @@ export type AgentHostRequest =
   | { op: 'close' }
   | { op: 'list' }
   | { op: 'rename'; path: string; name: string }
-  | { op: 'delete'; path: string };
+  | { op: 'delete'; path: string }
+  /** 跑完才回复 AgentTaskResult */
+  | { op: 'task'; options: AgentTaskOptions }
+  /** 取消排队中或运行中的任务；那个任务回复 ok: false */
+  | { op: 'cancelTask'; id: string };
 
 /** start 的回复 */
 export interface AgentStarted {

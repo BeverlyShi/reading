@@ -9,6 +9,7 @@
  *   · deleteEntries：页面直接删（返回链到它的页面），资料先从所在主题拿掉（别的主题有替身就交出去），没人用才真删；
  *     替身只删替身；文件夹空的直接删，不空要 withContents 才逐项删里面的东西；
  *   · addAlias / removeAlias：替身的增删。
+ * 左栏手排顺序跟着改：挪动、改名走 relocate 时由它收尾；删掉的在 deleteEntries 最后摘掉。
  * 逐项执行，一项失败不拦其他项。纯服务：不弹 toast、不碰标签；树与索引由底层（relocate 等）刷新，调用方需要时再刷一次。
  *
  * 文件树与书库默认从 store 取，测试和工具可以经 ctx 显式传。index 用调用方给的那份；一批里前面的项动过盘之后，
@@ -20,6 +21,7 @@ import { buildTopicTree, type TopicTreeNode } from '@/components/topics/topicTre
 import { freeSourceRel, moveBooksToFolder, refreshWikiViews, undoBookMoves } from '@/services/sources/bookFolders';
 import { addBookRef, refsOfBook, removeBookFromTopic, removeBookRefs } from '@/services/sources/bookRefs';
 import { relocate, type RelMove } from '@/services/wiki/relocate';
+import { forgetTreeOrder } from './topicTreeOrder';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { INBOX_DIR } from '@/services/wiki/wikiLayout';
 import { deleteFile, ensureDir, readFile, removeDir, type WikiEntry } from '@/services/wiki/wikiService';
@@ -422,6 +424,8 @@ export async function deleteEntries(
   };
 
   for (const entry of entries) results.push(await deleteOne(entry));
+  const gone = results.filter(result => result.status === 'deleted').map(result => result.rel);
+  if (gone.length > 0) await forgetTreeOrder(root, gone).catch(e => console.warn('[topicFileOps] tree order cleanup skipped:', e));
   return results;
 }
 

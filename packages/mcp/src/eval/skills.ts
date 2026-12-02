@@ -38,8 +38,12 @@ export function parseSkill(text: string, fallbackName: string): EvalSkill {
   return { name: meta.name || fallbackName, description: meta.description ?? '', text };
 }
 
+/** 只给 app 内助手、不进插件包的 skill（与 scripts/pack-plugin.mjs 的 APP_ONLY_SKILLS 保持一致）：评测台模拟的是插件 */
+export const APP_ONLY_SKILLS: readonly string[] = ['learning-plan'];
+
 export async function loadSkills(dir: string = PLUGIN_SKILLS_DIR): Promise<EvalSkill[]> {
-  const names = (await readdir(dir, { withFileTypes: true })).filter(d => d.isDirectory()).map(d => d.name).sort();
+  const names = (await readdir(dir, { withFileTypes: true }))
+    .filter(d => d.isDirectory() && !APP_ONLY_SKILLS.includes(d.name)).map(d => d.name).sort();
   return Promise.all(names.map(async name => parseSkill(await readFile(join(dir, name, 'SKILL.md'), 'utf8'), name)));
 }
 

@@ -44,6 +44,14 @@ describe('checkWikiFile：页面', () => {
     expect(check.problems.join('\n')).toMatch(/模块代码块格式不对/);
   });
 
+  it('模块用了共享数据却没声明 data 权限 → 提醒补围栏属性', async () => {
+    const module = '```reading-module {"version":1,"title":"进度","format":"react","id":"progress"}\n'
+      + 'import { useTopicData } from "@/lib/reading-app"\nimport { EditableText } from "@/components/ui/editable-text"\n'
+      + 'export default () => { const [p] = useTopicData("plan", {}); return <p><EditableText id="t">进度</EditableText>{String(p)}</p> }\n```';
+    const check = await checkWikiFile('主题/笔记.md', `正文\n\n${module}\n`, null, d);
+    expect(check.problems.join('\n')).toMatch(/"permissions": \["data"\]/);
+  });
+
   it('改前有的行尾块 id 改后丢了 → 指出来', async () => {
     const check = await checkWikiFile('主题/笔记.md', '第一段\n', '第一段 ^ab12cd\n', d);
     expect(check.problems.join('\n')).toMatch(/\^ab12cd/);
