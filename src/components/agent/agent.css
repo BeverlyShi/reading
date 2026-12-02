@@ -129,22 +129,47 @@
 .ag-pgc-d{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ag-pgc-a{flex:none;display:inline-flex;color:var(--muted-foreground)}
 
-/* Questionnaire（浮在消息区底部） */
+/* Questionnaire（浮在消息区底部；样式与动效照 2026-12 提问卡改版原型） */
 .ag-qc-wrap{position:sticky;bottom:8px;z-index:5}
-.ag-qc{width:100%;border-radius:16px;background:var(--background);padding:12px;font-size:13px;box-shadow:0 0 0 1px color-mix(in srgb,var(--primary) 5%,transparent),0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);animation:ag-msg-up .26s cubic-bezier(.16,1,.3,1) both;display:flex;flex-direction:column;gap:10px}
-.ag-qn-prog{font-size:11px;color:var(--muted-foreground);font-variant-numeric:tabular-nums;margin-bottom:-4px}
-.ag-qn-title{font-size:13px;line-height:1.375;font-weight:600}
-.ag-qn-choices{display:grid;gap:4px}
-.ag-root .ag-qn-choice{display:flex;align-items:flex-start;gap:8px;border-radius:8px;border:1px solid var(--border);padding:6px 8px;font-size:13px;line-height:1.4;transition:background-color .15s,border-color .15s;width:100%}
-.ag-root .ag-qn-choice:hover{background:color-mix(in srgb,var(--muted) 50%,transparent)}
-.ag-root .ag-qn-choice[data-checked="1"]{border-color:color-mix(in srgb,var(--primary) 40%,transparent);background:var(--muted)}
-.ag-qn-ind{display:flex;width:14px;height:14px;flex:none;align-items:center;justify-content:center;border-radius:4px;border:1px solid var(--border);transform:translateY(2px);color:var(--sidebar)}
+.ag-qc{width:100%;border-radius:16px;background:var(--background);font-size:13px;overflow:hidden;box-shadow:0 0 0 1px color-mix(in srgb,var(--primary) 5%,transparent),0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1)}
+.ag-qc-in{padding:14px}
+.ag-qn-hd{display:flex;align-items:flex-start;gap:8px}
+.ag-qn-ic{position:relative;width:16px;height:16px;flex:none;margin-top:1px;color:var(--muted-foreground)}
+.ag-qn-ic>span{position:absolute;inset:0;display:grid;place-items:center}
+.ag-qn-roll{position:relative;display:grid;overflow:hidden}
+.ag-qn-roll>span{grid-area:1/1}
+.ag-qn-title{flex:1;min-width:0;font-size:13px;line-height:1.4;font-weight:600}
+.ag-qn-prog{flex:none;margin-top:2px;font-size:11px;line-height:1.4;color:var(--muted-foreground);font-variant-numeric:tabular-nums;white-space:nowrap}
+.ag-qn-badge{flex:none;border:1px solid var(--border);border-radius:999px;padding:0 8px;font-size:11px;line-height:18px;color:var(--muted-foreground);white-space:nowrap}
+.ag-root .ag-qn-x{display:grid;place-items:center;width:20px;height:20px;flex:none;border-radius:999px;color:var(--muted-foreground);transition:color .15s}
+.ag-root .ag-qn-x:hover{color:var(--foreground)}
+.ag-qn-body{margin-left:24px}
+.ag-qn-sub{font-size:12px;line-height:1.4;color:var(--muted-foreground);margin-top:2px}
+.ag-qn-q{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.ag-qn-choices{display:grid;gap:2px;margin-left:-8px}
+.ag-root .ag-qn-choice{display:flex;align-items:flex-start;gap:8px;min-height:34px;border-radius:8px;padding:7px 8px;font-size:13px;line-height:1.4;text-align:left;transition:background-color .15s;width:100%}
+.ag-root .ag-qn-choice:hover{background:var(--hover)}
+.ag-root .ag-qn-choice[data-checked="1"]{background:var(--muted)}
+.ag-qn-ind{display:flex;width:14px;height:14px;flex:none;align-items:center;justify-content:center;border-radius:4px;border:1px solid var(--border);transform:translateY(2px);color:var(--sidebar);transition:background-color .15s,border-color .15s}
 .ag-qn-choice[data-type="radio"] .ag-qn-ind{border-radius:999px}
 .ag-qn-choice[data-checked="1"] .ag-qn-ind{border-color:var(--primary);background:var(--primary)}
-.ag-root .ag-qn-field{height:28px;width:100%;border-radius:8px;border:1px solid var(--border);background:transparent;padding:2px 8px;font-size:13px}
+.ag-qn-dot{width:6px;height:6px;border-radius:999px;background:var(--sidebar)}
+.ag-root .ag-qn-field{height:32px;width:100%;border-radius:8px;border:1px solid var(--border);background:transparent;padding:2px 8px;font-size:13px}
 .ag-root .ag-qn-field:focus{border-color:var(--fg-4);box-shadow:0 0 0 3px color-mix(in srgb,var(--fg-4) 50%,transparent)}
 .ag-qn-field::placeholder{color:var(--muted-foreground)}
-.ag-qn-actions{display:flex;align-items:center;gap:6px}
+.ag-qn-actions{display:flex;align-items:center;gap:10px;margin-top:14px}
+.ag-root .ag-qn-nav{display:grid;place-items:center;width:28px;height:28px;flex:none;border-radius:999px;color:var(--primary);transition:background-color .15s,opacity .15s}
+.ag-root .ag-qn-nav:hover{background:var(--muted)}
+.ag-root .ag-qn-nav:disabled{opacity:.35;pointer-events:none}
+.ag-qn-dots{display:flex;gap:6px}
+.ag-qn-dots>span{width:6px;height:6px;border-radius:999px;background:var(--foreground)}
+.ag-root .ag-qn-skip{margin-left:auto;height:28px;padding:0 4px;font-size:12px;color:var(--muted-foreground);transition:color .15s}
+.ag-root .ag-qn-skip:hover{color:var(--foreground)}
+.ag-root .ag-qn-go{border-radius:999px;min-width:28px;padding:0 7px}
+.ag-root .ag-qn-go.wide{padding:0 12px}
+.ag-root .ag-qn-go:active{transform:scale(.97)}
+.ag-qn-res{display:grid;gap:3px;margin-top:4px;font-size:12px;line-height:1.5;color:var(--muted-foreground)}
+.ag-qn-res b{font-weight:400;color:var(--foreground)}
 
 /* 填 key 卡 */
 .ag-key{display:flex;flex-direction:column;gap:8px;border-radius:16px;border:1px solid var(--border);background:var(--background);padding:12px}
