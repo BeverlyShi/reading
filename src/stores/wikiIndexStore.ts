@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { create } from 'zustand';
 import i18n from '@/i18n';
 import { reconcile, type WikiAttribution } from '@/services/wiki/pageAttribution';
@@ -50,7 +50,11 @@ interface WikiIndexStore {
   attribution: WikiAttribution;
   /** rel → 审查三态；只含 question/concept/entity 三类，算完之前是空的 */
   reviewStates: Map<string, PageReviewState>;
-  refresh: () => Promise<void>;
+  /**
+   * 全量重建。`background`：已经建好的同一个根在后台对一遍盘（切回窗口那种），不亮 loading、
+   * 途中有单页增量 / 草稿并进来就把这一趟作废；盘面没变则索引对象原样保留，订阅方不重渲染
+   */
+  refresh: (opts?: { background?: boolean }) => Promise<void>;
   /** 攒一会儿再重建：自动保存那种连发的触发点走这条，免得每敲几个字就全量扫一遍盘 */
   refreshSoon: () => void;
   /** 攒一会儿再只重读这一页：自己编辑保存走这条，其余页复用上一轮的解析产物 */
@@ -80,6 +84,15 @@ let built = false;
 let buildingRoot: string | null = null;
 /** 全量重建途中书库位置又变了：那一趟读的位置可能已经过期，建完再换一次 */
 let locationsStale = false;
+/** 上一次全量重建（开始）的时间：切回窗口的节流按它算，全应用共用一份 */
+let lastFullBuildAt = 0;
+/**
+ * 上一次全量重建读到的盘面：根、树（路径 + 修改时间）、正文、原文位置，以及据此建出的索引。
+ * 下一趟读到的一模一样、且索引期间没被增量改过，就沿用旧索引对象（见 refresh）。
+ */
+let lastBuild: { root: string; index: WikiIndex; treeSig: string; texts: Map<string, string>; locSig: string } | null = null;
+/** 主进程文件监听已经接上的根（useWikiWatcher 报上来）：外部改动有它逐批跟上 */
+let watchedRoot: string | null = null;
 
 /**
  * 仅测试用：模块级的窗口状态跨用例会残留，测试拿它回到干净起点。
@@ -92,6 +105,52 @@ export function __resetWikiIndexScheduling() {
   built = false;
   buildingRoot = null;
   locationsStale = false;
+  lastFullBuildAt = 0;
+  lastBuild = null;
+  watchedRoot = null;
+}
+
+/** useWikiWatcher 接上 / 断开某个根的文件监听时调；null = 没在监听 */
+export function setWikiWatchedRoot(root: string | null) {
+  watchedRoot = root;
+}
+
+/** 没有文件监听时，切回窗口 2 秒内不重复整库重读 */
+const FOCUS_REFRESH_GAP = 2000;
+/** 有文件监听时外部改动已经逐批跟上，切回窗口只做低频兜底（防监听漏报） */
+const WATCHED_FOCUS_REFRESH_GAP = 5 * 60_000;
+
+/**
+ * 切回窗口的全量刷新：全应用只挂一个监听（之前每个 useWikiIndex 各挂一个、各自节流，
+ * 主题页上同时挂着三五处，切回一次就整库重读三五遍）。走后台模式，盘面没变什么都不换。
+ */
+function onWindowFocus() {
+  const root = useWikiStore.getState().root;
+  if (!root) return;
+  const gap = root === watchedRoot ? WATCHED_FOCUS_REFRESH_GAP : FOCUS_REFRESH_GAP;
+  if (Date.now() - lastFullBuildAt < gap) return;
+  void useWikiIndexStore.getState().refresh({ background: true });
+}
+let focusUsers = 0;
+
+const treeSignature = (tree: ReadonlyArray<{ relPath: string; isDir: boolean; mtimeMs?: number | null }>) =>
+  tree.map(e => `${e.relPath}\u0000${e.isDir ? 1 : 0}\u0000${e.mtimeMs ?? ''}`).join('\u0001');
+const locationsSignature = (locations: ReadonlyMap<string, string>) =>
+  [...locations].map(([k, v]) => `${k}\u0000${v}`).sort().join('\u0001');
+function sameTexts(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [rel, text] of a) if (b.get(rel) !== text) return false;
+  return true;
+}
+/** 归属 / 审查三态这种小表：内容一样就别换新 Map，免得订阅方白白重渲染 */
+function sameMapContent<V>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (!b.has(key)) return false;
+    const other = b.get(key);
+    if (other !== value && JSON.stringify(other) !== JSON.stringify(value)) return false;
+  }
+  return true;
 }
 
 /** 书库的原文位置变了：有底就换一份位置重新装配（不读盘）；正在全量重建就等它建完再换 */
@@ -258,10 +317,12 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
     return { reviewStates: next };
   }),
 
-  refresh: async () => {
+  refresh: async (opts) => {
     const root = useWikiStore.getState().root;
     const seq = ++buildSeq;
+    lastFullBuildAt = Date.now();
     if (!root) {
+      lastBuild = null;
       set({
         index: emptyWikiIndex(),
         warnings: [],
@@ -273,20 +334,32 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       });
       return;
     }
-    if (useWikiIndexStore.getState().indexedRoot !== root) {
+    const before = useWikiIndexStore.getState();
+    // 后台模式只用在已经建好的同一个根上；否则照常亮 loading（其余写入方据此让路）
+    const background = !!opts?.background && built && !before.loading && before.indexedRoot === root;
+    const startIndex = before.index;
+    if (before.indexedRoot !== root) {
       built = false;
+      lastBuild = null;
       set({ index: emptyWikiIndex(), indexedRoot: null, warnings: [], attribution: new Map(), reviewStates: new Map() });
     }
-    set({ loading: true, error: null });
-    buildingRoot = root;
+    if (!background) {
+      set({ loading: true, error: null });
+      buildingRoot = root;
+    }
     locationsStale = false;
     // 建索引读到的正文顺手留一份给归属对账，不为此再读一遍盘
     const ports = createWikiIndexPorts(root);
     const texts = new Map<string, string>();
+    let treeSig = '';
     // 原文位置读不到就当没有（老布局本来就用不上）：新布局主题页暂时显示没有原文，下一次位置变化或重建再补上
     const bookLocations = await getBookLocations().catch(() => new Map<string, string>());
-    const index = await buildWikiIndex({
-      listTree: ports.listTree,
+    const built$ = await buildWikiIndex({
+      listTree: async () => {
+        const tree = await ports.listTree();
+        treeSig = treeSignature(tree);
+        return tree;
+      },
       readFile: async rel => {
         const text = await ports.readFile(rel);
         texts.set(rel, text);
@@ -294,16 +367,33 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       },
     }, { bookLocations }).catch(() => null);
     if (seq !== buildSeq || root !== useWikiStore.getState().root) return;
-    buildingRoot = null;
-    if (!index) { set({ loading: false, error: i18n.t('map:index.readFailed') }); return; }
-    set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
+    if (!background) buildingRoot = null;
+    if (!built$) { set({ loading: false, error: i18n.t('map:index.readFailed') }); return; }
+    const now = useWikiIndexStore.getState();
+    // 后台这一趟途中索引被单页增量 / 草稿 / 改名收尾改过：它读的盘面可能早于那次写入，以那边为准，这一趟作废
+    if (background && now.index !== startIndex) return;
+
+    const locSig = locationsSignature(bookLocations);
+    // 盘面与上一趟一模一样、索引期间也没被别处改过：沿用旧索引对象，侧栏 / 树 / 地图都不用重算
+    const unchanged = !!lastBuild && lastBuild.root === root && lastBuild.index === now.index
+      && lastBuild.treeSig === treeSig && lastBuild.locSig === locSig && sameTexts(lastBuild.texts, texts);
+    const index = unchanged ? now.index : built$;
+    lastBuild = { root, index, treeSig, texts, locSig };
+    if (unchanged) {
+      if (now.loading || now.error !== null) set({ loading: false, error: null });
+    } else {
+      set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
+    }
     built = true; // 有底了，之后的单页保存可以走增量
     if (locationsStale) { locationsStale = false; void rebindLocations(); }
 
-    // 归属对账落库，不挡索引上屏；迟到的结果同样按序号丢弃
+    // 归属对账落库，不挡索引上屏；迟到的结果同样按序号丢弃。内容没变就不换新 Map
     const pages = [...texts].map(([rel, content]) => ({ rel, content }));
     void reconcile(root, pages)
-      .then(attribution => { if (seq === buildSeq) set({ attribution }); })
+      .then(attribution => {
+        if (seq !== buildSeq) return;
+        if (!sameMapContent(useWikiIndexStore.getState().attribution, attribution)) set({ attribution });
+      })
       .catch(() => { /* 归属只是锦上添花，对账失败就维持现状 */ });
 
     // 审查三态：只对参与审查的三类页面算（摘录、主题总结与索引外的页不进审查）
@@ -312,14 +402,19 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
       .filter((p): p is { rel: string; type: NonNullable<typeof p.type>; content: string } =>
         p.type !== undefined && isReviewable(p.type));
     void loadReviewRows(root)
-      .then(rows => { if (seq === buildSeq) set({ reviewStates: collectReviewStates(reviewPages, rows) }); })
+      .then(rows => {
+        if (seq !== buildSeq) return;
+        const reviewStates = collectReviewStates(reviewPages, rows);
+        if (!sameMapContent(useWikiIndexStore.getState().reviewStates, reviewStates)) set({ reviewStates });
+      })
       .catch(() => { /* 读不到审查行就整块静默，不出徽标 */ });
   },
 }));
 
 /**
- * 索引消费口：根变化时重建，窗口重新聚焦时也重建一次（2 秒内不重复刷，
- * 与 WikiTabShared 的 useWikiTree 同一套节流口径）——外部工具直接改盘全靠这一趟兜底。
+ * 索引消费口：根变化时重建；窗口重新聚焦时在后台对一遍盘（全应用一个监听，见 onWindowFocus）。
+ * 没有文件监听时 2 秒内不重复刷，外部工具直接改盘全靠这一趟兜底；监听接上后外部改动由 useWikiWatcher
+ * 逐批跟上，切回窗口只做 5 分钟一次的低频兜底。盘面没变时索引对象原样保留。
  * 页面自己写盘的改动不必等失焦：落盘后调 updatePageSoon(rel)，攒一下只重读这一页。
  */
 export function useWikiIndex() {
@@ -333,27 +428,20 @@ export function useWikiIndex() {
   const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
   const applyDraft = useWikiIndexStore(s => s.applyDraft);
   const root = useWikiStore(s => s.root);
-  const lastRefreshAt = useRef(0);
 
   // 只在这个根还没建过索引时建：切页挂载不再整库重读（重读期间侧栏「待归类」、地图都会闪一下）。
   // 之后的新鲜度靠：自己保存走单页增量、MCP / 助手写盘后 mcpBridgeService 通知、切回窗口全量重建。
   useEffect(() => {
     const state = useWikiIndexStore.getState();
     if (root && (state.indexedRoot === root || (state.loading && buildingRoot === root))) return;
-    lastRefreshAt.current = Date.now();
     void refresh();
   }, [root, refresh]);
 
+  // 切回窗口的兜底刷新全应用共用一个监听（见 onWindowFocus），这里只登记「有人在用索引」
   useEffect(() => {
-    const onFocus = () => {
-      const now = Date.now();
-      if (now - lastRefreshAt.current < 2000) return;
-      lastRefreshAt.current = now;
-      void refresh();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [refresh]);
+    if (focusUsers++ === 0) window.addEventListener('focus', onWindowFocus);
+    return () => { if (--focusUsers === 0) window.removeEventListener('focus', onWindowFocus); };
+  }, []);
 
   return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon, updatePageSoon, applyDraft };
 }

@@ -5,7 +5,7 @@
  * 换根、标记没了、卸载 → 停。迁移写完标记那一刻也会跟着开起来（wikiLayoutFlag 的订阅）。
  * 一批批排队处理（前一批的改键、改链接、主题收尾、导入做完再看下一批）；处理口径见 services/wiki/wikiExternalChanges，
  * 主题与链接收尾的写盘在 services/topics/externalTopicChanges。
- * 窗口聚焦时的全量重读（useWikiIndex / useWikiDocument）照旧留着兜底。
+ * 窗口聚焦时的全量重读（useWikiIndex / useWikiDocument）照旧留着兜底；监听接上后索引那边降成 5 分钟一次。
  */
 
 import { useEffect, useSyncExternalStore } from 'react';
@@ -35,7 +35,7 @@ import { isWikiLayoutV2, onWikiLayoutV2Changed } from '@/services/wiki/wikiLayou
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { commitWiki, listFiles, readFile, statPaths, watchWikiRoot } from '@/services/wiki/wikiService';
 import { useBookStore } from '@/stores/bookStore';
-import { refreshWikiPageNow, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { refreshWikiPageNow, setWikiWatchedRoot, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 
 interface WikiChangedPayload {
@@ -180,9 +180,13 @@ export function useWikiWatcher(): void {
       if (alive) unlisten = off;
       else off();
     });
-    void watchWikiRoot(root).catch(e => console.warn('[wikiWatcher] watch failed:', e));
+    // 监听真接上了才告诉索引：切回窗口的整库重读据此降成低频兜底（见 wikiIndexStore 的 onWindowFocus）
+    void watchWikiRoot(root)
+      .then(watching => { if (alive && watching) setWikiWatchedRoot(root); })
+      .catch(e => console.warn('[wikiWatcher] watch failed:', e));
     return () => {
       alive = false;
+      setWikiWatchedRoot(null);
       unlisten?.();
       void watchWikiRoot(null).catch(() => {});
     };
