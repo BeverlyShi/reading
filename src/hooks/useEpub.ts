@@ -179,7 +179,7 @@ export function useEpub(
         r.resize(finalW, finalH);
         setTimeout(() => {
           const rr = renditionRef.current;
-          if (rr) rr.display(rr.location?.start?.cfi || undefined).catch(() => {});
+          if (rr) rr.display(rr.location?.start?.cfi || initialCfiRef.current || undefined).catch(() => {});
         }, 80);
       }, 150);
     });
@@ -444,7 +444,7 @@ export function useEpub(
             // not yet set).
             setTimeout(() => {
               const rr = renditionRef.current;
-              if (rr) rr.display(rr.location?.start?.cfi || undefined).catch(() => {});
+              if (rr) rr.display(rr.location?.start?.cfi || initialCfiRef.current || undefined).catch(() => {});
             }, 80);
           }, 150);
         };
