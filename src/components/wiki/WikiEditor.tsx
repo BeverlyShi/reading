@@ -65,6 +65,7 @@ import { BlockCaret } from './blockCaret';
 import { placeCaretFromGutter } from './gutterClick';
 import { CiteSourceDialog } from './CiteSourceDialog';
 import { ExternalLinkHint } from './ExternalLinkHint';
+import { LinkImportSpinners } from './linkImportSpinners';
 import { CiteMenu } from './CiteMenu';
 import { ReadOnlySelectionBar } from './ReadOnlySelectionBar';
 import { aiCompanionAvailable, askAiAbout } from '@/services/aiCompanion';
@@ -404,6 +405,7 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
       Placeholder.configure({ placeholder: i18n.t('editor:editor.placeholder') }),
       ...(reviewMark ? [ReviewMarks.configure({ mark: reviewMark })] : []),
       ...(fragment ? [] : [ReviewLive]),
+      LinkImportSpinners,
     ],
     content: initialDoc,
     editable: !readOnly,
@@ -599,7 +601,13 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
           <MediaBubbleMenu editor={editor} />
           <EditorContent editor={editor} />
           {liveReview && editor && columnEl && <ReviewMargin editor={editor} column={columnEl} side={reviewSide} live={liveReview} />}
-          <ExternalLinkHint container={columnEl} />
+          <ExternalLinkHint
+            container={columnEl}
+            editable={!readOnly}
+            rel={rel}
+            getTopicRel={() => topicGetterRef.current?.() ?? inferTopicRel(getLibrary().index, relRef.current)}
+            getBooks={() => getLibrary().books}
+          />
           {!readOnly && <TableControls editor={editor} container={columnEl} />}
           {readOnly && (citable || askAiFromSelection) && (
             <ReadOnlySelectionBar
