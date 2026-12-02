@@ -17,3 +17,21 @@ export function writeTreeOpen(rel: string, open: boolean) {
   const rest = readCollapsedTrees().filter(item => item !== rel);
   try { localStorage.setItem(TREE_COLLAPSED_KEY, JSON.stringify(open ? rest : [...rest, rel])); } catch { /* 存不下就只在这次会话里生效 */ }
 }
+
+/**
+ * 文件树宽度（2026-12-02 起树右边那条缝能拖，见 usePanelResize）：所有主题共用一个宽度，记在本机。
+ * 264 = 托盘 248 + 左右各 8；拖动范围 220–400，再窄吸附成收起（宽 0）。
+ */
+export const TREE_DEFAULT_WIDTH = 264;
+export const TREE_MIN_WIDTH = 220;
+export const TREE_MAX_WIDTH = 400;
+const TREE_WIDTH_KEY = 'wiki.topicTreeWidth';
+export function readTreeWidth(): number {
+  try {
+    const value = Number(localStorage.getItem(TREE_WIDTH_KEY));
+    return value > 0 ? Math.round(Math.min(Math.max(value, TREE_MIN_WIDTH), TREE_MAX_WIDTH)) : TREE_DEFAULT_WIDTH;
+  } catch { return TREE_DEFAULT_WIDTH; }
+}
+export function writeTreeWidth(width: number) {
+  try { localStorage.setItem(TREE_WIDTH_KEY, String(width)); } catch { /* 存不下就只记这一程 */ }
+}

@@ -39,7 +39,7 @@ import { ImportModal } from '@/components/ImportModal';
 import { importDestDir } from '@/services/sources/bookFolders';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { UpdateDialog } from '@/components/UpdateDialog';
-import { AppSidebar, SIDEBAR_WIDTH, SIDEBAR_WIDTH_ICON, type TabKey } from '@/components/AppSidebar';
+import { AppSidebar, readSidebarWidth, SIDEBAR_WIDTH_ICON, writeSidebarWidth, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
@@ -134,6 +134,8 @@ function App() {
   const [apiSettingsOpen, setApiSettingsOpen] = useState(false);
   // 侧栏开合只听用户的（折叠钮 / ⌘B），任何页面都不自动折起；偏好落 localStorage
   const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen);
+  // 侧栏宽度：分界线可拖（200–236），偏好同样落 localStorage
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   // 导入面板：页面操作与空白态「导入内容」共用同一个实例
   const [importOpen, setImportOpen] = useState(false);
   /** 带着网址打开导入面板（订阅面板「导入为资料」） */
@@ -456,6 +458,10 @@ function App() {
       // 写不进去（隐私模式、配额满）就只记这一程，不影响这次开合
     }
   }, []);
+  const changeSidebarWidth = useCallback((width: number) => {
+    setSidebarWidth(width);
+    writeSidebarWidth(width);
+  }, []);
 
   return (
     <>
@@ -464,10 +470,12 @@ function App() {
         <SidebarProvider
           open={sidebarOpen}
           onOpenChange={changeSidebarOpen}
-          style={{ '--sidebar-width': SIDEBAR_WIDTH, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
+          style={{ '--sidebar-width': `${sidebarWidth}px`, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
           className="h-screen min-h-0 bg-background"
         >
           <AppSidebar
+            width={sidebarWidth}
+            onWidthChange={changeSidebarWidth}
             activeTab={activeTab}
             topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
             // 从待整理列表进的阅读壳也算停在待整理上
