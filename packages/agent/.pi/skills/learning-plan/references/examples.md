@@ -11,17 +11,27 @@
 > 阶段二 数学基础：u3 线性代数直觉（10 小时，自测）、u4 概率与统计（10 小时，自测）
 > 阶段三之后先粗排：机器学习 3 个单元、深度学习 3 个单元、大模型 2 个单元，快学到时再拆。
 
-确认后建的文件：
+确认后定下计划名「AI 自学」、id `ai-self-study`，建的文件（主题叫「AI」）：
 
 ```
-AI 自学/
-  学习指南.md
-  01 Python 补漏/01 Python 补漏.md
-  02 NumPy 与 pandas/02 NumPy 与 pandas.md
-  03 线性代数直觉/03 线性代数直觉.md
-  04 概率与统计/04 概率与统计.md
-  .data/plan.json
+AI/
+  AI 自学/
+    学习指南.md
+    01 Python 补漏/01 Python 补漏.md
+    02 NumPy 与 pandas/02 NumPy 与 pandas.md
+    03 线性代数直觉/03 线性代数直觉.md
+    04 概率与统计/04 概率与统计.md
+  .data/plans.json
+  .data/plan-ai-self-study.json
 ```
+
+plans.json（主题里原来没有，新建；原来有就加一条）：
+
+```json
+{ "plans": [{ "id": "ai-self-study", "folder": "AI 自学" }] }
+```
+
+plan-ai-self-study.json 里 u1 的 page 写 `01 Python 补漏/01 Python 补漏.md`（相对「AI 自学」文件夹）。
 
 学习指南.md：
 
@@ -62,7 +72,7 @@ export default function Units() {
 import { UnitGoals } from "@/components/plan"
 
 export default function Goals() {
-  return <UnitGoals unit="u1" />
+  return <UnitGoals />
 }
 ```
 
@@ -79,7 +89,7 @@ export default function Goals() {
 import { UnitDeliverable } from "@/components/plan"
 
 export default function Deliverable() {
-  return <UnitDeliverable unit="u1" />
+  return <UnitDeliverable />
 }
 ```
 ````
@@ -88,7 +98,7 @@ export default function Deliverable() {
 
 用户说：「我想在一个月里搞懂视频生成模型，最后能给团队讲一次。」问了：每周 5 小时、下周一开始、要产出一份分享稿。
 
-研究型的单元是要回答的问题，交付用 notes / homework：
+研究型的单元是要回答的问题，交付用 notes / homework。计划名「视频生成模型研究」、id `video-models`；如果这个主题里已经有别的计划，plans.json 里再加一条 `{ "id": "video-models", "folder": "视频生成模型研究" }`，两份计划各在各的文件夹里，互不影响。plan-video-models.json：
 
 ```json
 {
@@ -109,4 +119,4 @@ export default function Deliverable() {
 }
 ```
 
-页面结构和学习型一样。研究型单元页的学习材料放论文、技术报告、讲解视频；材料不够时用 web_search 找几篇，列出来让用户挑，不要一次全导入。
+页面结构和学习型一样：`视频生成模型研究/学习指南.md`、`视频生成模型研究/01 扩散模型怎么生成视频/01 扩散模型怎么生成视频.md`……page 都相对「视频生成模型研究」文件夹。研究型单元页的学习材料放论文、技术报告、讲解视频；材料不够时用 web_search 找几篇，列出来让用户挑，不要一次全导入。

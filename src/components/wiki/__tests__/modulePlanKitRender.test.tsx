@@ -151,3 +151,87 @@ describe('@/components/plan', () => {
     expect((data.progress as Record<string, unknown>)['manual-u1']).toBeUndefined();
   });
 });
+
+describe('@/components/plan · 计划文件夹', () => {
+  const unitOf = (id: string, title: string, page?: string) => ({
+    id, title, hours: 6, ...(page ? { page } : {}), goals: [{ id: 'g1', text: `${title}的目标` }], deliverable: { kind: 'quiz' },
+  });
+  beforeEach(() => {
+    data = {
+      plans: { plans: [{ id: 'agent-infra', folder: 'Agent Infra 学习' }, { id: 'rust', folder: '计划/Rust 入门' }] },
+      'plan-agent-infra': { startDate: '2026-12-07', hoursPerWeek: 6, units: [unitOf('u1', '推理服务', '01 推理服务/01 推理服务.md'), unitOf('u2', '调度')] },
+      'progress-agent-infra': { 'grade-u1': { status: 'done', result: { verdict: 'pass' } } },
+      'plan-rust': { startDate: '2026-12-07', hoursPerWeek: 6, units: [unitOf('u1', '所有权', '01 所有权/01 所有权.md')] },
+      'progress-rust': {},
+      // 老结构的数据还在：页面在计划文件夹里就不读它
+      plan: { units: [unitOf('u1', '老计划单元', '01 老/01 老.md')] },
+      progress: {},
+    };
+  });
+  const at = (page: string) => vi.stubGlobal('readingModule', { call, getContext: () => ({ page, topic: 'AI', id: 'x' }) });
+
+  it('学习指南页（计划文件夹根）：读这份计划的数据，「去学习」打开相对主题的单元页', async () => {
+    at('AI/Agent Infra 学习/学习指南.md');
+    render(<kit.PlanUnits />);
+    await waitFor(() => expect(screen.getByText('推理服务')).toBeInTheDocument());
+    expect(screen.queryByText('老计划单元')).toBeNull();
+    expect(call).toHaveBeenCalledWith('data.read', { name: 'plan-agent-infra' });
+    expect(call).not.toHaveBeenCalledWith('data.read', { name: 'plan' });
+    fireEvent.click(screen.getByRole('button', { name: '去学习' }));
+    expect(call).toHaveBeenCalledWith('page.open', { path: 'Agent Infra 学习/01 推理服务/01 推理服务.md' });
+  });
+
+  it('单元页（计划文件夹的子文件夹）：不传 unit 按页面找到单元，出题写进这份计划的进度、路径相对主题', async () => {
+    at('AI/计划/Rust 入门/01 所有权/01 所有权.md');
+    render(<><kit.UnitGoals /><kit.UnitDeliverable /></>);
+    await waitFor(() => expect(screen.getByText('所有权的目标')).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去测试' })); });
+    const [, params] = call.mock.calls.find(([action]) => action === 'assistant.run')!;
+    expect(params.writeTo).toEqual({ data: 'progress-rust', key: 'quiz-u1' });
+    expect(params.input.page).toBe('计划/Rust 入门/01 所有权/01 所有权.md');
+    expect(params.task).toContain('「计划/Rust 入门/01 所有权/01 所有权.md」（相对主题目录）');
+  });
+
+  it('同一主题两份计划互不干扰：各读各的进度，一份的广播不影响另一份', async () => {
+    at('AI/Agent Infra 学习/学习指南.md');
+    const first = render(<kit.PlanOverview />);
+    await waitFor(() => expect(screen.getByText('已完成 1 / 2 个单元')).toBeInTheDocument());
+    first.unmount();
+
+    at('AI/计划/Rust 入门/学习指南.md');
+    render(<kit.PlanOverview />);
+    await waitFor(() => expect(screen.getByText('已完成 0 / 1 个单元')).toBeInTheDocument());
+    broadcast('progress-agent-infra', { 'grade-u1': { status: 'done', result: { verdict: 'pass' } }, 'manual-u2': { at: 1 } });
+    broadcast('progress', { 'manual-u1': { at: 1 } });
+    expect(screen.getByText('已完成 0 / 1 个单元')).toBeInTheDocument();
+    broadcast('progress-rust', { 'manual-u1': { at: 1 } });
+    expect(screen.getByText('已完成 1 / 1 个单元')).toBeInTheDocument();
+  });
+
+  it('单元交付没写 page：给助手的路径是当前页相对主题的路径', async () => {
+    at('AI/Agent Infra 学习/02 调度/02 调度.md');
+    render(<kit.UnitDeliverable unit="u2" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '去测试' })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去测试' })); });
+    const [, params] = call.mock.calls.find(([action]) => action === 'assistant.run')!;
+    expect(params.input.page).toBe('Agent Infra 学习/02 调度/02 调度.md');
+    expect(params.writeTo.data).toBe('progress-agent-infra');
+  });
+
+  it('页面不在任何计划文件夹里：读老结构的 plan / progress（兼容迁移前）', async () => {
+    at('AI/01 老/01 老.md');
+    render(<kit.UnitGoals />);
+    await waitFor(() => expect(screen.getByText('老计划单元的目标')).toBeInTheDocument());
+    expect(call).toHaveBeenCalledWith('data.read', { name: 'plan' });
+  });
+
+  it('计划文件夹登记晚到（改名后对回登记表）：广播登记表后改读新计划', async () => {
+    data.plans = { plans: [] };
+    data.plan = null;
+    at('AI/Agent Infra 学习/学习指南.md');
+    render(<kit.PlanUnits />);
+    await waitFor(() => expect(screen.getByText(/还没有学习计划/)).toBeInTheDocument());
+    broadcast('plans', { plans: [{ id: 'agent-infra', folder: 'Agent Infra 学习' }] });
+    await waitFor(() => expect(screen.getByText('推理服务')).toBeInTheDocument());
+  });
+});

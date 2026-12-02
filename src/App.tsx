@@ -15,6 +15,7 @@ import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
 import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
+import { useLearningPlanMigration } from './hooks/useLearningPlanMigration';
 import { useWikiWatcher } from './hooks/useWikiWatcher';
 import { useTopicIntroUpgrade } from './hooks/useTopicIntroUpgrade';
 import { useBookStore } from './stores/bookStore';
@@ -183,6 +184,8 @@ function App() {
   useKnowledgeTopicMigration();
   // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
   useRelationsMigration();
+  // 学习计划装进计划文件夹：老结构（计划建在主题根、数据 .data/plan.json）逐个主题迁一次，计划文件夹改了名对回登记表（见 useLearningPlanMigration）
+  useLearningPlanMigration();
   // 「主题介绍.md」每行补上研究状态、缺行的主题补一行，每个 wiki 根一次（见 useTopicIntroUpgrade）
   useTopicIntroUpgrade();
   // 文件监听（只在新布局下开）：访达里挪 / 删 / 放进来的文件，app 跟着认挪动、导入、刷新（见 useWikiWatcher）

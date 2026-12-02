@@ -163,6 +163,67 @@ export function parseTopicDataRel(rel: string): { topic: string; name: string } 
   return m && MODULE_ID_RE.test(m[1]) ? { topic: segs[0], name: m[1] } : null;
 }
 
+// ── 学习计划：一个主题里可以有几份，各装在一个计划文件夹里 ─────────────────────
+
+/**
+ * 计划登记表（主题共享数据）：`{ "plans": [{ "id": "agent-infra", "folder": "Agent Infra 学习" }] }`，folder 相对主题目录。
+ * 计划文件夹名随便起（中文、空格都行），数据名按 id 取：`plan-<id>`、`progress-<id>`。
+ */
+export const PLAN_REGISTRY_DATA = 'plans';
+/** 老结构（计划直接建在主题根）的两份数据 */
+export const LEGACY_PLAN_DATA = 'plan';
+export const LEGACY_PROGRESS_DATA = 'progress';
+/** 计划 id：小写字母数字开头，可带 -，最多 30 个字符（`progress-<id>` 不超过数据名的 40） */
+export const PLAN_ID_RE = /^[a-z0-9][a-z0-9-]{0,29}$/;
+
+export interface PlanEntry {
+  id: string;
+  /** 计划文件夹，相对主题目录 */
+  folder: string;
+  /** 老计划正迁进这个文件夹、还没收尾（迁移中断后下次接着用它） */
+  migrating?: boolean;
+}
+
+/** 一份计划的两份数据名 */
+export function planDataNames(id: string): { plan: string; progress: string } {
+  return { plan: `plan-${id}`, progress: `progress-${id}` };
+}
+
+/** 登记表里认得的计划：id 合规且不重复（重复只留第一条），folder 非空、没有 `.` / `..` / 隐藏段 */
+export function parsePlanRegistry(value: unknown): PlanEntry[] {
+  const list = value && typeof value === 'object' && !Array.isArray(value) ? (value as { plans?: unknown }).plans : null;
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const out: PlanEntry[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const { id, folder, migrating } = item as Record<string, unknown>;
+    if (typeof id !== 'string' || !PLAN_ID_RE.test(id) || seen.has(id) || typeof folder !== 'string') continue;
+    const clean = folder.trim().replace(/^\/+|\/+$/g, '');
+    if (!clean || clean.split('/').some(seg => !seg.trim() || seg === '.' || seg === '..' || seg.startsWith('.'))) continue;
+    seen.add(id);
+    out.push(migrating === true ? { id, folder: clean, migrating: true } : { id, folder: clean });
+  }
+  return out;
+}
+
+/**
+ * 页面属于哪份计划：从页面所在目录往上找到的第一个计划文件夹（登记过的里面最深的那个）。
+ * page 相对 wiki 根（`主题/…`），不分大小写；不在任何计划文件夹里返回 null。
+ */
+export function planOfPage(plans: readonly PlanEntry[], page: string, topic: string): PlanEntry | null {
+  const prefix = `${topic}/`.toLowerCase();
+  const here = page.toLowerCase();
+  if (!topic || !here.startsWith(prefix)) return null;
+  const inTopic = here.slice(prefix.length);
+  let best: PlanEntry | null = null;
+  for (const plan of plans) {
+    const folder = plan.folder.toLowerCase();
+    if (inTopic.startsWith(`${folder}/`) && (!best || folder.length > best.folder.length)) best = plan;
+  }
+  return best;
+}
+
 /** 模块来自组件库的哪个组件、哪一版；base 是它从哪个内置组件改来的（给人看的说明） */
 export interface ModuleComponentRef {
   id: string;

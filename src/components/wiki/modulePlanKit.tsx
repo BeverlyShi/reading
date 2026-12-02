@@ -5,9 +5,12 @@
  * 页面里的模块只写几行引用（<PlanOverview />、<UnitDeliverable />），代码跟着 app 升级；
  * 用户让助手改样式时，助手才把自己的实现写进模块。
  *
- * 两份共享数据（都在 <主题>/.data/ 下）：
- * - plan：助手按「学习计划制定」技能写的计划（开始日期、每周小时、单元与目标）。用户在日历里改开始日期 / 每周小时也写这里。
- * - progress：学习进度，平铺的键：manual-<单元> 自己标完成、quiz-<单元> 出题任务、grade-<单元> 批改任务。
+ * 一个主题里可以有几份计划，各装在一个计划文件夹里（学习指南在文件夹根，单元页在它的子文件夹里）。
+ * 主题共享数据（都在 <主题>/.data/ 下）：
+ * - plans：计划登记表 { plans: [{ id, folder }] }，folder 相对主题目录。组件从所在页面往上找，第一个登记过的计划文件夹
+ *   就是自己的计划；一个都不在、主题里还有老结构（计划直接建在主题根）时读老的 plan / progress。
+ * - plan-<id>：助手按「学习计划制定」技能写的计划（开始日期、每周小时、单元与目标）。用户在日历里改开始日期 / 每周小时也写这里。
+ * - progress-<id>：学习进度，平铺的键：manual-<单元> 自己标完成、quiz-<单元> 出题任务、grade-<单元> 批改任务。
  *   quiz- / grade- 由 assistant.run 写入 { status: 'running' | 'done' | 'failed', result?, error?, startedAt?, finishedAt? }。
  *
  * 单元按周对齐：每个单元从新的一周开始，占 ceil(预计小时 / 每周小时) 周。
@@ -17,6 +20,9 @@ import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Load
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import {
+  LEGACY_PLAN_DATA, LEGACY_PROGRESS_DATA, PLAN_REGISTRY_DATA, parsePlanRegistry, planDataNames, planOfPage,
+} from '@reading/core/wikiModuleSpec';
 
 // ── 数据形状 ─────────────────────────────────────────────
 
@@ -36,7 +42,7 @@ export interface PlanUnit {
   stage?: string;
   /** 预计学习小时 */
   hours: number;
-  /** 单元页，相对主题目录（如「01 基础/01 基础.md」）；还没拆出来的单元不写 */
+  /** 单元页，相对计划文件夹（如「01 基础/01 基础.md」；老结构相对主题目录）；还没拆出来的单元不写 */
   page?: string;
   goals?: PlanGoal[];
   deliverable?: { kind: DeliverableKind; text?: string };
@@ -215,31 +221,43 @@ function useModuleLocation(): { page: string; topic: string | null } {
 
 const pageKey = (rel: string) => (/\.md$/i.test(rel) ? rel : `${rel}.md`).toLowerCase();
 
+/** 计划文件夹里的路径 → 相对主题目录（老结构 folder 为空，原样） */
+export function pathInTopic(folder: string, path: string): string {
+  const clean = path.replace(/^\/+/, '');
+  return folder ? `${folder}/${clean}` : clean;
+}
+
 /**
- * 当前页面是计划里哪个单元的单元页。上下文里的 page 相对 wiki 根（「主题/01 基础/01 基础.md」），
- * 单元的 page 相对主题目录（「01 基础/01 基础.md」）：补上主题目录再比，不分大小写、没写 .md 的补上。
+ * 当前页面是计划里哪个单元的单元页。上下文里的 page 相对 wiki 根（「主题/计划/01 基础/01 基础.md」），
+ * 单元的 page 相对计划文件夹（「01 基础/01 基础.md」；老结构 folder 为空、相对主题目录）：补上主题与计划文件夹再比，
+ * 不分大小写、没写 .md 的补上。
  */
-export function unitOfPage(plan: Plan, page: string, topic: string | null): PlanUnit | null {
+export function unitOfPage(plan: Plan, page: string, topic: string | null, folder = ''): PlanUnit | null {
   if (!topic || !page) return null;
   const here = pageKey(page);
-  return plan.units?.find(unit => !!unit.page && pageKey(`${topic}/${unit.page.replace(/^\/+/, '')}`) === here) ?? null;
+  return plan.units?.find(unit => !!unit.page && pageKey(`${topic}/${pathInTopic(folder, unit.page)}`) === here) ?? null;
 }
 
 const reportError = (error: unknown) =>
   window.dispatchEvent(new ErrorEvent('error', { message: error instanceof Error ? error.message : String(error) }));
 
-/** 和 @/lib/reading-app 的 useTopicData 同一套：首次读、订阅广播、整体写回；外加「读到了没有」 */
-function useData<T extends object>(name: string, initial: T) {
+/**
+ * 和 @/lib/reading-app 的 useTopicData 同一套：首次读、订阅广播、整体写回；外加「读到了没有」。
+ * name 为 null 时不读（还不知道读哪份）；name 变了从头读，读到之前不算 loaded（不拿上一份顶着）。
+ */
+function useData<T extends object>(name: string | null, initial: T) {
   const initialRef = React.useRef(initial);
-  const [state, setState] = React.useState<{ value: T; loaded: boolean }>({ value: initial, loaded: false });
+  const [state, setState] = React.useState<{ name: string | null; value: T; loaded: boolean }>({ name: null, value: initial, loaded: false });
   const latest = React.useRef(initial);
   React.useEffect(() => {
+    if (!name) return;
     let alive = true;
+    latest.current = initialRef.current;
     const apply = (next: unknown) => {
       if (!alive) return;
       const value = next && typeof next === 'object' && !Array.isArray(next) ? next as T : initialRef.current;
       latest.current = value;
-      setState({ value, loaded: true });
+      setState({ name, value, loaded: true });
     };
     const onData = (event: Event) => {
       const detail = (event as CustomEvent<{ name: string; value: unknown }>).detail;
@@ -247,7 +265,7 @@ function useData<T extends object>(name: string, initial: T) {
     };
     window.addEventListener('reading:data', onData);
     app().call('data.read', { name }).then(apply, error => {
-      if (alive) setState(prev => ({ ...prev, loaded: true }));
+      if (alive) setState(prev => (prev.name === name ? { ...prev, loaded: true } : { name, value: initialRef.current, loaded: true }));
       reportError(error);
     });
     return () => {
@@ -256,29 +274,59 @@ function useData<T extends object>(name: string, initial: T) {
     };
   }, [name]);
   const update = React.useCallback(async (fn: (previous: T) => T) => {
+    if (!name) return;
     const previous = latest.current;
     const next = fn(previous);
     latest.current = next;
-    setState({ value: next, loaded: true });
+    setState({ name, value: next, loaded: true });
     try {
       await app().call('data.write', { name, value: next });
     } catch (error) {
       if (latest.current === next) {
         latest.current = previous;
-        setState({ value: previous, loaded: true });
+        setState({ name, value: previous, loaded: true });
       }
       reportError(error);
     }
   }, [name]);
-  return [state.value, update, state.loaded] as const;
+  const current = state.name === name ? state : { value: initialRef.current, loaded: false };
+  return [current.value, update, current.loaded] as const;
 }
 
-/** 计划、进度和按周排出来的日程 */
+/** 这一页用哪份计划：计划文件夹（相对主题目录，老结构为空）与两份数据名 */
+export interface PlanLocation {
+  folder: string;
+  plan: string;
+  progress: string;
+}
+
+/**
+ * 按登记表找这一页的计划：从页面所在目录往上，第一个计划文件夹；一个都不在就读老结构的 plan / progress
+ * （主题里没有老计划时读到空，显示引导）。登记表还没读到时为 null。
+ */
+export function usePlanLocation(): PlanLocation | null {
+  const { page, topic } = useModuleLocation();
+  const [registry, , loaded] = useData<Record<string, unknown>>(PLAN_REGISTRY_DATA, {});
+  const entry = React.useMemo(() => (topic ? planOfPage(parsePlanRegistry(registry), page, topic) : null), [registry, page, topic]);
+  const folder = entry?.folder ?? '';
+  const names = entry ? planDataNames(entry.id) : null;
+  const plan = names?.plan ?? LEGACY_PLAN_DATA;
+  const progress = names?.progress ?? LEGACY_PROGRESS_DATA;
+  return React.useMemo(() => (loaded ? { folder, plan, progress } : null), [loaded, folder, plan, progress]);
+}
+
+/** 计划、进度和按周排出来的日程；location 是这一页对上的那份计划 */
 export function usePlan() {
-  const [plan, setPlan, planLoaded] = useData<Plan>('plan', {});
-  const [progress, setProgress, progressLoaded] = useData<Progress>('progress', {});
+  const location = usePlanLocation();
+  const [plan, setPlan, planLoaded] = useData<Plan>(location?.plan ?? null, {});
+  const [progress, setProgress, progressLoaded] = useData<Progress>(location?.progress ?? null, {});
   const schedule = React.useMemo(() => planSchedule(plan), [plan]);
-  return { plan, setPlan, progress, setProgress, schedule, loaded: planLoaded && progressLoaded };
+  return {
+    plan, setPlan, progress, setProgress, schedule,
+    folder: location?.folder ?? '',
+    progressName: location?.progress ?? LEGACY_PROGRESS_DATA,
+    loaded: !!location && planLoaded && progressLoaded,
+  };
 }
 
 // ── 计算 ─────────────────────────────────────────────────
@@ -416,6 +464,12 @@ function StatusIcon({ status, current, split }: { status: UnitStatus; current: b
   return <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center"><Dot className="bg-fg-5" /></span>;
 }
 
+/** 上下文里的页面（相对 wiki 根）→ 相对主题目录 */
+function pageInTopic({ page, topic }: ModuleContext): string {
+  return topic && page.toLowerCase().startsWith(`${topic.toLowerCase()}/`) ? page.slice(topic.length + 1) : page;
+}
+
+/** 打开一页：path 相对主题目录 */
 function openPage(path: string) {
   app().call('page.open', { path }).catch(reportError);
 }
@@ -428,7 +482,7 @@ function Empty() {
 
 export function PlanOverview() {
   const t = texts();
-  const { plan, setPlan, progress, schedule, loaded } = usePlan();
+  const { plan, setPlan, progress, schedule, folder, loaded } = usePlan();
   const [open, setOpen] = React.useState(false);
   if (!loaded) return <div className="h-16" />;
   if (!schedule.units.length) return <Empty />;
@@ -511,7 +565,7 @@ export function PlanOverview() {
             </div>
             {current.unit.page
               ? (
-                <Button className="rounded-md" onClick={() => openPage(current.unit.page!)}>
+                <Button className="rounded-md" onClick={() => openPage(pathInTopic(folder, current.unit.page!))}>
                   {t.study}
                   <ArrowRight data-icon="inline-end" className="size-3" />
                 </Button>
@@ -530,7 +584,7 @@ export function PlanOverview() {
 
 export function PlanUnits() {
   const t = texts();
-  const { progress, schedule, loaded } = usePlan();
+  const { progress, schedule, folder, loaded } = usePlan();
   if (!loaded) return <div className="h-16" />;
   if (!schedule.units.length) return <Empty />;
   const statuses = schedule.units.map(s => unitStatus(s.unit.id, progress));
@@ -568,9 +622,9 @@ export function PlanUnits() {
                 </span>
                 <span className="flex justify-end">
                   {split && (current
-                    ? <Button size="sm" className="rounded-sm bg-primary/10 text-primary hover:bg-primary/15" onClick={() => openPage(unit.page!)}>{t.study}</Button>
+                    ? <Button size="sm" className="rounded-sm bg-primary/10 text-primary hover:bg-primary/15" onClick={() => openPage(pathInTopic(folder, unit.page!))}>{t.study}</Button>
                     : (
-                      <Button variant="ghost" size="sm" onClick={() => openPage(unit.page!)}
+                      <Button variant="ghost" size="sm" onClick={() => openPage(pathInTopic(folder, unit.page!))}
                         className="rounded-sm text-fg-2 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100">
                         {t.study}
                       </Button>
@@ -686,7 +740,7 @@ function usePageUnit(unitId: string | undefined) {
   const { page, topic } = useModuleLocation();
   if (!data.loaded) return { ...data, unit: null, notice: null };
   if (!data.plan.units?.length) return { ...data, unit: null, notice: <Empty /> };
-  const unit = unitId ? data.plan.units.find(u => u.id === unitId) ?? null : unitOfPage(data.plan, page, topic);
+  const unit = unitId ? data.plan.units.find(u => u.id === unitId) ?? null : unitOfPage(data.plan, page, topic, data.folder);
   const notice = unit ? null : <p className="py-2 text-ui text-muted-foreground">{unitId ? t.noUnit(unitId) : t.notUnitPage}</p>;
   return { ...data, unit, notice };
 }
@@ -754,7 +808,7 @@ function DoneBlock({ stamp, title, note, meta, action }: {
 
 export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
   const t = texts();
-  const { progress, setProgress, loaded, unit, notice } = usePageUnit(unitParam);
+  const { progress, setProgress, progressName, folder, loaded, unit, notice } = usePageUnit(unitParam);
   const [answers, setAnswers] = React.useState<Record<string, string>>({});
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
@@ -763,7 +817,8 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
   const unitId = unit.id;
 
   const kind = unit.deliverable?.kind ?? 'quiz';
-  const page = unit.page ?? app().getContext().page;
+  // 给助手的单元页路径一律相对主题目录（提示词里这么说）
+  const page = unit.page ? pathInTopic(folder, unit.page) : pageInTopic(app().getContext());
   const quiz = slot(progress, `quiz-${unitId}`);
   const grade = slot(progress, `grade-${unitId}`);
   const result = gradeOf(grade);
@@ -776,7 +831,7 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
     setBusy(true);
     setError('');
     try {
-      await app().call('assistant.run', { task, input, writeTo: { data: 'progress', key } });
+      await app().call('assistant.run', { task, input, writeTo: { data: progressName, key } });
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

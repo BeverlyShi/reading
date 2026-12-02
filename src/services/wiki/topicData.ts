@@ -124,6 +124,14 @@ async function store(root: string, topic: string, name: string, rel: string, bef
   broadcast(root, topic, name, value);
 }
 
+/**
+ * app 自己要把这份数据挪走 / 删掉（迁移收尾）：先记成「已经不在了」，文件监听报上来的消失算回声，不出批注卡。
+ * 只改记录，不动盘、不广播。
+ */
+export function noteTopicDataGone(root: string, topic: string, name: string): void {
+  known.set(dataKey(root, topic, name), null);
+}
+
 /** 整体写入一份共享数据（排队、写前读盘），写成功后广播给同主题的订阅者 */
 export function writeTopicData(root: string, topic: string, name: string, value: TopicDataValue): Promise<void> {
   const rel = relOf(topic, name);
