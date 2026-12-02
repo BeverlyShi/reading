@@ -271,9 +271,12 @@ export async function listDir(root: string, dir: string, recursive = false): Pro
   return await invoke<WikiDirEntry[]>('wiki_list_dir', { root, dir, recursive });
 }
 
-/** 开始 / 换着 / 停止监听 wiki 根（null = 停）；变化经 `wiki:changed` 事件推回来 */
-export async function watchWikiRoot(root: string | null): Promise<void> {
-  if (!isTauri()) return;
+/**
+ * 开始 / 换着 / 停止监听 wiki 根（null = 停）；变化经 `wiki:changed` 事件推回来。
+ * 返回这个根是否真的监听上了（根不可读时主进程不抛错，只是没在听）
+ */
+export async function watchWikiRoot(root: string | null): Promise<boolean> {
+  if (!isTauri()) return false;
   const { invoke } = await import('@/platform');
-  await invoke('wiki_watch', { root });
+  return (await invoke<boolean | null>('wiki_watch', { root })) === true;
 }

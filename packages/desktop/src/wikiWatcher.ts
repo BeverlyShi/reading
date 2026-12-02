@@ -56,7 +56,8 @@ async function watchRoot(root: string | null): Promise<void> {
 registerCommand('wiki_watch', a => {
   const root = typeof a.root === 'string' && a.root.trim() ? a.root : null;
   queue = queue.then(() => watchRoot(root)).catch(e => console.warn('[wikiWatcher] failed:', e));
-  return queue;
+  // 回报这个根是不是真的监听上了（根不可读时 watchRoot 只记日志不抛）：界面据此决定切回窗口要不要整库重读
+  return queue.then(() => root !== null && current?.root === root);
 });
 
 export function stopWikiWatcher(): void {
