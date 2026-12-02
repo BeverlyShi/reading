@@ -372,8 +372,12 @@ function checkModuleAttrs(attrs: Record<string, unknown>, label: string, lang: M
  * 只查模型写的那段文字，页面里已有的模块（含占位还原的）不查。
  */
 /** React 模块没用 EditableText：页面上「改文字」改不了任何字。不阻断，回执里提醒模型补上 */
+/** 只引用 app 内置计划组件（@/components/plan）的模块：文字都来自主题数据，没有可改的字，不提醒 EditableText */
+const PLAN_KIT_IMPORT = /from\s+["']@\/components\/plan["']/;
+
 function editableTextWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUiLanguage): string | null {
-  if (attrs.format !== 'react' || /\bEditableText\b/.test(String(attrs.code ?? ''))) return null;
+  const code = String(attrs.code ?? '');
+  if (attrs.format !== 'react' || /\bEditableText\b/.test(code) || PLAN_KIT_IMPORT.test(code)) return null;
   return pick(lang, {
     zh: `模块${label}没有用 EditableText，用户在页面上点「改文字」改不了任何字。除非用户明确说不需要，`
       + '请用 edit（传 module）把给读者看的文字（标题、正文、日期、标签、展开后的说明等）都包上 EditableText，'

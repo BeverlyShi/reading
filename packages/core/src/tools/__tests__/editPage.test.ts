@@ -836,6 +836,11 @@ describe('自定义模块：写入前编译检查与 edit_module', () => {
       + 'import { EditableText } from "@/components/ui/editable-text"\nexport default () => <p><EditableText id="a">字</EditableText></p>\n```';
     const ok = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: editable }, d) as Receipt;
     expect(ok.warnings?.join('\n') ?? '').not.toMatch(/EditableText/);
+    // 只引用内置计划组件的模块没有自己的字，不提醒
+    const plan = '```reading-module {"version":1,"title":"学习总览","format":"react","layout":"block","width":100,"id":"overview","permissions":["data"]}\n'
+      + 'import { PlanOverview } from "@/components/plan"\nexport default function Overview() { return <PlanOverview /> }\n```';
+    const planReceipt = await editPage({ action: 'edit', position: 'end', title: 'Anthropic', new_text: plan }, d) as Receipt;
+    expect(planReceipt.warnings?.join('\n') ?? '').not.toMatch(/EditableText/);
     const changed = await editPage({ action: 'edit', title: 'Anthropic', module: 'm1', code: NEW_CODE }, d) as Receipt;
     expect(changed.warnings?.join('\n')).toMatch(/没有用 EditableText/);
   });

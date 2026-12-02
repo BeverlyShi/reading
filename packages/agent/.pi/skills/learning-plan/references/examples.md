@@ -104,8 +104,7 @@ export default function Deliverable() {
       "goals": [{ "id": "g1", "text": "说得出 Sora、Veo、可灵在架构和效果上的差别" }],
       "deliverable": { "kind": "homework", "text": "一张对比表，至少四个维度" } },
     { "id": "u3", "stage": "形成自己的判断", "title": "现在卡在哪", "hours": 5 },
-    { "id": "u4", "stage": "形成自己的判断", "title": "写分享稿", "hours": 5,
-      "deliverable": { "kind": "homework", "text": "20 分钟分享稿" } }
+    { "id": "u4", "stage": "形成自己的判断", "title": "写分享稿", "hours": 5 }
   ]
 }
 ```

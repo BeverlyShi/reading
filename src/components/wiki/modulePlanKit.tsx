@@ -114,7 +114,8 @@ const TEXTS = {
       `批改学习单元「${title}」的交付。` + // i18n-exception: 同上
       (quiz // i18n-exception: 同上
         ? '题目和回答在 input 里，按学习目标判断每题是否答到点子上。' // i18n-exception: 同上
-        : `读单元页「${page}」（相对主题目录）和它链接的作业、笔记页面，按学习目标和验收方式判断是否达标；笔记只提意见。`) + // i18n-exception: 同上
+        : `只读单元页「${page}」（相对主题目录）和它用链接指向的作业、笔记页面，按学习目标和验收方式判断是否达标；笔记只提意见。` + // i18n-exception: 同上
+          '单元页没有链接任何作业或笔记，就直接判 revise，summary 写「还没有交付：在单元文件夹里新建一页写好，再把链接贴到单元页」，不要去主题或资料库的别处找。') + // i18n-exception: 同上
       '标准：抓住要点就算对，不抠措辞。最后只输出一个 JSON：{"verdict":"pass" 或 "revise","summary":"一句话结论","comments":["具体哪里要改、怎么改"]}', // i18n-exception: 同上
   },
   en: {
@@ -160,7 +161,8 @@ const TEXTS = {
       `Grade the deliverable for the study unit "${title}". `
       + (quiz
         ? 'The questions and answers are in input; judge each answer against the learning goals. '
-        : `Read the unit page "${page}" (relative to the topic folder) and the homework or notes pages it links to; judge against the goals and how they're checked. For notes, only give feedback. `)
+        : `Read only the unit page "${page}" (relative to the topic folder) and the homework or notes pages it links to; judge against the goals and how they're checked. For notes, only give feedback. `
+          + 'If the unit page links no homework or notes, answer verdict "revise" with summary "Nothing submitted yet: write it on a new page in the unit folder and link it from the unit page" — don\'t search elsewhere in the topic or library. ')
       + 'An answer that gets the key points is right; don\'t nitpick wording. End with only one JSON: {"verdict":"pass" or "revise","summary":"one-line verdict","comments":["what to fix and how"]}',
   },
 };
