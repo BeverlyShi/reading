@@ -44,6 +44,7 @@ describe('@/components/plan', () => {
     render(<kit.PlanOverview />);
     await waitFor(() => expect(screen.getByText('已完成 0 / 2 个单元')).toBeInTheDocument());
     expect(screen.getByText('Python 补漏')).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: '进度：已完成 0 / 2 个单元' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '去学习' }));
     expect(call).toHaveBeenCalledWith('page.open', { path: '01 Python/01 Python.md' });
 
@@ -67,6 +68,8 @@ describe('@/components/plan', () => {
     await waitFor(() => expect(screen.getByText('阶段一')).toBeInTheDocument());
     expect(screen.getAllByRole('button', { name: '去学习' })).toHaveLength(1);
     expect(screen.getByText('第 2–3 周')).toBeInTheDocument();
+    // 没拆的单元交付方式那列写「待拆」
+    expect(screen.getByText('待拆')).toBeInTheDocument();
   });
 
   it('没有计划时显示引导', async () => {
@@ -89,17 +92,34 @@ describe('@/components/plan', () => {
     broadcast('progress', { 'quiz-u1': { status: 'done', result: { questions: [{ id: 'q1', q: '列表和元组有什么区别？' }] } } });
     const submit = screen.getByRole('button', { name: '交给助手批改' });
     expect(submit).toBeDisabled();
-    fireEvent.change(screen.getByPlaceholderText('写下你的回答'), { target: { value: '列表可变' } });
+    // 题目出来后只留「交给助手批改」
+    expect(screen.queryByRole('button', { name: '去测试' })).toBeNull();
+    fireEvent.change(screen.getByLabelText(/列表和元组有什么区别/), { target: { value: '列表可变' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '交给助手批改' })); });
     const gradeCall = call.mock.calls.find(([action, params]) => action === 'assistant.run' && params.writeTo.key === 'grade-u1');
     expect(gradeCall?.[1].input.answers).toEqual([{ id: 'q1', question: '列表和元组有什么区别？', answer: '列表可变' }]);
+
+    // 批改中：主按钮禁用并显示「批改中」
+    broadcast('progress', { ...(data.progress as object), 'grade-u1': { status: 'running', startedAt: Date.now() } });
+    expect(screen.getByRole('button', { name: '批改中' })).toBeDisabled();
   });
 
-  it('交付：需要修改时可以自己标完成，标了能撤销', async () => {
+  it('交付：通过后出「通过了」块和批改日期，学习目标标上「做到了」', async () => {
+    data.progress = { 'grade-u1': { status: 'done', finishedAt: new Date(2026, 11, 18).getTime(), result: { verdict: 'pass', summary: '答得清楚' } } };
+    render(<><kit.UnitDeliverable unit="u1" /><kit.UnitGoals unit="u1" /></>);
+    await waitFor(() => expect(screen.getByText('通过了，这个单元算完成')).toBeInTheDocument());
+    expect(screen.getByText('答得清楚')).toBeInTheDocument();
+    expect(screen.getByText('12 月 18 日 · 助手批改')).toBeInTheDocument();
+    expect(screen.getByText('做到了')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '交给助手批改' })).toBeNull();
+  });
+
+  it('交付：需要修改时「我有不同意见」直接标完成，标了能撤销', async () => {
     data.progress = { 'grade-u1': { status: 'done', result: { verdict: 'revise', summary: '还差一点', comments: ['补上元组'] } } };
     render(<kit.UnitDeliverable unit="u1" />);
     await waitFor(() => expect(screen.getByText('补上元组')).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /自己标完成/ })); });
+    expect(screen.getByText('需要修改')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '我有不同意见' })); });
     expect((data.progress as Record<string, unknown>)['manual-u1']).toBeTruthy();
     expect(screen.getByText('你自己标了完成。')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });

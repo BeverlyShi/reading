@@ -13,10 +13,8 @@
  * 单元按周对齐：每个单元从新的一周开始，占 ceil(预计小时 / 每周小时) 周。
  */
 import * as React from 'react';
-import { CalendarDays, Check, ChevronLeft, ChevronRight, CircleDot, Clock, LoaderCircle } from '@/components/ui/icons';
+import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, LoaderCircle } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
-import { Progress } from '@/components/ui/progress';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 
@@ -74,37 +72,45 @@ const TEXTS = {
   zh: {
     empty: '还没有学习计划。让助手按「学习计划制定」帮你做一份。', // i18n-exception: 沙箱隔离 iframe 读不到 app 的 i18n，自带中英对照表
     doneOf: (done: number, total: number) => `已完成 ${done} / ${total} 个单元`, // i18n-exception: 同上
+    progressLabel: (done: number, total: number) => `进度：已完成 ${done} / ${total} 个单元`, // i18n-exception: 同上
     startOn: (date: string) => `${date}开始`, // i18n-exception: 同上
     perWeek: (hours: number) => `每周 ${hours} 小时`, // i18n-exception: 同上
-    span: (weeks: number, end: string) => `共 ${weeks} 周 · 预计 ${end}学完`, // i18n-exception: 同上
+    endBy: (end: string) => `预计 ${end}学完`, // i18n-exception: 同上
     thisWeek: (week: number) => `第 ${week} 周`, // i18n-exception: 同上
+    totalWeeks: (weeks: number) => `共 ${weeks} 周`, // i18n-exception: 同上
     notStarted: '还没开始', // i18n-exception: 同上
     allDone: '全部学完了', // i18n-exception: 同上
     now: '现在学', // i18n-exception: 同上
     study: '去学习', // i18n-exception: 同上
     notSplit: '快学到时让助手拆这一单元', // i18n-exception: 同上
+    toSplit: '待拆', // i18n-exception: 同上
     weeks: (a: number, b: number) => (a === b ? `第 ${a} 周` : `第 ${a}–${b} 周`), // i18n-exception: 同上
-    monthTitle: (y: number, m: number) => `${y}年${m + 1}月`, // i18n-exception: 同上
+    monthTitle: (y: number, m: number) => `${y} 年 ${m + 1} 月`, // i18n-exception: 同上
+    prevMonth: '上个月', // i18n-exception: 同上
+    nextMonth: '下个月', // i18n-exception: 同上
     weekdays: ['一', '二', '三', '四', '五', '六', '日'], // i18n-exception: 同上
     startLabel: '开始日期', // i18n-exception: 同上
     hoursLabel: '每周小时', // i18n-exception: 同上
-    date: (d: Date) => `${d.getMonth() + 1}月${d.getDate()}日`, // i18n-exception: 同上
-    status: { todo: '未完成', grading: '批改中', revise: '需要修改', passed: '通过', manual: '手动完成' }, // i18n-exception: 同上
+    date: (d: Date) => `${d.getMonth() + 1} 月 ${d.getDate()} 日`, // i18n-exception: 同上
+    status: { todo: '未交付', grading: '批改中', revise: '需要修改', passed: '通过', manual: '手动完成' }, // i18n-exception: 同上
     kind: { quiz: '自测', homework: '作业', notes: '笔记' }, // i18n-exception: 同上
+    deliverLine: (kind: string, text: string) => `${kind}：${text}`, // i18n-exception: 同上
+    checkLine: (check: string) => `怎么算做到：${check}`, // i18n-exception: 同上
+    goalMet: '做到了', // i18n-exception: 同上
     deliverable: '交付', // i18n-exception: 同上
     takeQuiz: '去测试', // i18n-exception: 同上
     submit: '交给助手批改', // i18n-exception: 同上
-    resubmit: '再交一次', // i18n-exception: 同上
-    appeal: '我觉得我对了', // i18n-exception: 同上
-    markDone: '自己标完成', // i18n-exception: 同上
+    resubmit: '改完再交', // i18n-exception: 同上
+    appeal: '我有不同意见', // i18n-exception: 同上
     undoManual: '撤销', // i18n-exception: 同上
     quizRunning: '助手在出题，题目好了会显示在这里，可以先离开这一页。', // i18n-exception: 同上
-    gradeRunning: '助手在批改，结果会显示在这里，可以先离开这一页。', // i18n-exception: 同上
     stale: '任务没有完成，可能中途关了 app。', // i18n-exception: 同上
     answerHint: '写下你的回答', // i18n-exception: 同上
     homeworkHint: '作业或笔记写在单独的页面里，链接到本页后交给助手批改。', // i18n-exception: 同上
     appealHint: '助手可能判错了。确认自己已经掌握，就直接标完成。', // i18n-exception: 同上
+    passedTitle: '通过了，这个单元算完成', // i18n-exception: 同上
     passedNote: '这一单元算完成了。', // i18n-exception: 同上
+    gradedOn: (date: string) => `${date} · 助手批改`, // i18n-exception: 同上
     manualNote: '你自己标了完成。', // i18n-exception: 同上
     noUnit: (id: string) => `计划里没有单元「${id}」`, // i18n-exception: 同上
     quizTask: (title: string, page: string) => // i18n-exception: 同上
@@ -121,37 +127,45 @@ const TEXTS = {
   en: {
     empty: 'No study plan yet. Ask the assistant to make one with the study-planning skill.',
     doneOf: (done: number, total: number) => `${done} of ${total} units done`,
+    progressLabel: (done: number, total: number) => `Progress: ${done} of ${total} units done`,
     startOn: (date: string) => `Starts ${date}`,
     perWeek: (hours: number) => `${hours} h / week`,
-    span: (weeks: number, end: string) => `${weeks} weeks · done by ${end}`,
+    endBy: (end: string) => `Done by ${end}`,
     thisWeek: (week: number) => `Week ${week}`,
+    totalWeeks: (weeks: number) => `${weeks} weeks`,
     notStarted: 'Not started',
     allDone: 'All done',
     now: 'Now',
     study: 'Study',
     notSplit: 'Ask the assistant to plan this unit when you get close',
+    toSplit: 'To plan',
     weeks: (a: number, b: number) => (a === b ? `Week ${a}` : `Weeks ${a}–${b}`),
     monthTitle: (y: number, m: number) => new Date(y, m, 1).toLocaleDateString('en', { year: 'numeric', month: 'long' }),
+    prevMonth: 'Previous month',
+    nextMonth: 'Next month',
     weekdays: ['M', 'T', 'W', 'T', 'F', 'S', 'S'],
     startLabel: 'Start date',
     hoursLabel: 'Hours per week',
     date: (d: Date) => d.toLocaleDateString('en', { month: 'short', day: 'numeric' }),
-    status: { todo: 'To do', grading: 'Grading', revise: 'Needs work', passed: 'Passed', manual: 'Marked done' },
+    status: { todo: 'Not submitted', grading: 'Grading', revise: 'Needs work', passed: 'Passed', manual: 'Marked done' },
     kind: { quiz: 'Self-test', homework: 'Homework', notes: 'Notes' },
+    deliverLine: (kind: string, text: string) => `${kind}: ${text}`,
+    checkLine: (check: string) => `Counts as done when: ${check}`,
+    goalMet: 'Done',
     deliverable: 'Deliverable',
     takeQuiz: 'Take the test',
     submit: 'Send for grading',
-    resubmit: 'Submit again',
-    appeal: 'I think I got it',
-    markDone: 'Mark as done',
+    resubmit: 'Revise and resubmit',
+    appeal: 'I disagree',
     undoManual: 'Undo',
     quizRunning: 'The assistant is writing questions. They\'ll show up here; you can leave this page.',
-    gradeRunning: 'The assistant is grading. The result will show up here; you can leave this page.',
     stale: 'The task didn\'t finish. The app may have been closed.',
     answerHint: 'Your answer',
     homeworkHint: 'Write homework or notes on their own page, link it here, then send it for grading.',
     appealHint: 'The assistant may be wrong. If you\'re sure you\'ve got it, mark it done.',
+    passedTitle: 'Passed. This unit is done',
     passedNote: 'This unit is done.',
+    gradedOn: (date: string) => `${date} · Graded by the assistant`,
     manualNote: 'You marked this done.',
     noUnit: (id: string) => `No unit "${id}" in the plan`,
     quizTask: (title: string, page: string) =>
@@ -339,19 +353,41 @@ const isDone = (status: UnitStatus) => status === 'passed' || status === 'manual
 
 // ── 小件 ─────────────────────────────────────────────────
 
-const STATUS_CLASS: Record<UnitStatus, string> = {
-  todo: 'text-muted-foreground',
-  grading: 'text-muted-foreground',
-  revise: 'text-warning',
-  passed: 'text-success',
-  manual: 'text-success',
+/** 状态彩点：未交付灰、批改中 / 需要修改黄、通过绿 */
+const STATUS_DOT: Record<UnitStatus, string> = {
+  todo: 'bg-fg-5',
+  grading: 'bg-warning module-breathe',
+  revise: 'bg-warning',
+  passed: 'bg-success',
+  manual: 'bg-success',
 };
 
-function StatusIcon({ status, current }: { status: UnitStatus; current?: boolean }) {
+function Dot({ className }: { className: string }) {
+  return <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', className)} />;
+}
+
+/** 单元行的状态图标：完成绿勾、批改中转圈、进行中描边圈 + 呼吸点、没拆虚线圈、未开始小灰点 */
+function StatusIcon({ status, current, split }: { status: UnitStatus; current: boolean; split: boolean }) {
   if (isDone(status)) return <Check className="size-3.5 shrink-0 text-success" />;
   if (status === 'grading') return <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
-  if (current || status === 'revise') return <CircleDot className={cn('size-3.5 shrink-0', status === 'revise' ? 'text-warning' : 'text-primary')} />;
-  return <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center"><span className="size-1.5 rounded-full bg-border" /></span>;
+  if (current) {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 14 14" className="size-3.5 shrink-0 text-primary">
+        {/* design-token-exception: 自绘状态圈（进行中），线宽 1.5 与 lucide 一致 */}
+        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <circle className="module-breathe" cx="7" cy="7" r="2.5" fill="currentColor" />
+      </svg>
+    );
+  }
+  if (!split) {
+    return (
+      <svg aria-hidden="true" viewBox="0 0 14 14" className="size-3.5 shrink-0 text-fg-5">
+        {/* design-token-exception: 自绘状态圈（还没拆的单元画虚线圈），线宽 1.5 与 lucide 一致 */}
+        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 2.2" />
+      </svg>
+    );
+  }
+  return <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center"><Dot className="bg-fg-5" /></span>;
 }
 
 function openPage(path: string) {
@@ -378,35 +414,47 @@ export function PlanOverview() {
   const current = currentIndex >= 0 ? schedule.units[currentIndex] : null;
   const week = weekOfToday(schedule);
   const end = schedule.monday ? addDays(schedule.monday, schedule.totalWeeks * 7 - 1) : null;
+  const chip = 'inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2.5 text-xs text-fg-2 outline-none transition-colors duration-150 hover:text-foreground aria-expanded:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50';
+  const deliverable = current?.unit.deliverable;
+  const deliverKind = deliverable ? t.kind[deliverable.kind] ?? deliverable.kind : '';
 
   return (
-    <div className="flex flex-col gap-3 py-2">
-      <div className="flex flex-col gap-1.5">
+    <div className="flex flex-col gap-3.5 py-2">
+      <div className="flex flex-col gap-2">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-ui font-semibold">{t.doneOf(done, total)}</span>
-          {week > 0 && <span className="text-meta text-muted-foreground tabular-nums">{t.thisWeek(week)}</span>}
+          <span className="text-meta text-muted-foreground tabular-nums">
+            {week > 0 ? `${t.thisWeek(week)} · ${t.totalWeeks(schedule.totalWeeks)}` : t.totalWeeks(schedule.totalWeeks)}
+          </span>
         </div>
-        <Progress value={total ? Math.round((done / total) * 100) : 0} />
+        <div role="img" aria-label={t.progressLabel(done, total)} className="flex items-center gap-1">
+          {schedule.units.map((s, i) => (
+            <span key={s.unit.id} style={{ flex: `${s.endWeek - s.startWeek + 1} 1 0` }} className={cn(
+              'h-1.5 rounded-full',
+              isDone(statuses[i]) ? 'bg-primary' : i === currentIndex ? 'bg-muted-foreground module-breathe' : 'bg-muted',
+            )} />
+          ))}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-          <CalendarDays data-icon="inline-start" className="size-3" />
+        <button type="button" className={chip} aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          <CalendarDays className="size-3" />
           {schedule.monday ? t.startOn(t.date(parseDate(plan.startDate) ?? schedule.monday)) : t.notStarted}
-        </Button>
-        <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(v => !v)}>
-          <Clock data-icon="inline-start" className="size-3" />
+        </button>
+        <button type="button" className={chip} aria-expanded={open} onClick={() => setOpen(v => !v)}>
+          <Clock className="size-3" />
           {t.perWeek(Math.max(1, Number(plan.hoursPerWeek) || 1))}
-        </Button>
-        {end && <span className="px-1 text-meta text-muted-foreground">{t.span(schedule.totalWeeks, t.date(end))}</span>}
+        </button>
+        {end && <span className="px-1 text-meta text-muted-foreground">{t.endBy(t.date(end))}</span>}
       </div>
 
       {open && (
-        <div className="flex flex-col gap-3 rounded-lg border p-3">
+        <div className="module-rise flex flex-col gap-3 rounded-lg border border-border p-3">
           <div className="flex flex-wrap items-end gap-3">
             <label className="flex flex-col gap-1 text-meta text-muted-foreground">
               {t.startLabel}
-              <Input type="date" className="w-40" value={plan.startDate ?? ''}
+              <Input type="date" className="w-40 tabular-nums" value={plan.startDate ?? ''}
                 onChange={e => {
                   const value = e.target.value;
                   if (parseDate(value)) setPlan(prev => ({ ...prev, startDate: value }));
@@ -414,7 +462,7 @@ export function PlanOverview() {
             </label>
             <label className="flex flex-col gap-1 text-meta text-muted-foreground">
               {t.hoursLabel}
-              <Input type="number" min={1} max={80} className="w-24" value={String(plan.hoursPerWeek ?? '')}
+              <Input type="number" min={1} max={80} className="w-24 tabular-nums" value={String(plan.hoursPerWeek ?? '')}
                 onChange={e => {
                   const value = Math.round(Number(e.target.value));
                   if (value >= 1 && value <= 80) setPlan(prev => ({ ...prev, hoursPerWeek: value }));
@@ -425,14 +473,23 @@ export function PlanOverview() {
         </div>
       )}
 
-      <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2">
+      <div className="flex items-center gap-3 rounded-lg border border-border-soft bg-sidebar py-2.5 pr-2.5 pl-3">
         {current ? (
           <>
-            <span className="shrink-0 text-meta text-muted-foreground">{t.now}</span>
-            <span className="min-w-0 flex-1 truncate text-ui font-semibold">{current.unit.title}</span>
-            <span className="shrink-0 text-meta text-muted-foreground tabular-nums">{t.weeks(current.startWeek, current.endWeek)}</span>
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <span className="text-meta text-muted-foreground tabular-nums">{`${t.now} · ${t.weeks(current.startWeek, current.endWeek)}`}</span>
+              <span className="truncate text-ui font-semibold">{current.unit.title}</span>
+              {deliverable && (
+                <span className="truncate text-xs text-fg-2">{deliverable.text ? t.deliverLine(deliverKind, deliverable.text) : deliverKind}</span>
+              )}
+            </div>
             {current.unit.page
-              ? <Button size="sm" onClick={() => openPage(current.unit.page!)}>{t.study}</Button>
+              ? (
+                <Button className="rounded-md" onClick={() => openPage(current.unit.page!)}>
+                  {t.study}
+                  <ArrowRight data-icon="inline-end" className="size-3" />
+                </Button>
+              )
               : <span className="shrink-0 text-meta text-muted-foreground">{t.notSplit}</span>}
           </>
         ) : (
@@ -462,24 +519,37 @@ export function PlanUnits() {
   });
 
   return (
-    <div className="flex flex-col gap-3 py-2">
+    <div className="flex flex-col gap-2.5 py-2">
       {groups.map((group, gi) => (
-        <div key={gi} className="flex flex-col gap-0.5">
-          {group.stage && <p className="px-2 pb-1 text-meta font-semibold text-muted-foreground">{group.stage}</p>}
+        <div key={gi} className="flex flex-col">
+          {group.stage && <p className="flex h-6 items-center px-2 text-meta text-muted-foreground">{group.stage}</p>}
           {group.items.map(i => {
             const { unit, startWeek, endWeek } = schedule.units[i];
             const status = statuses[i];
             const current = i === currentIndex;
+            const split = !!unit.page;
             return (
-              <div key={unit.id} className={cn('flex items-center gap-2 rounded-md px-2 py-1.5', current && 'bg-muted')}>
-                <StatusIcon status={status} current={current} />
-                <span className={cn('min-w-0 flex-1 truncate text-ui', current && 'font-semibold')}>{unit.title}</span>
-                {unit.deliverable && <Badge variant="outline">{t.kind[unit.deliverable.kind] ?? unit.deliverable.kind}</Badge>}
-                {status !== 'todo' && <span className={cn('shrink-0 text-meta', STATUS_CLASS[status])}>{t.status[status]}</span>}
-                <span className="w-16 shrink-0 text-right text-meta text-muted-foreground tabular-nums">{t.weeks(startWeek, endWeek)}</span>
-                {unit.page
-                  ? <Button variant={current ? 'default' : 'ghost'} size="sm" onClick={() => openPage(unit.page!)}>{t.study}</Button>
-                  : <span className="w-[52px] shrink-0" />}
+              <div key={unit.id} className="group grid h-8 grid-cols-[14px_repeat(3,minmax(0,1fr))_64px] items-center gap-x-4 rounded-md px-2 transition-colors duration-150 hover:bg-muted">
+                <StatusIcon status={status} current={current} split={split} />
+                <span className={cn(
+                  'min-w-0 truncate text-ui',
+                  current && 'font-semibold',
+                  !split ? 'text-muted-foreground' : isDone(status) ? 'text-fg-2' : 'text-foreground',
+                )}>{unit.title}</span>
+                <span className="truncate text-meta text-muted-foreground tabular-nums">{t.weeks(startWeek, endWeek)}</span>
+                <span className="truncate text-meta text-muted-foreground">
+                  {!split ? t.toSplit : unit.deliverable ? t.kind[unit.deliverable.kind] ?? unit.deliverable.kind : ''}
+                </span>
+                <span className="flex justify-end">
+                  {split && (current
+                    ? <Button size="sm" className="rounded-sm bg-primary/10 text-primary hover:bg-primary/15" onClick={() => openPage(unit.page!)}>{t.study}</Button>
+                    : (
+                      <Button variant="ghost" size="sm" onClick={() => openPage(unit.page!)}
+                        className="rounded-sm text-fg-2 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100">
+                        {t.study}
+                      </Button>
+                    ))}
+                </span>
               </div>
             );
           })}
@@ -499,6 +569,15 @@ export function PlanCalendar() {
   return <div className="py-2"><PlanCalendarView schedule={schedule} statuses={statuses} currentIndex={statuses.findIndex(s => !isDone(s))} /></div>;
 }
 
+type BarKind = 'done' | 'current' | 'todo' | 'unsplit';
+
+const BAR_CLASS: Record<BarKind, string> = {
+  done: 'border-transparent bg-muted text-muted-foreground',
+  current: 'border-primary bg-primary text-primary-foreground',
+  todo: 'border-border bg-background text-fg-2',
+  unsplit: 'border-dashed border-fg-5 bg-background text-muted-foreground',
+};
+
 function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Schedule; statuses: UnitStatus[]; currentIndex: number }) {
   const t = texts();
   const first = schedule.monday ?? mondayOf(new Date());
@@ -517,10 +596,13 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
   for (let d = mondayOf(monthStart); d <= monthEnd; d = addDays(d, 7)) rows.push(d);
   const todayIso = isoOf(today);
 
-  const unitOfWeek = (monday: Date) => {
-    if (!schedule.monday) return -1;
-    const week = Math.round((monday.getTime() - schedule.monday.getTime()) / DAY_MS / 7) + 1;
-    return schedule.units.findIndex(s => week >= s.startWeek && week <= s.endWeek);
+  const weekOf = (monday: Date) =>
+    schedule.monday ? Math.round((monday.getTime() - schedule.monday.getTime()) / DAY_MS / 7) + 1 : 0;
+  const unitOfWeek = (week: number) => schedule.units.findIndex(s => week >= s.startWeek && week <= s.endWeek);
+  const barKind = (index: number): BarKind => {
+    if (isDone(statuses[index])) return 'done';
+    if (index === currentIndex) return 'current';
+    return schedule.units[index].unit.page ? 'todo' : 'unsplit';
   };
 
   return (
@@ -528,42 +610,39 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
       <div className="flex items-center justify-between">
         <span className="text-ui font-semibold tabular-nums">{t.monthTitle(month.y, month.m)}</span>
         <div className="flex gap-0.5">
-          <Button variant="ghost" size="icon-sm" onClick={() => shift(-1)}><ChevronLeft className="size-3.5" /></Button>
-          <Button variant="ghost" size="icon-sm" onClick={() => shift(1)}><ChevronRight className="size-3.5" /></Button>
+          <Button variant="ghost" size="icon-sm" className="rounded-sm text-fg-2" aria-label={t.prevMonth} onClick={() => shift(-1)}><ChevronLeft className="size-3" /></Button>
+          <Button variant="ghost" size="icon-sm" className="rounded-sm text-fg-2" aria-label={t.nextMonth} onClick={() => shift(1)}><ChevronRight className="size-3" /></Button>
         </div>
       </div>
-      <div className="grid grid-cols-7 gap-px text-center text-meta text-muted-foreground">
+      <div className="grid grid-cols-7 text-center text-meta text-muted-foreground">
         {t.weekdays.map((d, i) => <span key={i}>{d}</span>)}
       </div>
       <div className="flex flex-col gap-1.5">
         {rows.map(monday => {
-          const index = unitOfWeek(monday);
-          const status = index >= 0 ? statuses[index] : null;
+          const week = weekOf(monday);
+          const index = unitOfWeek(week);
+          const kind = index >= 0 ? barKind(index) : null;
           return (
-            <div key={isoOf(monday)} className="flex flex-col gap-0.5">
-              <div className="grid grid-cols-7 gap-px text-center text-meta tabular-nums">
+            <div key={isoOf(monday)} className="flex flex-col gap-1">
+              <div className="grid grid-cols-7 justify-items-center">
                 {Array.from({ length: 7 }, (_, i) => {
                   const day = addDays(monday, i);
-                  const inMonth = day.getMonth() === month.m;
+                  const isToday = isoOf(day) === todayIso;
                   return (
                     <span key={i} className={cn(
-                      'mx-auto flex size-5 items-center justify-center rounded-full',
-                      !inMonth && 'text-fg-5',
-                      isoOf(day) === todayIso && 'bg-primary text-primary-foreground',
+                      'flex size-5.5 items-center justify-center rounded-full text-meta tabular-nums',
+                      isToday ? 'bg-primary font-semibold text-primary-foreground' : day.getMonth() === month.m ? 'text-fg-2' : 'text-fg-5',
                     )}>{day.getDate()}</span>
                   );
                 })}
               </div>
-              <div className={cn(
-                'h-4 truncate rounded-sm px-1.5 text-tiny leading-4',
-                index < 0 && 'bg-transparent',
-                index >= 0 && status && isDone(status) && 'bg-success/10 text-success',
-                index >= 0 && status === 'revise' && 'bg-warning/10 text-warning',
-                index >= 0 && index === currentIndex && status !== 'revise' && 'bg-primary text-primary-foreground',
-                index >= 0 && index > currentIndex && currentIndex >= 0 && 'bg-muted text-muted-foreground',
-              )}>
-                {index >= 0 ? schedule.units[index].unit.title : ''}
-              </div>
+              {kind ? (
+                <div className={cn('flex h-5.5 items-center gap-1.5 rounded-sm border px-2 text-meta', BAR_CLASS[kind])}>
+                  {kind === 'done' && <Check className="size-2.5 shrink-0 text-success" />}
+                  <span className="shrink-0 tabular-nums opacity-70">{t.thisWeek(week)}</span>
+                  <span className="truncate">{schedule.units[index].unit.title}</span>
+                </div>
+              ) : <div className="h-5.5" />}
             </div>
           );
         })}
@@ -576,22 +655,28 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
 
 export function UnitGoals({ unit: unitId }: { unit: string }) {
   const t = texts();
-  const { plan, loaded } = usePlan();
+  const { plan, progress, loaded } = usePlan();
   if (!loaded) return <div className="h-10" />;
   const unit = plan.units?.find(u => u.id === unitId);
   if (!unit) return <p className="py-2 text-ui text-muted-foreground">{t.noUnit(unitId)}</p>;
+  const met = isDone(unitStatus(unitId, progress));
   return (
-    <ul className="flex flex-col gap-1.5 py-2">
-      {(unit.goals ?? []).map(goal => (
-        <li key={goal.id} className="flex items-start gap-2">
-          <span aria-hidden="true" className="mt-2 size-1.5 shrink-0 rounded-full bg-muted-foreground" />
-          <span className="flex flex-col">
+    <ol className="flex flex-col py-1">
+      {(unit.goals ?? []).map((goal, i) => (
+        <li key={goal.id} className={cn('flex items-start gap-1.5 py-2', i > 0 && 'border-t border-border-soft')}>
+          <span className="w-4.5 shrink-0 pt-0.5 text-meta text-muted-foreground tabular-nums">{i + 1}</span>
+          <span className="flex min-w-0 flex-col gap-0.5">
             <span className="text-ui">{goal.text}</span>
-            {goal.check && <span className="text-meta text-muted-foreground">{goal.check}</span>}
+            {goal.check && <span className="text-meta text-muted-foreground">{t.checkLine(goal.check)}</span>}
           </span>
+          {met && (
+            <span className="module-stamp ml-auto flex shrink-0 items-center gap-1 pt-0.5 text-meta text-muted-foreground">
+              <Dot className="bg-success" />{t.goalMet}
+            </span>
+          )}
         </li>
       ))}
-    </ul>
+    </ol>
   );
 }
 
@@ -609,6 +694,25 @@ function questionsOf(s: TaskSlot | null): Question[] {
     const id = (item as { id?: unknown }).id;
     return typeof q === 'string' && q.trim() ? [{ id: typeof id === 'string' && id ? id : `q${i + 1}`, q }] : [];
   });
+}
+
+/** 通过 / 手动完成的结果块：绿勾圆 + 标题 + 说明 */
+function DoneBlock({ stamp, title, note, meta, action }: {
+  stamp: boolean; title: string; note?: string; meta?: string; action?: React.ReactNode;
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-lg border border-border-soft bg-sidebar px-3.5 py-3">
+      <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full bg-success/12', stamp && 'module-stamp')}>
+        <Check className="size-3.5 text-success" />
+      </span>
+      <div className="module-swap flex min-w-0 flex-1 flex-col gap-1">
+        <span className="text-ui font-semibold">{title}</span>
+        {note && <span className="text-ui leading-prose text-fg-2">{note}</span>}
+        {meta && <span className="text-meta text-muted-foreground">{meta}</span>}
+      </div>
+      {action}
+    </div>
+  );
 }
 
 export function UnitDeliverable({ unit: unitId }: { unit: string }) {
@@ -667,82 +771,88 @@ export function UnitDeliverable({ unit: unitId }: { unit: string }) {
   const grading = grade?.status === 'running';
   const quizzing = quiz?.status === 'running';
   const canSubmit = !busy && !grading && !quizzing && (kind !== 'quiz' || (questions.length > 0 && questions.every(q => answerOf(q.id).trim())));
+  const finished = status === 'manual' || status === 'passed';
+  const failure = grade?.status === 'failed' ? grade.error : quiz?.status === 'failed' ? quiz.error : '';
+  // 自测出题前、作业 / 笔记还没交时，显示交付说明
+  const showBrief = status === 'todo' && !grading && (kind !== 'quiz' || (!questions.length && !quizzing));
+  const brief = unit.deliverable?.text ?? (kind !== 'quiz' ? t.homeworkHint : '');
 
   return (
     <div className="flex flex-col gap-3 py-2">
       <div className="flex items-center gap-2">
-        <span className="text-ui font-semibold">{t.deliverable}</span>
-        <Badge variant="outline">{t.kind[kind] ?? kind}</Badge>
-        {status !== 'todo' && <span className={cn('text-meta', STATUS_CLASS[status])}>{t.status[status]}</span>}
+        <span className="text-ui font-semibold">{unit.deliverable ? t.kind[kind] ?? kind : t.deliverable}</span>
+        <span className="ml-auto flex items-center gap-1.5 text-meta text-muted-foreground">
+          <Dot className={STATUS_DOT[status]} />{t.status[status]}
+        </span>
       </div>
-      {unit.deliverable?.text && <p className="text-ui text-muted-foreground">{unit.deliverable.text}</p>}
+
+      {showBrief && brief && <p className="text-ui leading-prose text-fg-2">{brief}</p>}
 
       {status === 'manual' && (
-        <div className="flex items-center gap-2 rounded-lg bg-success/10 px-3 py-2 text-ui text-success">
-          <Check className="size-3.5" />
-          <span className="flex-1">{t.manualNote}</span>
-          <Button variant="ghost" size="sm" onClick={undoManual}>{t.undoManual}</Button>
-        </div>
+        <DoneBlock stamp={false} title={t.manualNote}
+          action={<Button variant="ghost" size="sm" className="rounded-sm text-fg-2" onClick={undoManual}>{t.undoManual}</Button>} />
       )}
 
-      {status !== 'manual' && result?.verdict === 'pass' && (
-        <div className="flex flex-col gap-1 rounded-lg bg-success/10 px-3 py-2">
-          <span className="flex items-center gap-1.5 text-ui font-semibold text-success"><Check className="size-3.5" />{t.status.passed}</span>
-          <span className="text-ui">{result.summary ?? t.passedNote}</span>
-        </div>
+      {status === 'passed' && (
+        <DoneBlock stamp title={t.passedTitle} note={result?.summary ?? t.passedNote}
+          meta={grade?.finishedAt ? t.gradedOn(t.date(new Date(grade.finishedAt))) : undefined} />
       )}
 
-      {status !== 'manual' && result?.verdict === 'revise' && (
-        <div className="flex flex-col gap-1.5 rounded-lg bg-warning/10 px-3 py-2">
-          <span className="text-ui font-semibold text-warning">{t.status.revise}</span>
-          {result.summary && <span className="text-ui">{result.summary}</span>}
+      {status === 'revise' && result && (
+        <div className="module-swap flex flex-col gap-2 rounded-lg border border-border-soft bg-sidebar px-3.5 py-3">
+          {result.summary && <span className="text-ui leading-prose text-foreground">{result.summary}</span>}
           {!!result.comments?.length && (
-            <ul className="flex list-disc flex-col gap-0.5 pl-4 text-ui">
-              {result.comments.map((c, i) => <li key={i}>{c}</li>)}
-            </ul>
+            <ol className="flex flex-col gap-1.5">
+              {result.comments.map((c, i) => (
+                <li key={i} className="flex gap-2 text-ui leading-prose text-fg-2">
+                  <span className="shrink-0 pt-0.5 text-meta text-muted-foreground tabular-nums">{i + 1}</span>
+                  <span>{c}</span>
+                </li>
+              ))}
+            </ol>
           )}
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="flex-1 text-meta text-muted-foreground">{t.appealHint}</span>
-            <Button variant="ghost" size="sm" onClick={markDone}>{t.appeal} · {t.markDone}</Button>
-          </div>
         </div>
       )}
 
-      {kind === 'quiz' && status !== 'manual' && status !== 'passed' && (
+      {kind === 'quiz' && !finished && (
         quizzing ? (
           <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{t.quizRunning}</p>
         ) : questions.length > 0 && (
-          <ol className="flex flex-col gap-3">
+          <ol className="flex flex-col gap-3.5">
             {questions.map((q, i) => (
               <li key={q.id} className="flex flex-col gap-1.5">
-                <span className="text-ui"><span className="tabular-nums text-muted-foreground">{i + 1}. </span>{q.q}</span>
-                <textarea rows={3} placeholder={t.answerHint} value={answerOf(q.id)} disabled={grading}
+                <label htmlFor={`${unitId}-${q.id}`} className="text-ui">
+                  <span className="text-muted-foreground tabular-nums">{i + 1}. </span>{q.q}
+                </label>
+                <textarea id={`${unitId}-${q.id}`} rows={2} placeholder={t.answerHint} value={answerOf(q.id)} disabled={grading}
                   onChange={e => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
-                  className="w-full resize-y rounded-md border bg-background px-2 py-1.5 text-ui outline-none focus-visible:ring-3 focus-visible:ring-ring/50" />
+                  className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-ui text-foreground outline-none transition-shadow duration-150 placeholder:text-fg-4 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50" />
               </li>
             ))}
           </ol>
         )
       )}
 
-      {kind !== 'quiz' && status === 'todo' && <p className="text-meta text-muted-foreground">{t.homeworkHint}</p>}
+      {failure && <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><Dot className="bg-destructive" />{failure}</p>}
+      {error && <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><Dot className="bg-destructive" />{error}</p>}
 
-      {grading && <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{t.gradeRunning}</p>}
-
-      {(quiz?.status === 'failed' || grade?.status === 'failed') && (
-        <p className="text-ui text-destructive">{grade?.status === 'failed' ? grade.error : quiz?.error}</p>
-      )}
-      {error && <p className="text-ui text-destructive">{error}</p>}
-
-      {status !== 'manual' && status !== 'passed' && (
-        <div className="flex flex-wrap gap-2">
-          {kind === 'quiz' && (
-            <Button variant={questions.length ? 'outline' : 'default'} size="sm" disabled={busy || quizzing || grading} onClick={takeQuiz}>
-              {t.takeQuiz}
+      {!finished && (
+        <div className="flex flex-wrap items-center gap-2">
+          {kind === 'quiz' && !questions.length && !grading && (
+            <Button className="rounded-md" disabled={busy || quizzing} onClick={takeQuiz}>{t.takeQuiz}</Button>
+          )}
+          {grading ? (
+            <Button className="rounded-md" disabled>
+              <LoaderCircle data-icon="inline-start" className="size-3 animate-spin" />
+              <span key="grading" className="module-swap">{t.status.grading}</span>
+            </Button>
+          ) : (kind !== 'quiz' || questions.length > 0) && (
+            <Button className="rounded-md" disabled={!canSubmit} onClick={submit}>
+              <span key={result ? 'resubmit' : 'submit'} className="module-swap">{result ? t.resubmit : t.submit}</span>
             </Button>
           )}
-          {(kind !== 'quiz' || questions.length > 0) && (
-            <Button size="sm" disabled={!canSubmit} onClick={submit}>{result ? t.resubmit : t.submit}</Button>
+          {status === 'revise' && (
+            <Button variant="ghost" className="rounded-md text-fg-2" title={t.appealHint} onClick={markDone}>{t.appeal}</Button>
           )}
         </div>
       )}
