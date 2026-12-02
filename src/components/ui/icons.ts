@@ -73,6 +73,7 @@ export {
   TriangleAlert, //     警告、出错
   Lock, //              只读
   CircleDot, //         状态筛选、实况照片
+  CircleHelp, //        助手在向你提问
   Clock, //             时间、最近
   AlarmClock, //        定时
   CalendarDays, //      日期
