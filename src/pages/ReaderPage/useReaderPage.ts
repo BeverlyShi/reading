@@ -28,6 +28,7 @@ import { useCoverPhase } from './hooks/useCoverPhase';
 import { useSaveProgress } from './hooks/useSaveProgress';
 import { useEnterReadingOnce } from './hooks/useEnterReadingOnce';
 import { useReaderLocate } from './hooks/useReaderLocate';
+import { useReaderHighlights } from './hooks/useReaderHighlights';
 import { isMagazineIssueBook } from '@/services/feed/magazineFeeds';
 
 export interface UseReaderPageParams {
@@ -169,13 +170,13 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     fontFamily, fontSize,
     prev, next, displayToAnchor, displayToCfi,
     setFontFamily, setFontSize,
-    addHighlight, getBook,
+    addHighlight, removeHighlight, getHighlightRect, getBook,
     reflowNow,
   } = useEpub(source, transient?.startHref ?? startAt ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, magazine);
 
-  // ── Selection bubble actions（依赖 useEpub 产出的 addHighlight，须在其后）──
+  // ── Selection bubble actions ──────────────────────────────────────────────
   const { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation } =
-    useBubbleActions({ book, bubble, apiKey, addHighlight });
+    useBubbleActions({ book, bubble, apiKey });
 
   // ── Unified page-turn state machine ──────────────────────────────────────
   // Page-turn inputs (click buttons, keyboard) funnel through
@@ -266,6 +267,12 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   const readerAreaRef  = useRef<HTMLDivElement>(null);
   const contentAreaRef = useRef<HTMLDivElement>(null);
 
+  // ── 高亮与笔记（数据在摘录页；文章与 EPUB 才有）───────────────────────────
+  const highlights = useReaderHighlights({
+    book, isTransient, bubble, closeBubble, nonEpubReaderRef, contentAreaRef,
+    epub: { ready, addHighlight, removeHighlight, getHighlightRect, displayToCfi },
+  });
+
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';
   const themeBg      = READER_BG;
@@ -327,6 +334,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     glass, glassIconStyle, glassBarStyle, resizeOverlay,
     readerAreaRef, contentAreaRef,
     bubble, handleSelected, handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation, closeBubble,
+    highlights,
     nonEpubReaderRef, nonEpubProgress, nonEpubCurPage, handleNonEpubProgress,
   };
 }

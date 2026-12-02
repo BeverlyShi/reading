@@ -38,7 +38,9 @@ export interface UseEpubResult {
   displayToCfi: (cfiRange: string) => Promise<void>;
   setFontFamily: (family: string) => void;
   setFontSize: (size: number) => void;
-  addHighlight: (cfiRange: string, id: string) => void;
+  /** 画一处高亮。fill 不给 = 默认黄；underline 再加一道下划线（写过笔记的）；onClick 点到这处高亮时调 */
+  addHighlight: (cfiRange: string, id: string, opts?: EpubHighlightStyle) => void;
+  /** 拿掉这处的高亮与下划线 */
   removeHighlight: (cfiRange: string) => void;
   getBook: () => any;
   /** Pause/resume the ResizeObserver — call before a layout animation, then resume on transitionend */
@@ -62,6 +64,14 @@ export interface UseEpubResult {
   waitForRendered: (cb: () => void) => void;
 }
 
+
+export interface EpubHighlightStyle {
+  /** 底色（已解析好的颜色值，SVG 属性里用不了 var()） */
+  fill?: string;
+  /** 下划线颜色：写过笔记的高亮多画一道虚线 */
+  underline?: string;
+  onClick?: () => void;
+}
 
 /** 算好的整本位置表（locations.save() 的 JSON），按文件记最近几本 */
 const LOCATIONS_CACHE_MAX = 8;
@@ -765,18 +775,26 @@ export function useEpub(
     reflowAfterStyle();
   }, [reflowAfterStyle, magazine]);
 
-  const addHighlight = useCallback((cfiRange: string, id: string) => {
+  const addHighlight = useCallback((cfiRange: string, id: string, opts?: EpubHighlightStyle) => {
+    const annotations = renditionRef.current?.annotations;
+    if (!annotations) return;
+    const onClick = opts?.onClick ? () => opts.onClick?.() : undefined;
     try {
-      renditionRef.current?.annotations.highlight(
-        cfiRange, { id }, undefined, 'hl',
-        { fill: '#fef08a', 'fill-opacity': '0.5' },
+      annotations.highlight(
+        cfiRange, { id }, onClick, 'hl',
+        // design-token-exception: EPUB 批注画在 epubjs 的 SVG 层上，属性里读不到 CSS 变量；不给颜色时的老默认黄
+        opts?.fill ? { fill: opts.fill, 'fill-opacity': '1' } : { fill: '#fef08a', 'fill-opacity': '0.5' },
       );
+      if (opts?.underline) {
+        annotations.underline(cfiRange, { id }, onClick, 'hl-note', { stroke: opts.underline, 'stroke-opacity': '0.8', 'stroke-dasharray': '2 3' });
+      }
     } catch { /* invalid CFI */ }
   }, []);
 
   const removeHighlight = useCallback((cfiRange: string) => {
     try {
       renditionRef.current?.annotations.remove(cfiRange, 'highlight');
+      renditionRef.current?.annotations.remove(cfiRange, 'underline');
     } catch { /* invalid CFI */ }
   }, []);
 

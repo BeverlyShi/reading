@@ -1,6 +1,6 @@
 /**
  * 阅读器视图：不沉浸、不往全局顶栏投任何东西；正文上方没有文档头横条，也没有资料信息条。
- * 文章 / EPUB 的目录、阅读设置是阅读区右上角浮着的图标；PDF 什么也不出。设置面板受控，入口是右上角图标。
+ * 文章 / EPUB 的笔记、目录、阅读设置是阅读区右上角浮着的图标；PDF 什么也不出。设置面板受控，入口是右上角图标。
  * 视图层用假 vm 测，EPUB 阅读区与 PDF / 文章渲染器一律 mock。Esc 链的用例在 hooks/__tests__/ReaderHooks.test.ts。
  */
 
@@ -57,6 +57,7 @@ function makeVm(format: 'epub' | 'pdf' | 'article', overrides: Partial<ReaderVie
     nonEpubCurPage: 1,
     handleNonEpubProgress: vi.fn(),
     handleSelected: vi.fn(),
+    highlights: { supported: true, highlights: [], card: null, panelOpen: false, setPanelOpen: vi.fn() },
     ...overrides,
   } as unknown as ReaderViewModel;
 }
@@ -78,6 +79,15 @@ describe('useReaderChrome 沉浸开关', () => {
     expect(result.current.immersive).toBe(false);
   });
 });
+
+/** 有几处高亮的书：右上角才出「笔记 N」 */
+const withHighlights = (count: number, setPanelOpen = vi.fn()) => ({
+  supported: true,
+  highlights: Array.from({ length: count }, (_, i) => ({ id: `h${i}`, rel: 'x.md', position: 'para:0', paragraphs: ['甲'], color: 'yellow', note: '' })),
+  card: null,
+  panelOpen: false,
+  setPanelOpen,
+}) as unknown as ReaderViewModel['highlights'];
 
 const docHead = () => document.querySelector('[data-reader-doc-head]');
 const toolbar = () => within(screen.getByRole('toolbar', { name: '阅读工具' }));
@@ -108,6 +118,19 @@ describe('EpubReaderView', () => {
     expect(setTocOpen).toHaveBeenLastCalledWith(false);
   });
 
+  it('有高亮时右上角多一枚「笔记 N」，与目录、阅读设置互斥', () => {
+    const setPanelOpen = vi.fn();
+    const setTocOpen = vi.fn();
+    render(<EpubReaderView vm={makeVm('epub', { highlights: withHighlights(3, setPanelOpen), setTocOpen })} />);
+    expect(toolbar().getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['笔记', '目录', '阅读设置']);
+    expect(toolbar().getByRole('button', { name: '笔记' })).toHaveTextContent('3');
+    fireEvent.click(toolbar().getByRole('button', { name: '笔记' }));
+    expect(setPanelOpen).toHaveBeenCalledOnce();
+    expect(setTocOpen).toHaveBeenLastCalledWith(false);
+    fireEvent.click(toolbar().getByRole('button', { name: '目录' }));
+    expect(setPanelOpen).toHaveBeenLastCalledWith(false);
+  });
+
   it('目录面板落在阅读器容器内，不贴视口', () => {
     render(<EpubReaderView vm={makeVm('epub', { tocOpen: true })} />);
     const panel = screen.getByText('目录', { selector: ':not(button)' }).closest('[data-wheel-passthrough]')!;
@@ -126,6 +149,12 @@ describe('NonEpubReaderView', () => {
     expect(screen.queryByRole('toolbar', { name: '阅读工具' })).toBeNull();
     expect(screen.queryByText('--')).toBeNull();
     expect(slot.childElementCount).toBe(0);
+  });
+
+  it('文章有高亮：右上角只出「笔记 N」，没有阅读设置', () => {
+    render(<NonEpubReaderView vm={makeVm('article', { highlights: withHighlights(2) })} />);
+    expect(toolbar().getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual(['笔记']);
+    expect(toolbar().getByRole('button', { name: '笔记' })).toHaveTextContent('2');
   });
 
   it('点空白收起划选操作条：操作条开着时按下正文区就关；没开着不调', () => {

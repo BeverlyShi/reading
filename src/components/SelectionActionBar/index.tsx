@@ -1,8 +1,9 @@
 /**
  * SelectionActionBar
  *
- * 用户选中文本后弹出的毛玻璃操作条，提供「引用」「翻译」「摘录」「复制」入口
+ * 用户选中文本后弹出的毛玻璃操作条，提供「引用」「高亮」「笔记」「翻译」「摘录」「复制」入口
  * （「引用」只在给了 onCite 时出现，恒排第一：把选中的原文作为引用块落进总结；
+ * 「高亮」「笔记」只在能画高亮的阅读器里给（文章、EPUB），这时不给「摘录」——高亮本身就写进摘录页；
  * 「复制」只在给了 onCopy 时出现：收件箱条目这类没有真 bookId 的场景不该有这两样；
  * 「AI 伴读」只在给了 onAskAi 时出现，恒排最后：把选中的这段带进助手输入框，见 services/aiCompanion）。
  * 遵循两步触发设计：操作条本身不发起任何 AI 请求，由用户主动点击触发。
@@ -13,11 +14,24 @@
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
  */
 
-import { Copy, Languages, LoaderCircle, Quote, TextQuote } from '@/components/ui/icons';
+import { Fragment, type ReactNode } from 'react';
+import { Copy, Highlighter, Languages, LoaderCircle, MessageSquareText, Quote, TextQuote } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
+
+interface BarAction {
+  key: string;
+  label: string;
+  icon: ReactNode;
+  onClick: () => void;
+  disabled: boolean;
+  /** 标签加粗（引用） */
+  strong?: boolean;
+  /** 按钮上额外的属性（AI 伴读的 KEEP_AGENT_OPEN） */
+  extra?: Record<string, unknown>;
+}
 
 /** 一格的宽度；格与格之间一条 1px 分隔线 */
 const ACTION_BTN_W = 56;
@@ -33,7 +47,12 @@ interface SelectionActionBarProps {
   containerHeight?: number; // 保留以便未来扩展，当前仅用 containerWidth 做水平钳位
   isTranslating?: boolean;
   onTranslate: () => void;
-  onSave: () => void;
+  /** 摘录（不在页面上留色）：画不了高亮的阅读器（PDF、收件箱、转写稿）用；不给就不渲染这一格 */
+  onSave?: () => void;
+  /** 高亮（同时写进摘录页，见 useReaderHighlights）；给了排在引用后面 */
+  onHighlight?: () => void;
+  /** 高亮并写笔记 */
+  onNote?: () => void;
   /** 复制原文（剪贴板带上出处，见 lib/readerCopy）；不给就不渲染这一格 */
   onCopy?: () => void;
   /** 引用（见 SelectionOverlay）；不给就不渲染这一格。给了恒排第一 */
@@ -50,13 +69,30 @@ export function SelectionActionBar({
   isTranslating = false,
   onTranslate,
   onSave,
+  onHighlight,
+  onNote,
   onCopy,
   onCite,
   onAskAi,
   hint,
 }: SelectionActionBarProps) {
   const { t } = useTranslation('reader');
-  const count = 2 + (onCopy ? 1 : 0) + (onCite ? 1 : 0) + (onAskAi ? 1 : 0);
+  // 排序：引用恒第一、AI 伴读恒最后；高亮 / 笔记是最常用的，紧跟在引用后面
+  const candidates: (BarAction | false | undefined)[] = [
+    onCite && { key: 'cite', label: t('actionBar.cite'), icon: <TextQuote size={14} />, onClick: onCite, disabled: isTranslating, strong: true },
+    onHighlight && { key: 'highlight', label: t('actionBar.highlight'), icon: <Highlighter size={14} />, onClick: onHighlight, disabled: isTranslating },
+    onNote && { key: 'note', label: t('actionBar.note'), icon: <MessageSquareText size={14} />, onClick: onNote, disabled: isTranslating },
+    {
+      key: 'translate', label: t('actionBar.translate'), onClick: onTranslate, disabled: false,
+      icon: isTranslating ? <LoaderCircle size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Languages size={14} />,
+    },
+    onSave && { key: 'excerpt', label: t('actionBar.excerpt'), icon: <Quote size={14} />, onClick: onSave, disabled: isTranslating },
+    // 复制：EPUB 在桌面 app 里 Cmd+C 走不通（沙箱 iframe 不派事件），靠它兜底
+    onCopy && { key: 'copy', label: t('actionBar.copy'), icon: <Copy size={14} />, onClick: onCopy, disabled: isTranslating },
+    onAskAi && { key: 'ask', label: t('actionBar.ask'), icon: <AiCompanionIcon size={14} />, onClick: onAskAi, disabled: isTranslating, extra: KEEP_AGENT_OPEN },
+  ];
+  const actions = candidates.filter((a): a is BarAction => !!a);
+  const count = actions.length;
   // 只有翻译 / 摘录两格时沿用原来的 128 宽（收件箱条目），多格按 56 一格排
   const barWidth = count === 2 ? 128 : count * ACTION_BTN_W + (count - 1);
   const btnWidth = (barWidth - (count - 1)) / count;
@@ -169,112 +205,26 @@ export function SelectionActionBar({
           e.preventDefault();
         }}
       >
-        {/* 引用按钮：选取态里直接插进正在写的总结，否则展开「引用到…」菜单 */}
-        {onCite && (
-          <>
+        {actions.map((action, i) => (
+          <Fragment key={action.key}>
+            {i > 0 && <div style={dividerStyle} />}
             <button
-              style={btnStyle(isTranslating)}
-              onClick={onCite}
+              {...action.extra}
+              style={btnStyle(action.disabled)}
+              onClick={action.onClick}
               onMouseEnter={e => {
-                if (!isTranslating)
-                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
+                if (!action.disabled) (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
               }}
               onMouseLeave={e => {
                 (e.currentTarget as HTMLElement).style.background = 'transparent';
               }}
-              title={t('actionBar.cite')}
+              title={action.label}
             >
-              <TextQuote size={14} />
-              <span style={{ ...labelStyle, fontWeight: 600 }}>{t('actionBar.cite')}</span>
+              {action.icon}
+              <span style={action.strong ? { ...labelStyle, fontWeight: 600 } : labelStyle}>{action.label}</span>
             </button>
-            <div style={dividerStyle} />
-          </>
-        )}
-
-        {/* 翻译按钮 */}
-        <button
-          style={btnStyle(false)}
-          onClick={onTranslate}
-          onMouseEnter={e => {
-            if (!isTranslating)
-              (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
-          }}
-          onMouseLeave={e => {
-            (e.currentTarget as HTMLElement).style.background = 'transparent';
-          }}
-          title={t('actionBar.translate')}
-        >
-          {isTranslating ? (
-            <LoaderCircle size={14} style={{ animation: 'spin 1s linear infinite' }} />
-          ) : (
-            <Languages size={14} />
-          )}
-          <span style={labelStyle}>{t('actionBar.translate')}</span>
-        </button>
-
-        {/* 分隔线 */}
-        <div style={dividerStyle} />
-
-        {/* 摘录按钮 */}
-        <button
-          style={btnStyle(isTranslating)}
-          onClick={onSave}
-          onMouseEnter={e => {
-            if (!isTranslating)
-              (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
-          }}
-          onMouseLeave={e => {
-            (e.currentTarget as HTMLElement).style.background = 'transparent';
-          }}
-          title={t('actionBar.excerpt')}
-        >
-          <Quote size={14} />
-          <span style={labelStyle}>{t('actionBar.excerpt')}</span>
-        </button>
-
-        {/* 复制按钮：EPUB 在桌面 app 里 Cmd+C 走不通（沙箱 iframe 不派事件），靠它兜底 */}
-        {onCopy && (
-          <>
-            <div style={dividerStyle} />
-            <button
-              style={btnStyle(isTranslating)}
-              onClick={onCopy}
-              onMouseEnter={e => {
-                if (!isTranslating)
-                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
-              }}
-              onMouseLeave={e => {
-                (e.currentTarget as HTMLElement).style.background = 'transparent';
-              }}
-              title={t('actionBar.copy')}
-            >
-              <Copy size={14} />
-              <span style={labelStyle}>{t('actionBar.copy')}</span>
-            </button>
-          </>
-        )}
-
-        {onAskAi && (
-          <>
-            <div style={dividerStyle} />
-            <button
-              {...KEEP_AGENT_OPEN}
-              style={btnStyle(isTranslating)}
-              onClick={onAskAi}
-              onMouseEnter={e => {
-                if (!isTranslating)
-                  (e.currentTarget as HTMLElement).style.background = 'rgba(0,0,0,0.05)';
-              }}
-              onMouseLeave={e => {
-                (e.currentTarget as HTMLElement).style.background = 'transparent';
-              }}
-              title={t('actionBar.ask')}
-            >
-              <AiCompanionIcon size={14} />
-              <span style={labelStyle}>{t('actionBar.ask')}</span>
-            </button>
-          </>
-        )}
+          </Fragment>
+        ))}
       </div>
 
       {hint && (

@@ -120,6 +120,8 @@ export {
   User, //              我、用户
   TextQuote, //         摘录、引用原文
   Quote, //             引用块
+  Highlighter, //       高亮（阅读页划线）
+  MessageSquareText, // 笔记（阅读页里写在原文旁的想法）
   Blocks, //            模块（只用在 12px 及以上）
   Boxes, //             组件库（只用在 12px 及以上）
   Waypoints, //         线索、关系（只用在 12px 及以上）

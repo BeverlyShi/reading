@@ -6,6 +6,7 @@ import type { ReaderEmbedded, ReaderHandle } from '@/types/reader';
 import type { ParseSource } from '@/services/parsers/base';
 import type { EpubLocation } from '@/hooks/useEpub';
 import type { GlassBundle, ResizeOverlayStyle } from './glass';
+import type { ReaderHighlights } from './hooks/useReaderHighlights';
 
 /**
  * ReaderPage 容器 hook（useReaderPage）的返回视图模型：视图层所需的一切。
@@ -97,6 +98,9 @@ export interface ReaderViewModel {
   handleSaveTranslation: () => Promise<void>;
   handleRetryTranslation: () => Promise<void>;
   closeBubble: () => void;
+
+  // ── 高亮与笔记（文章 / EPUB；supported=false 时操作条照旧给「摘录」）──────
+  highlights: ReaderHighlights;
 
   // ── 非 epub（PDF / 文章 / 纯文本）─────────────────────────────────────────
   nonEpubReaderRef: RefObject<ReaderHandle | null>;

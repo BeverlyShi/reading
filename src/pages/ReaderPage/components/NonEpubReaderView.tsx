@@ -8,6 +8,7 @@ import { openUrl } from '@/platform';
 import type { Book } from '@/types/book';
 import { ReaderCornerTools } from './ReaderDocHead';
 import { SelectionOverlay } from './SelectionOverlay';
+import { NotesPanel } from './highlights/NotesPanel';
 import type { ReaderViewProps } from '../viewTypes';
 
 /** 原链接显示成站点名（去掉 www.）；解析不了就原样 */
@@ -46,11 +47,12 @@ function ArticleMeta({ book }: { book: Book }) {
 /**
  * PDF / 文章 / 纯文本分支。没有文档头。
  * 文章打开就是一张页面：页面名 + 元信息 + 正文，排版与总结页一致，没有字体设置与进度胶囊（进度照记，只是不显示）。
+ * 文章上能高亮、写笔记：右上角的「笔记」打开这篇的全部高亮与笔记。
  * PDF 保留页码 / 进度胶囊。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
   const { t } = useTranslation('reader');
-  const { book } = vm;
+  const { book, highlights: hl } = vm;
 
   return (
     // 阅读栏：尺寸一律撑满父容器
@@ -65,6 +67,10 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
       >
         {/* PDF 没有目录 / 设置图标；外刊一期（PDF 兜底）的「收录 ⌄」照样挂在右上角 */}
         {book.format === 'pdf' && <ReaderCornerTools extra={vm.embedded.cornerTools} />}
+        {book.format === 'article' && hl.supported && (
+          <ReaderCornerTools notes={{ open: hl.panelOpen, count: hl.highlights.length, onToggle: () => hl.setPanelOpen(open => !open) }} />
+        )}
+        {hl.panelOpen && <NotesPanel highlights={hl.highlights} onSelect={hl.reveal} onClose={() => hl.setPanelOpen(false)} />}
         <div className="min-w-0 overflow-hidden relative flex-1">
           {book.format === 'pdf' && (
             <PdfReader
@@ -82,6 +88,10 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               meta={<ArticleMeta book={book} />}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
+              highlights={hl.highlights}
+              activeHighlightId={hl.card?.id}
+              onHighlightClick={hl.openMenu}
+              onNoteMarkerClick={hl.openNote}
             />
           )}
           {book.format !== 'pdf' && book.format !== 'article' && (
