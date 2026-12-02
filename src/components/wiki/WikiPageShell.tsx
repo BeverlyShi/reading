@@ -51,7 +51,7 @@
  * 正文位置换成输出编辑器；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { ChevronLeft, Map as MapIcon, PanelLeftOpen } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -67,7 +67,8 @@ import { cn } from '@/lib/utils';
 import { exclusiveTopicOutputs } from '@/services/topics/topicStats';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer, type TopicHomeEmptyActions } from './TopicMapDrawer';
-import { readTreeOpen, writeTreeOpen } from './topicTreeOpen';
+import { readTreeOpen, readTreeWidth, TREE_DEFAULT_WIDTH, TREE_MAX_WIDTH, TREE_MIN_WIDTH, writeTreeOpen, writeTreeWidth } from './topicTreeOpen';
+import { usePanelResize } from '@/hooks/usePanelResize';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
@@ -536,6 +537,29 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       return { ...prev, open: !prev.open };
     });
   }, []);
+  const setTreeOpen = useCallback((open: boolean) => {
+    setTree$(prev => {
+      if (prev.open === open) return prev;
+      writeTreeOpen(prev.rel, open);
+      return { ...prev, open };
+    });
+  }, []);
+  const treeSeamPaper = useRef<HTMLDivElement | null>(null);
+  // 树宽：右边那条缝能拖（220–400），过窄吸附收起；所有主题共用一个宽度
+  const [treeWidth, setTreeWidth] = useState(readTreeWidth);
+  const treeSeam = usePanelResize({
+    open: treeOpen,
+    width: treeWidth,
+    min: TREE_MIN_WIDTH,
+    // 白纸里给内容区至少留 380
+    max: () => Math.min(TREE_MAX_WIDTH, (treeSeamPaper.current?.clientWidth ?? Infinity) - 380),
+    defaultWidth: TREE_DEFAULT_WIDTH,
+    collapsedWidth: 0,
+    onOpenChange: setTreeOpen,
+    onWidthChange: width => { setTreeWidth(width); writeTreeWidth(width); },
+    target: handle => treeSeamPaper.current?.querySelector<HTMLElement>('[data-topic-tree]') ?? handle.parentElement,
+    apply: (el, px) => el.style.setProperty('--tree-w', `${px}px`),
+  });
   // ⌘\ / Ctrl+\ 开合文件树（全局侧栏是 ⌘B）
   useEffect(() => {
     if (!tree) return;
@@ -1057,25 +1081,30 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       // 第一行（树顶那一行、标签）中线对齐红绿灯（y≈32，与侧栏收起按钮同一条线），照原型：白纸离窗口顶 8、
       // 托盘再往里 8，树顶 32 高的那一行落在 16–48；标签条 48 高从 8 起，中线也是 32
       <div className="h-full bg-sidebar py-2 pr-2">
-        <div className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
-          {/* 树一直挂着，开合只动外层宽度（264 = 托盘 248 + 左右各 8 ↔ 0），与全局侧栏同一个 200ms 缓出；
-              收起后 inert，焦点和读屏都进不去 */}
-          <div
-            inert={!treeOpen || undefined}
-            className={cn(
-              'relative flex min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none',
-              treeOpen ? 'w-[264px]' : 'w-0',
-            )}
-          >
-            <div className="flex min-h-0 w-[264px] shrink-0 p-2">{tree(workspace)}</div>
-            {/* 树与内容之间那条缝：悬停出细线、点一下收起（键盘走树顶的按钮或 ⌘\） */}
+        <div ref={treeSeamPaper} className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
+          <div className="relative flex shrink-0">
+            {/* 树一直挂着，开合只动外层宽度（默认 264 = 托盘 248 + 左右各 8 ↔ 0），与全局侧栏同一个 200ms 缓出；
+                宽度是 --tree-w，拖那条缝时直接改它（拖动中 data-resizing 关掉过渡）；收起后 inert，焦点和读屏都进不去 */}
+            <div
+              data-topic-tree=""
+              inert={!treeOpen || undefined}
+              style={{ '--tree-w': `${treeWidth}px` } as CSSProperties}
+              className={cn(
+                'flex min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none data-resizing:transition-none',
+                treeOpen ? 'w-(--tree-w)' : 'w-0',
+              )}
+            >
+              <div className="flex min-h-0 w-(--tree-w) shrink-0 p-2">{tree(workspace)}</div>
+            </div>
+            {/* 树与内容之间那条缝：悬停出细线；拖动调宽、拖过头吸附收起，点一下收起 / 展开，双击回默认宽（键盘走树顶的按钮或 ⌘\）。
+                放在树外面，收起后贴着白纸左边还能拖出来 */}
             <button
               type="button"
               tabIndex={-1}
-              onClick={toggleTree}
               aria-hidden="true"
-              title={t('tabs.collapseTreeShortcut')}
-              className="absolute inset-y-2 right-0 z-10 w-2 cursor-w-resize after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border"
+              title={treeOpen ? t('tabs.resizeTreeHint') : t('tabs.expandTreeShortcut')}
+              {...treeSeam}
+              className="absolute inset-y-2 -right-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border active:after:bg-fg-4"
             />
           </div>
           <div className="flex min-w-0 flex-1 flex-col">

@@ -81,6 +81,11 @@
 
 - 左边文件树（`TopicFileTree`）的开合每个主题各记各的（`components/wiki/topicTreeOpen.ts`，本机 `wiki.topicTreeCollapsed` = 收起过的主题 rel 列表）：
   默认展开，只有用户在这个主题里主动收起过才收着；新建主题一律展开。老版本全局共用的 `wiki.topicTreeShown` 不再读；主题改名后按新主题算。
+- 分界线拖拽调宽（2026-12-02，原型「侧边栏拖拽原型」）：全局侧栏的 `SidebarRail` 与文件树右边那条缝共用 `hooks/usePanelResize.ts`。
+  动 3px 以上算拖，宽度直接写 DOM 跟手（`data-resizing` 期间关宽度过渡），到边界只跟 18% 回弹；越过最小宽与收起宽的中点吸附收起，
+  同一次拖回来重新展开；没动松手 = 点击开合（延后 250ms），250ms 内第二下 = 双击回默认宽。
+  侧栏 200–236（最宽就是原来的 236，用户定的不许更宽），收成 80 窄栏，宽度存 `wenji.sidebar.width`；
+  文件树 220–400、默认 264（白纸里给内容至少留 380），收起即宽 0，宽度所有主题共用、存 `wiki.topicTreeWidth`，开合仍按主题各记。
 - 文件树拖放：落点文件夹垫 `bg-link/10`、图标换成打开的文件夹（`FolderOpen`，`fill-link/15 text-link`）、名字 `text-link`，不描框；
   拖回主题根目录整个列表垫 `bg-link/5`；被拖的那一行原地 `opacity-40`。与主题首页的选中态同一个链接蓝。
 - 空主题首页（一个标签都没开、主题里还没有任何东西）：原来写「还没有内容」的那块地图位置（`TopicHome`，200 高 `rounded-xl bg-sidebar`）换成居中引导——

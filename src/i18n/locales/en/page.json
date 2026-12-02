@@ -63,6 +63,7 @@
   "tabs": {
     "collapseTree": "Hide files",
     "collapseTreeShortcut": "Hide files (⌘\\)",
+    "resizeTreeHint": "Drag to resize, click to hide (⌘\\)",
     "expandTree": "Show files",
     "expandTreeShortcut": "Show files (⌘\\)",
     "backToTopicHome": "Back to topic home",
