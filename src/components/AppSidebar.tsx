@@ -433,15 +433,16 @@ function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
     );
   }
 
+  // 侧栏拖窄后这一行放不下「Language」：行宽不到 12.5rem 就只留地球图标 + 分段开关（容器查询，跟着拖动实时变）
   return (
-    <SidebarMenuItem>
+    <SidebarMenuItem className="@container/lang">
       <div className="flex h-8 w-full items-center gap-2 p-2 text-ui [&_svg]:size-3.5 [&_svg]:shrink-0">
         <Globe className="size-3.5" />
-        <span className="min-w-0 flex-1 truncate">{t('language')}</span>
+        <span className="min-w-0 flex-1 truncate @max-[12.5rem]/lang:hidden">{t('language')}</span>
         <div
           role="radiogroup"
           aria-label={t('language')}
-          className="flex shrink-0 items-center rounded-md border border-sidebar-border bg-sidebar-accent p-0.5"
+          className="ml-auto flex shrink-0 items-center rounded-md border border-sidebar-border bg-sidebar-accent p-0.5"
         >
           {LANGUAGE_OPTIONS.map(opt => {
             const on = opt.value === current;
