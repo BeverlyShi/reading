@@ -198,16 +198,28 @@ describe('@/components/plan', () => {
     expect(call).not.toHaveBeenCalledWith('assistant.chat', expect.anything());
     await waitFor(() => expect(screen.getByText('需要修改')).toBeInTheDocument());
     expect(screen.getByText('选择题答对 1 / 2 道，看看下面的解析再重做答错的。')).toBeInTheDocument();
-    expect(screen.getByText('正确答案 A · 你的选择 C')).toBeInTheDocument();
+    expect(screen.getByText('答对 1')).toBeInTheDocument();
+    expect(screen.getByText('答错 1')).toBeInTheDocument();
+    expect(screen.getByText('答错 · 你选 C，正确答案 A')).toBeInTheDocument();
     expect(screen.getByText('元组建好不能改')).toBeInTheDocument();
+    expect(screen.getByText('解析')).toBeInTheDocument();
+    // 答对的题默认收起，点「看解析」才展开
+    expect(screen.getByText('答对 · 你选 B')).toBeInTheDocument();
+    expect(screen.queryByText('出处：官方教程 5.1')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '看解析' }));
     expect(screen.getByText('出处：官方教程 5.1')).toBeInTheDocument();
+    // 只看要改的：藏起答对的题
+    fireEvent.click(screen.getByRole('checkbox', { name: '只看要改的' }));
+    expect(screen.queryByText('哪个可变？')).toBeNull();
+    expect(screen.getByText('哪个是不可变序列？')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: '只看要改的' }));
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重做 1 题' })); });
     progress = data.progress as Record<string, Record<string, unknown>>;
     expect(progress['answers-u1']).toEqual({ q1: 1 });
     expect(progress['locked-u1']).toEqual(['q1']);
     expect(progress['grade-u1']).toBeNull();
-    await waitFor(() => expect(screen.getByText('上次答对了')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('上次答对了 · 你选 B')).toBeInTheDocument());
     expect(screen.getByText('还有 1 题没答')).toBeInTheDocument();
   });
 
@@ -241,14 +253,16 @@ describe('@/components/plan', () => {
     expect(call).toHaveBeenCalledWith('assistant.open', { session: '/s/grade.jsonl' });
   });
 
-  it('交付：通过后只留结果卡和批改日期，学习目标标上「做到了」', async () => {
+  it('交付：通过后收成一行（已完成 + 批改日期），「看批改」展开结论，学习目标标上「做到了」', async () => {
     data.progress = { 'choice-u1': { kind: 'quiz' }, 'grade-u1': { status: 'done', by: 'local', finishedAt: new Date(2026, 11, 18).getTime(), result: { verdict: 'pass', summary: '答得清楚', comments: [] } } };
     render(<><kit.UnitDeliverable unit="u1" /><kit.UnitGoals unit="u1" /></>);
-    await waitFor(() => expect(screen.getByText('通过了，这个单元算完成')).toBeInTheDocument());
-    expect(screen.getByText('答得清楚')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByText('通过了')).toBeInTheDocument());
+    expect(screen.getByText('已完成')).toBeInTheDocument();
     expect(screen.getByText('12 月 18 日 · 交卷自动判')).toBeInTheDocument();
     expect(screen.getByText('做到了')).toBeInTheDocument();
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByText('答得清楚')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '看批改' }));
+    expect(screen.getByText('答得清楚')).toBeInTheDocument();
   });
 
   it('交付：需要修改时「和助手讨论」回到批改那段对话，「我确认已经掌握」标完成，标了能撤销；老数据的字符串意见照读', async () => {
@@ -265,7 +279,8 @@ describe('@/components/plan', () => {
     expect(call).toHaveBeenCalledWith('assistant.open', { session: '/s/g.jsonl' });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '我确认已经掌握' })); });
     expect((data.progress as Record<string, unknown>)['manual-u1']).toBeTruthy();
-    expect(screen.getByText('你自己标了完成。')).toBeInTheDocument();
+    expect(screen.getByText('你标了已经掌握')).toBeInTheDocument();
+    expect(screen.getByText('已完成')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
     expect((data.progress as Record<string, unknown>)['manual-u1']).toBeNull();
     await waitFor(() => expect(screen.getByText('补上元组')).toBeInTheDocument());

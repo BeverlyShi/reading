@@ -22,6 +22,7 @@ import * as React from 'react';
 import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, LoaderCircle, X } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import { cn } from '@/lib/utils';
 import {
   buildSheetMarkdown, buildUnitPageMarkdown, pathInTopic, progressPage, sheetPageName, unitOfPagePath, unitPageName,
@@ -139,10 +140,24 @@ const TEXTS = {
     submitQuiz: '交卷', // i18n-exception: 同上
     unanswered: (n: number) => `还有 ${n} 题没答`, // i18n-exception: 同上
     answerHint: '写下你的回答', // i18n-exception: 同上
-    rightAnswer: (label: string) => `正确答案 ${label}`, // i18n-exception: 同上
-    yourChoice: (label: string) => `你的选择 ${label}`, // i18n-exception: 同上
+    rightAnswerTag: '正确答案', // i18n-exception: 同上
+    yourChoiceTag: '你的选择', // i18n-exception: 同上
+    verdictRight: (mine: string) => `答对 · 你选 ${mine}`, // i18n-exception: 同上
+    verdictWrong: (mine: string | null, right: string) => (mine ? `答错 · 你选 ${mine}，正确答案 ${right}` : `答错 · 没选，正确答案 ${right}`), // i18n-exception: 同上
+    notAnswered: '没作答', // i18n-exception: 同上
+    notAnsweredHint: '还没作答，重做时在这里写', // i18n-exception: 同上
+    countRight: (n: number) => `答对 ${n}`, // i18n-exception: 同上
+    countWrong: (n: number) => `答错 ${n}`, // i18n-exception: 同上
+    countBlank: (n: number) => `未作答 ${n}`, // i18n-exception: 同上
+    onlyFix: '只看要改的', // i18n-exception: 同上
+    seeExplain: '看解析', // i18n-exception: 同上
+    collapse: '收起', // i18n-exception: 同上
+    explainLabel: '解析', // i18n-exception: 同上
+    aiComment: '助手点评', // i18n-exception: 同上
+    aiConclusion: '助手结论', // i18n-exception: 同上
+    conclusion: '结论', // i18n-exception: 同上
     source: (s: string) => `出处：${s}`, // i18n-exception: 同上
-    lockedNote: '上次答对了', // i18n-exception: 同上
+    lockedVerdict: (mine: string) => `上次答对了 · 你选 ${mine}`, // i18n-exception: 同上
     localSummary: (right: number, total: number) => (right === total ? `${total} 道选择题全对。` : `选择题答对 ${right} / ${total} 道，看看下面的解析再重做答错的。`), // i18n-exception: 同上
     wrongChoice: (label: string) => `应选 ${label}`, // i18n-exception: 同上
     redo: (n: number) => `重做 ${n} 题`, // i18n-exception: 同上
@@ -162,10 +177,11 @@ const TEXTS = {
     confirmMastered: '我确认已经掌握', // i18n-exception: 同上
     undoManual: '撤销', // i18n-exception: 同上
     stale: '任务没有完成，可能中途关了 app。', // i18n-exception: 同上
-    passedTitle: '通过了，这个单元算完成', // i18n-exception: 同上
-    passedNote: '这一单元算完成了。', // i18n-exception: 同上
+    doneStatus: '已完成', // i18n-exception: 同上
+    passedRow: '通过了', // i18n-exception: 同上
+    seeGrade: '看批改', // i18n-exception: 同上
     gradedOn: (date: string, local: boolean) => `${date} · ${local ? '交卷自动判' : '助手批改'}`, // i18n-exception: 同上
-    manualNote: '你自己标了完成。', // i18n-exception: 同上
+    manualRow: '你标了已经掌握', // i18n-exception: 同上
     questionRef: (n: number) => `第 ${n} 题`, // i18n-exception: 同上
     noUnit: (id: string) => `计划里没有单元「${id}」`, // i18n-exception: 同上
     genTask: (kind: 'quiz' | 'notes', n: number, title: string) => // i18n-exception: 同上
@@ -221,10 +237,24 @@ const TEXTS = {
     submitQuiz: 'Submit',
     unanswered: (n: number) => `${n} left to answer`,
     answerHint: 'Your answer',
-    rightAnswer: (label: string) => `Answer ${label}`,
-    yourChoice: (label: string) => `You chose ${label}`,
+    rightAnswerTag: 'Correct answer',
+    yourChoiceTag: 'Your choice',
+    verdictRight: (mine: string) => `Right · you chose ${mine}`,
+    verdictWrong: (mine: string | null, right: string) => (mine ? `Wrong · you chose ${mine}, the answer is ${right}` : `Wrong · no choice, the answer is ${right}`),
+    notAnswered: 'Not answered',
+    notAnsweredHint: 'Not answered yet. Write it here when you redo',
+    countRight: (n: number) => `${n} right`,
+    countWrong: (n: number) => `${n} wrong`,
+    countBlank: (n: number) => `${n} blank`,
+    onlyFix: 'Only what needs work',
+    seeExplain: 'Explanation',
+    collapse: 'Hide',
+    explainLabel: 'Explanation',
+    aiComment: 'Assistant\'s note',
+    aiConclusion: 'Assistant\'s verdict',
+    conclusion: 'Verdict',
     source: (s: string) => `Source: ${s}`,
-    lockedNote: 'Right last time',
+    lockedVerdict: (mine: string) => `Right last time · you chose ${mine}`,
     localSummary: (right: number, total: number) => (right === total ? `All ${total} multiple-choice questions right.` : `${right} of ${total} multiple-choice questions right. Read the explanations, then redo the ones you missed.`),
     wrongChoice: (label: string) => `The answer is ${label}`,
     redo: (n: number) => (n === 1 ? 'Redo 1 question' : `Redo ${n} questions`),
@@ -244,10 +274,11 @@ const TEXTS = {
     confirmMastered: 'I\'ve got this',
     undoManual: 'Undo',
     stale: 'The task didn\'t finish. The app may have been closed.',
-    passedTitle: 'Passed. This unit is done',
-    passedNote: 'This unit is done.',
+    doneStatus: 'Done',
+    passedRow: 'Passed',
+    seeGrade: 'See grading',
     gradedOn: (date: string, local: boolean) => `${date} · ${local ? 'Marked on submit' : 'Graded by the assistant'}`,
-    manualNote: 'You marked this done.',
+    manualRow: 'You marked it as mastered',
     questionRef: (n: number) => `Question ${n}`,
     noUnit: (id: string) => `No unit "${id}" in the plan`,
     genTask: (kind: 'quiz' | 'notes', n: number, title: string) =>
@@ -1101,6 +1132,12 @@ function lockedOf(progress: Progress, unitId: string): string[] {
   return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
 }
 
+function manualAtOf(progress: Progress, unitId: string): number | null {
+  const raw = progress[`manual-${unitId}`];
+  const at = raw && typeof raw === 'object' ? (raw as { at?: unknown }).at : null;
+  return typeof at === 'number' && at > 0 ? at : null;
+}
+
 const answered = (q: Question, a: number | string | undefined) => (q.type === 'choice' ? typeof a === 'number' : typeof a === 'string' && !!a.trim());
 
 /**
@@ -1123,6 +1160,8 @@ interface DeliverableModel {
   locked: string[];
   /** 作答页，相对计划文件夹 */
   sheet: string | null;
+  /** 自己标完成的时间 */
+  manualAt: number | null;
 }
 
 export function deliverableModel(unit: PlanUnit, progress: Progress): DeliverableModel {
@@ -1147,6 +1186,7 @@ export function deliverableModel(unit: PlanUnit, progress: Progress): Deliverabl
   return {
     kind, status, phase, quiz, grade, result: gradeOf(grade), questions, prompts,
     answers: answersOf(progress, unit.id), locked: lockedOf(progress, unit.id), sheet,
+    manualAt: manualAtOf(progress, unit.id),
   };
 }
 
@@ -1284,33 +1324,28 @@ function useRunner() {
   return { busy, error, run };
 }
 
-/** 通过 / 手动完成的结果块：绿勾圆 + 标题 + 说明 */
-function DoneBlock({ stamp, title, note, meta, action }: {
-  stamp: boolean; title: string; note?: string; meta?: string; action?: React.ReactNode;
-}) {
+/** 完成态一行：绿勾 + 一句话 + 灰色日期 / 来源，右边一个小号按钮，同一条中线 */
+function DoneRow({ text, meta, action }: { text: string; meta?: string; action?: React.ReactNode }) {
   return (
-    <div className="flex items-start gap-3 rounded-lg border border-border-soft bg-sidebar px-3.5 py-3">
-      <span className={cn('flex size-7 shrink-0 items-center justify-center rounded-full bg-success/12', stamp && 'module-stamp')}>
-        <Check className="size-3.5 text-success" />
+    <div className="module-swap flex min-h-7 items-center gap-2">
+      <Check className="size-3.5 shrink-0 text-success" />
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <span className="text-ui text-foreground">{text}</span>
+        {meta && <span className="text-meta text-fg-4">{meta}</span>}
       </span>
-      <div className="module-swap flex min-w-0 flex-1 flex-col gap-1">
-        <span className="text-ui font-semibold">{title}</span>
-        {note && <span className="text-ui leading-prose text-fg-2">{note}</span>}
-        {meta && <span className="text-meta text-muted-foreground">{meta}</span>}
-      </div>
       {action}
     </div>
   );
 }
 
-/** 头部一行：左边交付方式，右边状态 */
+/** 头部一行：左边交付方式，右边状态（通过、手动完成都叫「已完成」，怎么完成的写在下面那一行） */
 function DeliverableHead({ title, status }: { title: string; status: UnitStatus }) {
   const t = texts();
   return (
-    <div className="flex items-start gap-2">
-      <span className="min-w-0 flex-1 text-ui font-semibold">{title}</span>
-      <span className="flex shrink-0 items-center gap-1.5 pt-0.5 text-meta text-muted-foreground">
-        <Dot className={STATUS_DOT[status]} />{t.status[status]}
+    <div className="flex items-center gap-2">
+      <span className="min-w-0 flex-1 text-sm font-semibold">{title}</span>
+      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        <Dot className={STATUS_DOT[status]} />{isDone(status) ? t.doneStatus : t.status[status]}
       </span>
     </div>
   );
@@ -1321,33 +1356,78 @@ function Problem({ text }: { text?: string }) {
   return <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><Dot className="bg-destructive" />{text}</p>;
 }
 
-/** 需要修改时的结论卡：一句结论 + 意见；带题号的意见前面标「第 n 题」，给了 onRef 就能点（打开作答页） */
-function GradeCard({ result, numberOf, onRef }: { result: Grade; numberOf: (ref: string) => number; onRef?: () => void }) {
-  const t = texts();
-  const comments = result.comments;
+/** 说明框：浅灰底，上下几段用细线隔开（上面解析、下面助手点评） */
+function FeedbackBox({ children }: { children: React.ReactNode }) {
+  return <div className="flex flex-col divide-y divide-border-soft rounded-lg border border-border-soft bg-sidebar px-3">{children}</div>;
+}
+
+/** 说明框里的一段：灰色小标题；助手说的带助手头像、正文深色，题目自带的解析正文灰色 */
+function FeedbackPart({ label, assistant, text, meta, children }: {
+  label: string; assistant?: boolean; text?: string; meta?: string; children?: React.ReactNode;
+}) {
   return (
-    <div className="module-swap flex flex-col gap-2 rounded-lg border border-border-soft bg-sidebar px-3.5 py-3">
-      {result.summary && <span className="text-ui leading-prose text-foreground">{result.summary}</span>}
-      {!!comments.length && (
-        <ul className="flex flex-col gap-1.5">
-          {comments.map((c, i) => {
-            const num = c.ref ? numberOf(c.ref) : 0;
-            return (
-              <li key={i} className="flex gap-2 text-ui leading-prose text-fg-2">
-                {num > 0 && (onRef
-                  ? <button type="button" className="shrink-0 text-meta text-primary hover:underline" onClick={onRef}>{t.questionRef(num)}</button>
-                  : <span className="shrink-0 pt-0.5 text-meta text-muted-foreground">{t.questionRef(num)}</span>)}
-                <span>{c.text}</span>
-              </li>
-            );
-          })}
-        </ul>
+    <div className="flex flex-col gap-0.5 py-2">
+      <span className="flex items-center gap-1.5 text-meta text-muted-foreground">{assistant && <AiCompanionIcon size={12} />}{label}</span>
+      {text && <p className={cn('text-ui leading-prose', assistant ? 'text-foreground' : 'text-fg-2')}>{text}</p>}
+      {children}
+      {meta && <span className="text-meta text-fg-4">{meta}</span>}
+    </div>
+  );
+}
+
+/** 批改结论：一句话 + 整体意见；带题号的意见前面标「第 n 题」，给了 onRef 就能点（打开作答页） */
+function Conclusion({ result, local, numberOf, onRef }: {
+  result: Grade; local?: boolean; numberOf: (ref: string) => number; onRef?: () => void;
+}) {
+  const t = texts();
+  if (!result.summary && !result.comments.length) return null;
+  return (
+    <FeedbackBox>
+      <FeedbackPart label={local ? t.conclusion : t.aiConclusion} assistant={!local} text={result.summary}>
+        {!!result.comments.length && (
+          <ul className="flex flex-col gap-1 pt-0.5">
+            {result.comments.map((c, i) => {
+              const num = c.ref ? numberOf(c.ref) : 0;
+              return (
+                <li key={i} className="flex gap-2 text-ui leading-prose text-foreground">
+                  {num > 0 && (onRef
+                    ? <button type="button" className="shrink-0 text-meta text-link hover:underline" onClick={onRef}>{t.questionRef(num)}</button>
+                    : <span className="shrink-0 pt-0.5 text-meta text-muted-foreground">{t.questionRef(num)}</span>)}
+                  <span>{c.text}</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </FeedbackPart>
+    </FeedbackBox>
+  );
+}
+
+/** 对错统计：彩点 + 灰字，只列不为零的 */
+function ScoreLine({ right, wrong, blank, onlyFix, setOnlyFix }: {
+  right: number; wrong: number; blank: number; onlyFix: boolean; setOnlyFix: (v: boolean) => void;
+}) {
+  const t = texts();
+  const items = [
+    { n: right, dot: 'bg-success', text: t.countRight(right) },
+    { n: wrong, dot: 'bg-destructive', text: t.countWrong(wrong) },
+    { n: blank, dot: 'bg-warning', text: t.countBlank(blank) },
+  ].filter(item => item.n > 0);
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+      {items.map(item => <span key={item.dot} className="flex items-center gap-1.5 whitespace-nowrap"><Dot className={item.dot} />{item.text}</span>)}
+      {right > 0 && (wrong > 0 || blank > 0) && (
+        <label className="ml-auto flex cursor-pointer select-none items-center gap-1.5">
+          <input type="checkbox" checked={onlyFix} onChange={e => setOnlyFix(e.target.checked)} className="size-3.5 accent-primary" />
+          {t.onlyFix}
+        </label>
       )}
     </div>
   );
 }
 
-/** 一道自测题：作答（可选）、锁住（上次答对）、判完（看对错和解析） */
+/** 一道自测题：作答（可选）、锁住（上次答对）、判完（对错 + 解析和助手点评） */
 function QuizItem({ q, n, value, onChange, mode, comment }: {
   q: Question;
   n: number;
@@ -1357,52 +1437,85 @@ function QuizItem({ q, n, value, onChange, mode, comment }: {
   comment?: string;
 }) {
   const t = texts();
+  const [open, setOpen] = React.useState(false);
   const inputId = `deliverable-${q.id}`;
+  const right = q.type === 'choice' && value === q.answer;
+  const blank = q.type === 'short' ? !(typeof value === 'string' && value.trim()) : typeof value !== 'number';
+  const judged = mode !== 'answer';
+  // 判完的题：题号那一列换成对错；答对的默认收起，只留一行结论
+  const mark = !judged ? null
+    : q.type === 'choice' ? (right ? <Check className="size-3.5 text-success" /> : <X className="size-3.5 text-destructive" />)
+    : blank ? <Dot className="bg-warning" /> : null;
+  const collapsible = mode === 'review' && right;
+  const showBody = mode === 'answer' || (mode === 'review' && (!collapsible || open));
+  const chosen = typeof value === 'number' ? optionLabel(value) : null;
+  const verdict = mode === 'locked' && q.type === 'choice' ? t.lockedVerdict(optionLabel(q.answer))
+    : mode !== 'review' ? null
+    : q.type === 'choice' ? (right ? t.verdictRight(optionLabel(q.answer)) : t.verdictWrong(chosen, optionLabel(q.answer)))
+    : blank ? t.notAnswered : null;
+  const explain = q.type === 'choice' ? q.explain : undefined;
+
   return (
-    <li className="grid grid-cols-[18px_1fr] gap-x-1.5 gap-y-1.5">
-      <span className="pt-px text-meta text-muted-foreground tabular-nums">{n}</span>
+    <li className="grid grid-cols-[16px_1fr] gap-x-2">
+      <span className="flex h-5 items-center justify-center text-meta text-muted-foreground tabular-nums">{mark ?? n}</span>
       <div className="flex min-w-0 flex-col gap-1.5">
-        {q.type === 'short' && mode === 'answer'
-          ? <label htmlFor={inputId} className="text-ui">{q.q}</label>
-          : <span className="text-ui">{q.q}</span>}
-        {q.type === 'choice' ? (
-          <div role="radiogroup" aria-label={q.q} className="flex flex-col">
+        <div className="flex flex-col gap-0.5">
+          {q.type === 'short' && mode === 'answer'
+            ? <label htmlFor={inputId} className="text-ui">{q.q}</label>
+            : <span className="text-ui">{mark && <span className="mr-1.5 text-muted-foreground tabular-nums">{n}</span>}{q.q}</span>}
+          {verdict && (
+            <span className="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              {verdict}
+              {collapsible && (
+                <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)}
+                  className="flex h-5 items-center gap-1 text-muted-foreground transition-colors hover:text-foreground">
+                  <ChevronRight className={cn('size-3 transition-transform duration-150', open && 'rotate-90')} />{open ? t.collapse : t.seeExplain}
+                </button>
+              )}
+            </span>
+          )}
+        </div>
+        {showBody && q.type === 'choice' && (
+          <div role="radiogroup" aria-label={q.q} className="flex flex-col gap-0.5">
             {q.options.map((option, i) => {
-              const chosen = value === i;
-              const right = i === q.answer;
-              const judged = mode !== 'answer';
+              const isChosen = value === i;
+              const isRight = i === q.answer;
+              const tone = !judged ? (isChosen ? 'bg-muted text-foreground' : '')
+                : isRight ? 'bg-success/10 text-foreground' : isChosen ? 'bg-destructive/10 text-foreground' : 'text-muted-foreground';
               return (
-                <button key={i} type="button" role="radio" aria-checked={chosen} disabled={mode !== 'answer'}
+                <button key={i} type="button" role="radio" aria-checked={isChosen} disabled={judged}
                   onClick={() => onChange?.(i)}
-                  className={cn(
-                    'flex items-start gap-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors duration-150',
-                    mode === 'answer' && 'hover:bg-muted',
-                    chosen && 'bg-muted',
-                  )}>
-                  <span className="w-3.5 shrink-0 text-muted-foreground">{optionLabel(i)}</span>
+                  className={cn('flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors duration-150', !judged && 'hover:bg-muted', tone)}>
+                  <span className="w-3.5 shrink-0 text-xs text-fg-4">{optionLabel(i)}</span>
                   <span className="min-w-0 flex-1">{option}</span>
-                  {judged && right && (mode === 'review' || chosen) && <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-success" />}
-                  {judged && chosen && !right && <X aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />}
+                  {judged && (isRight || isChosen) && (
+                    <span className="flex shrink-0 items-center gap-1 text-meta text-muted-foreground">
+                      {isRight ? <Check className="size-3 text-success" /> : <X className="size-3 text-destructive" />}
+                      {isChosen ? t.yourChoiceTag : t.rightAnswerTag}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </div>
-        ) : mode === 'answer' ? (
+        )}
+        {showBody && q.type === 'short' && (mode === 'answer' ? (
           <textarea id={inputId} rows={3} placeholder={t.answerHint} value={typeof value === 'string' ? value : ''}
             onChange={e => onChange?.(e.target.value)}
             className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-ui text-foreground outline-none transition-shadow duration-150 placeholder:text-fg-4 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+        ) : blank ? (
+          <p className="rounded-md border border-dashed border-border px-2.5 py-1.5 text-ui text-fg-4">{t.notAnsweredHint}</p>
         ) : (
-          <p className="whitespace-pre-wrap rounded-md bg-muted px-2.5 py-1.5 text-ui text-fg-2">{typeof value === 'string' ? value : ''}</p>
+          <p className="whitespace-pre-wrap rounded-md bg-muted px-2.5 py-1.5 text-ui text-fg-2">{value}</p>
+        ))}
+        {showBody && mode === 'review' && (explain || comment || q.source) && (
+          <FeedbackBox>
+            {(explain || q.source) && (
+              <FeedbackPart label={t.explainLabel} text={explain} meta={q.source ? t.source(q.source) : undefined} />
+            )}
+            {comment && <FeedbackPart label={t.aiComment} assistant text={comment} />}
+          </FeedbackBox>
         )}
-        {mode === 'locked' && <span className="text-meta text-muted-foreground">{t.lockedNote}</span>}
-        {mode === 'review' && q.type === 'choice' && value !== q.answer && (
-          <span className="text-meta text-muted-foreground">
-            {t.rightAnswer(optionLabel(q.answer))}{typeof value === 'number' ? ` · ${t.yourChoice(optionLabel(value))}` : ''}
-          </span>
-        )}
-        {mode === 'review' && q.type === 'choice' && q.explain && <span className="text-ui leading-prose text-fg-2">{q.explain}</span>}
-        {mode === 'review' && comment && <span className="text-ui leading-prose text-fg-2">{comment}</span>}
-        {mode === 'review' && q.source && <span className="text-meta text-muted-foreground">{t.source(q.source)}</span>}
       </div>
     </li>
   );
@@ -1413,8 +1526,8 @@ function PromptList({ prompts }: { prompts: readonly NotePrompt[] }) {
   return (
     <ol className="flex flex-col gap-2">
       {prompts.map((p, i) => (
-        <li key={p.id} className="grid grid-cols-[18px_1fr] gap-x-1.5">
-          <span className="pt-px text-meta text-muted-foreground tabular-nums">{i + 1}</span>
+        <li key={p.id} className="grid grid-cols-[16px_1fr] gap-x-2">
+          <span className="flex h-5 items-center justify-center text-meta text-muted-foreground tabular-nums">{i + 1}</span>
           <span className="flex min-w-0 flex-col gap-0.5">
             <span className="text-ui">{p.q}</span>
             {p.hint && <span className="text-meta text-muted-foreground">{p.hint}</span>}
@@ -1428,20 +1541,32 @@ function PromptList({ prompts }: { prompts: readonly NotePrompt[] }) {
 const refNumber = (items: ReadonlyArray<{ id: string }>) => (ref: string) => items.findIndex(item => item.id === ref) + 1;
 
 /** 完成、批改中这几种两个组件长得一样 */
-function SharedPhase({ m, act, run, busy, kind }: {
+function SharedPhase({ m, act, run, busy, kind, numberOf }: {
   m: DeliverableModel; act: ReturnType<typeof deliverableActions>; run: (fn: () => Promise<unknown>) => void; busy: boolean; kind: DeliverKind;
+  numberOf: (ref: string) => number;
 }) {
   const t = texts();
+  const [open, setOpen] = React.useState(false);
   if (m.phase === 'manual') {
     return (
-      <DoneBlock stamp={false} title={t.manualNote}
-        action={<Button variant="ghost" size="sm" className="rounded-sm text-fg-2" disabled={busy} onClick={() => run(act.undoManual)}>{t.undoManual}</Button>} />
+      <DoneRow text={t.manualRow} meta={m.manualAt ? t.date(new Date(m.manualAt)) : undefined}
+        action={<Button variant="ghost" size="sm" className="rounded-sm text-muted-foreground" disabled={busy} onClick={() => run(act.undoManual)}>{t.undoManual}</Button>} />
     );
   }
   if (m.phase === 'passed') {
+    const local = m.grade?.by === 'local';
+    const hasDetail = !!m.result && (!!m.result.summary || m.result.comments.length > 0);
     return (
-      <DoneBlock stamp title={t.passedTitle} note={m.result?.summary ?? t.passedNote}
-        meta={m.grade?.finishedAt ? t.gradedOn(t.date(new Date(m.grade.finishedAt)), m.grade.by === 'local') : undefined} />
+      <div className="flex flex-col gap-1.5">
+        <DoneRow text={t.passedRow}
+          meta={m.grade?.finishedAt ? t.gradedOn(t.date(new Date(m.grade.finishedAt)), local) : undefined}
+          action={hasDetail ? (
+            <Button variant="ghost" size="sm" className="rounded-sm text-muted-foreground" aria-expanded={open} onClick={() => setOpen(v => !v)}>
+              {open ? t.collapse : t.seeGrade}
+            </Button>
+          ) : undefined} />
+        {open && m.result && <div className="pl-5.5"><Conclusion result={m.result} local={local} numberOf={numberOf} /></div>}
+      </div>
     );
   }
   // grading
@@ -1474,6 +1599,7 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
   const data = usePageUnit(unitParam);
   const { busy, error, run } = useRunner();
   const [draft, setDraft] = React.useState<Answers>({});
+  const [onlyFix, setOnlyFix] = React.useState(false);
   if (!data.loaded) return <div className="h-16" />;
   const { unit, index } = data;
   if (!unit) return data.notice;
@@ -1487,7 +1613,7 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
     case 'manual':
     case 'passed':
     case 'grading':
-      body = <SharedPhase m={m} act={act} run={run} busy={busy} kind={kind} />;
+      body = <SharedPhase m={m} act={act} run={run} busy={busy} kind={kind} numberOf={refNumber(kind === 'quiz' ? m.questions : m.prompts)} />;
       break;
     case 'choose':
       body = (
@@ -1564,18 +1690,26 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
       break;
     case 'revise':
       if (kind === 'quiz') {
+        const local = m.grade?.by === 'local';
         const general = m.result ? { ...m.result, comments: m.result.comments.filter(c => !c.ref || !m.questions.some(q => q.id === c.ref)) } : null;
-        const redoCount = m.questions.filter(q => !(q.type === 'choice' && m.answers[q.id] === q.answer)).length;
+        const isRight = (q: Question) => q.type === 'choice' && m.answers[q.id] === q.answer;
+        const isBlank = (q: Question) => !answered(q, m.answers[q.id]);
+        const rightCount = m.questions.filter(isRight).length;
+        const blankCount = m.questions.filter(q => q.type === 'short' && isBlank(q)).length;
+        const redoCount = m.questions.length - rightCount;
         body = (
-          <div className="flex flex-col gap-3.5">
-            {general && <GradeCard result={general} numberOf={refNumber(m.questions)} />}
-            <ol className="flex flex-col gap-4">
-              {m.questions.map((q, i) => (
-                <QuizItem key={q.id} q={q} n={i + 1} value={m.answers[q.id]} mode="review"
-                  comment={m.result?.comments.filter(c => c.ref === q.id && !(q.type === 'choice' && m.grade?.by === 'local')).map(c => c.text).join(' ')} />
+          <div className="flex flex-col gap-3">
+            <ScoreLine right={rightCount} wrong={m.questions.length - rightCount - blankCount} blank={blankCount} onlyFix={onlyFix} setOnlyFix={setOnlyFix} />
+            {general && <Conclusion result={general} local={local} numberOf={refNumber(m.questions)} />}
+            <ol className="flex flex-col divide-y divide-border-soft">
+              {m.questions.filter(q => !onlyFix || !isRight(q)).map(q => (
+                <div key={q.id} className="py-3 first:pt-1">
+                  <QuizItem q={q} n={m.questions.indexOf(q) + 1} value={m.answers[q.id]} mode="review"
+                    comment={m.result?.comments.filter(c => c.ref === q.id && !(q.type === 'choice' && local)).map(c => c.text).join(' ')} />
+                </div>
               ))}
             </ol>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 border-t border-border-soft pt-3">
               <Button className="rounded-md" disabled={busy} onClick={() => run(act.redo)}>{t.redo(redoCount)}</Button>
               <ReviseButtons m={m} act={act} run={run} busy={busy} />
             </div>
@@ -1584,7 +1718,7 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
       } else {
         body = (
           <div className="flex flex-col gap-3">
-            {m.result && <GradeCard result={m.result} numberOf={refNumber(m.prompts)} onRef={m.sheet ? () => run(act.openSheet) : undefined} />}
+            {m.result && <Conclusion result={m.result} numberOf={refNumber(m.prompts)} onRef={m.sheet ? () => run(act.openSheet) : undefined} />}
             <div className="flex flex-wrap items-center gap-2">
               {m.sheet
                 ? <Button className="rounded-md" disabled={busy} onClick={() => run(act.openSheet)}>{t.openSheet}</Button>
@@ -1626,10 +1760,10 @@ export function DeliverableSheet({ unit: unitParam }: { unit?: string }) {
   return (
     <div className="flex flex-col gap-3 py-2">
       <DeliverableHead title={t.sheetTitle(index + 1)} status={m.status} />
-      {done ? <SharedPhase m={m} act={act} run={run} busy={busy} kind="notes" /> : (
+      {done ? <SharedPhase m={m} act={act} run={run} busy={busy} kind="notes" numberOf={refNumber(m.prompts)} /> : (
         <>
           {m.phase === 'revise' && m.result
-            ? <GradeCard result={m.result} numberOf={refNumber(m.prompts)} />
+            ? <Conclusion result={m.result} numberOf={refNumber(m.prompts)} />
             : <p className="text-ui text-fg-2">{t.sheetHere}</p>}
           <div className="flex flex-wrap items-center gap-2">
             <Button className="rounded-md" disabled={busy} onClick={() => run(() => act.gradeInChat('notes'))}>
