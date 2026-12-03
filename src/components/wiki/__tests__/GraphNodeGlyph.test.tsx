@@ -3,7 +3,7 @@ import { fireEvent, render } from '@testing-library/react';
 import { GraphNodeGlyph, INK } from '../GraphNodeGlyph';
 import type { RelationMapNode } from '@/services/wiki/relationMapTypes';
 
-const node: RelationMapNode = { id: 'page:concepts/a.md', type: 'concept', title: '足够长的中文标题应该省略而不是缩小字体', summary: '完整摘要', available: true, outputCitations: 0 };
+const node: RelationMapNode = { id: 'page:questions/a.md', type: 'question', title: '足够长的中文标题应该省略而不是缩小字体', summary: '完整摘要', available: true, outputCitations: 0 };
 const pillOf = (container: HTMLElement) => container.querySelector('rect[data-pill]');
 
 describe('GraphNodeGlyph', () => {
@@ -66,8 +66,6 @@ describe('GraphNodeGlyph', () => {
     expect(markOf({ type: 'book', bookFormat: 'photos' })).toMatchObject({ tag: 'rect', fill: 'none', photo: true });
     expect(markOf({ type: 'output' })).toMatchObject({ tag: 'rect', fill: INK[500] });
     expect(markOf({ type: 'excerpt' })).toMatchObject({ tag: 'circle', fill: INK[400] });
-    expect(markOf({ type: 'concept' })).toMatchObject({ tag: 'circle', fill: 'none', stroke: 'var(--type-article)' });
-    expect(markOf({ type: 'entity' })).toMatchObject({ tag: 'rect', fill: 'none', stroke: 'var(--type-video)' });
   });
 
   it('卫星（摘录）只画一个小点，命中区 20×20', () => {

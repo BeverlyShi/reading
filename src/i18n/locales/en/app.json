@@ -92,14 +92,14 @@
   },
   "layoutMigration": {
     "title": "Organize topics into folders?",
-    "body": "In this version each topic is a folder in your wiki: its summaries, concepts, entities and excerpts move into that folder, and a copy of each source goes in too (the originals stay where they are).",
+    "body": "In this version each topic is a folder in your wiki: its pages and excerpts move into that folder, and a copy of each source goes in too (the originals stay where they are).",
     "safety": "The database is backed up first, and the wiki keeps its git history, so you can always roll back.",
     "start": "Start organizing",
     "later": "Not now",
     "step": {
       "backup": "Backing up…",
       "topics": "Organizing topics…",
-      "pages": "Moving summaries, concepts and entities…",
+      "pages": "Moving pages…",
       "sources": "Copying sources…",
       "excerpts": "Moving excerpts…",
       "state": "Updating references…",

@@ -1,22 +1,20 @@
 /**
- * useKnowledgeTopicMigration — 概念 / 实体改成属于主题的 App 级挂载点，App 里挂一次。
+ * useRetireKnowledgePages — 概念页 / 实体页取消后，存量页去掉退役 type 的 App 级挂载点，App 里挂一次。
  *
- * 迁移口径见 services/topics/migrateKnowledgeTopics。这里管时机与收尾（照 useSourcePageMigration）：
- *   · wiki 根就绪、这个根的索引建好（不在重建）、且没有待迁的内容总结（那一轮会改写链到旧页的概念 / 实体，
- *     等它迁完、树与索引刷新过再来）之后，有待迁的页就迁——每次打开 app 都扫一遍；app 开着时 MCP 又按旧口径
- *     写出 book_ids，文件树 / 索引一刷新同样触发。
+ * 口径见 services/topics/retireKnowledgePages。这里管时机与收尾（照 useSourcePageMigration）：
+ *   · wiki 根就绪、这个根的索引建好（不在重建）、且没有待迁的内容总结之后，有页头还写着 `type: concept` / `entity`
+ *     的页就改——每次打开 app 都扫一遍；外部 agent 又按老规范写出概念页的，文件树 / 索引一刷新同样触发。
+ *   · 新布局的根每次会话顺手改一次 wiki 根的 CLAUDE.md，去掉概念 / 实体的规则。
  *   · 同一时刻只跑一轮；跑的期间又被触发，跑完再扫一遍。
  *   · 打开中的页面：动一页前作废它欠着的保存，改写完恢复并通知编辑器重读。
- *   · 主题归属变了 toast 一次（只把 book_ids 改成书引用行的不提示：那是 MCP 写页时的后台整理）；
- *     失败的页 toast.error、本次会话不再重试，下次打开 app 再迁。
+ *   · 这是后台整理，成功不提示（界面上本来就已经按普通页面显示）；失败只记日志、本次会话不再重试，下次打开 app 再改。
  */
 
 import { useEffect } from 'react';
-import { toast } from 'sonner';
-import i18n from '@/i18n';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
-import { migrateKnowledgeTopics, pendingKnowledgeRels } from '@/services/topics/migrateKnowledgeTopics';
+import { pendingRetiredRels, retireKnowledgePages, retireKnowledgeRules } from '@/services/topics/retireKnowledgePages';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
+import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -24,18 +22,20 @@ import { pendingSourceRels } from './useSourcePageMigration';
 
 let running = false;
 let again = false;
-/** 本次会话迁失败过的（root + rel）：不再重试，下次打开 app 再迁 */
+/** 本次会话改失败过的（root + rel）：不再重试，下次打开 app 再改 */
 const failed = new Set<string>();
+/** 本次会话已经改过 CLAUDE.md 的根 */
+const rulesDone = new Set<string>();
 
 const failKey = (root: string, rel: string) => `${root}\0${rel}`;
 
 function pendingRels(root: string, index: WikiIndex, tree: WikiEntry[]): string[] {
   if (pendingSourceRels(root, tree).length > 0) return [];
-  return pendingKnowledgeRels(root, index).filter(rel => !failed.has(failKey(root, rel)));
+  return pendingRetiredRels(index).filter(rel => !failed.has(failKey(root, rel)));
 }
 
 /** 跑一轮（已在跑就记一笔，跑完再扫） */
-export async function runKnowledgeTopicMigration(): Promise<void> {
+export async function runRetireKnowledgePages(): Promise<void> {
   if (running) { again = true; return; }
   running = true;
   try {
@@ -44,9 +44,15 @@ export async function runKnowledgeTopicMigration(): Promise<void> {
       const { root, tree } = useWikiStore.getState();
       const { index, indexedRoot, loading } = useWikiIndexStore.getState();
       if (!root || indexedRoot !== root || loading) break;
+
+      // 老布局的根不动 CLAUDE.md：迁新布局时要拿它和老版规范逐字比对，一字未改的才整份换新
+      if (!rulesDone.has(root) && isWikiLayoutV2(root)) {
+        rulesDone.add(root);
+        await retireKnowledgeRules(root).catch(e => console.warn('[retireKnowledgePages] failed to update CLAUDE.md:', e));
+      }
       if (pendingRels(root, index, tree).length === 0) break;
 
-      const result = await migrateKnowledgeTopics(root, {
+      const result = await retireKnowledgePages(root, {
         index,
         skip: { has: rel => failed.has(failKey(root, rel)) },
       }, {
@@ -58,21 +64,19 @@ export async function runKnowledgeTopicMigration(): Promise<void> {
       });
       for (const { rel, error } of result.failures) {
         failed.add(failKey(root, rel));
-        console.warn('[knowledgeTopicMigration] failed to migrate concept/entity page, skipped:', rel, error);
+        console.warn('[retireKnowledgePages] failed to retire concept/entity page, skipped:', rel, error);
       }
       if (result.changed.length > 0 && useWikiStore.getState().root === root) {
         await useWikiStore.getState().refreshTree();
         await useWikiIndexStore.getState().refresh();
       }
-      if (result.topicsChanged.length > 0) toast(i18n.t('topics:knowledgeMigration.done'));
-      if (result.failures.length > 0) toast.error(i18n.t('topics:knowledgeMigration.failed'));
     } while (again);
   } finally {
     running = false;
   }
 }
 
-export function useKnowledgeTopicMigration() {
+export function useRetireKnowledgePages() {
   const root = useWikiStore(s => s.root);
   const tree = useWikiStore(s => s.tree);
   const index = useWikiIndexStore(s => s.index);
@@ -81,7 +85,7 @@ export function useKnowledgeTopicMigration() {
 
   useEffect(() => {
     if (!root || indexedRoot !== root || loading) return;
-    if (pendingRels(root, index, tree).length === 0) return;
-    void runKnowledgeTopicMigration();
+    if ((rulesDone.has(root) || !isWikiLayoutV2(root)) && pendingRels(root, index, tree).length === 0) return;
+    void runRetireKnowledgePages();
   }, [root, tree, index, indexedRoot, loading]);
 }

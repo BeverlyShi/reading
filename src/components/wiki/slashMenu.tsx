@@ -214,7 +214,7 @@ const SLASH_ITEMS: SlashItemDef[] = [
     icon: TextQuote,
     // i18n-exception: 搜索别名，中英文关键词任何界面下都能搜到
     keywords: ['引用', '引用段落', '出处', '摘录', 'cite', 'quote', 'yy', 'cc', 'reference', 'citation'],
-    // 总结、概念、实体、研究笔记都能引：哪只编辑器里写着，引用块就落在哪只编辑器的光标处
+    // 总结、研究笔记都能引：哪只编辑器里写着，引用块就落在哪只编辑器的光标处
     // 先把 `/查询词` 删掉再弹来源搜索：引用块落在这里
     run: (editor, range, ctx) => { chain(editor, range).run(); ctx.requestCite(); },
   },

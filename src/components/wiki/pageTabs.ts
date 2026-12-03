@@ -39,7 +39,7 @@ export interface PageTab {
   main?: true;
   /** 预览标签：左栏单击开的，下一次单击把它换掉，不会越开越多。双击文件或标签才固定下来 */
   preview?: true;
-  /** 一次性意图：卡片挂上后直接进编辑态（新建的概念 / 实体页），卡片消费后派 clearStartEditing 清掉；不持久化 */
+  /** 一次性意图：卡片挂上后光标直接落进正文，卡片消费后派 clearStartEditing 清掉；不持久化 */
   startEditing?: true;
   /** 一次性意图：卡片挂上后聚焦标题框并全选（新建的文档、「⋯ → 重命名」），同样由 clearStartEditing 清掉；不持久化 */
   focusTitle?: true;

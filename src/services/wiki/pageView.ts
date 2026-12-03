@@ -5,7 +5,7 @@
  * 相关概念、正文里的可跳转链接）都是从索引现算的。这里全是纯函数，UI 只负责画。
  *
  * 链接解析口径与 wikiIndex 建索引时一致：按名字找页，同名多个时先挑与当前页同一主题文件夹的（新布局，
- * 给了 fromRel 才有），再同目录优先，其次按 questions → excerpts → concepts → entities → 输出 取第一个。
+ * 给了 fromRel 才有），再同目录优先，其次按 questions → excerpts → 总结 取第一个。
  */
 
 import { currentUiLanguage } from '@/i18n';
@@ -88,27 +88,6 @@ export function resolveRel(names: WikiNameIndex, rel: string): WikiPage | null {
 }
 
 // ── 单页的关系派生 ─────────────────────────────────────────────────────────
-
-function dedupePages(pages: Array<WikiPage | null>, self: string): WikiPage[] {
-  const out: WikiPage[] = [];
-  const seen = new Set<string>();
-  for (const p of pages) {
-    if (!p || p.rel === self || seen.has(p.rel)) continue;
-    seen.add(p.rel);
-    out.push(p);
-  }
-  return out;
-}
-
-/** 相关概念：出链 + 入链里所有概念页的去重集合 */
-export function relatedConceptPages(page: WikiPage, index: WikiIndex): WikiPage[] {
-  const candidates: Array<WikiPage | null> = [
-    ...page.outLinks.map(rel => index.byRel.get(rel) ?? null),
-    ...(index.backlinks.get(page.rel) ?? []).map(rel => index.byRel.get(rel) ?? null),
-  ];
-  return dedupePages(candidates.filter(p => p?.type === 'concept'), page.rel)
-    .sort((a, b) => a.title.localeCompare(b.title, 'zh'));
-}
 
 /** merged_from 的每一条：能解析到页面的给页面（做成跳转），解析不到只留名字 */
 export function mergedFromEntries(page: WikiPage, names: WikiNameIndex): Array<{ name: string; page: WikiPage | null }> {

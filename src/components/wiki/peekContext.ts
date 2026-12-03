@@ -24,7 +24,7 @@ export interface PeekOpenOptions {
   background?: boolean;
   /** ⇧ 点链接：在另一栏打开（单栏就在右边分出一栏），对照着看 */
   beside?: boolean;
-  /** 新建的概念 / 实体页打开时直接进编辑态（免点「编辑」）；只生效一次，不随标签持久化 */
+  /** 打开时光标直接落进正文；只生效一次，不随标签持久化 */
   editing?: boolean;
   /** 打开后聚焦标题框并全选（新建的文档、「⋯ → 重命名」）；只生效一次，不随标签持久化 */
   focusTitle?: boolean;

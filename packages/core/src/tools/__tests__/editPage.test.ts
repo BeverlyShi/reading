@@ -24,8 +24,8 @@ const pages = [
   // 「另一篇原文」收在 Harness 下（老调法「总结页 + book」按它找主题）
   wikiPage({ rel: 'questions/Harness.md', type: 'question', status: '未解答', materialBookIds: ['b9c11beef0'] }),
   wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'output', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'output', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
   wikiPage({ rel: 'questions/工具设计.md', type: 'question', status: '研究中' }),
   wikiPage({ rel: '输出/评测记录.md', type: 'output', topic: 'Harness' }),
   wikiPage({ rel: 'excerpts/Writing effective tools 摘录.md', type: 'excerpt', bookId: 'b3f2a1cafe' }),
@@ -573,9 +573,9 @@ describe('page 重名（三件工具共用的规则）', () => {
   const EDITED = new Date(2026, 8, 21, 17, 12).getTime();
   const twinPages = [
     ...pages,
-    wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] }),
-    wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
-    wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
+    wikiPage({ rel: 'concepts/评测记录.md', type: 'output', bookIds: ['b3f2a1cafe'] }),
+    wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'output', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
+    wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'output', updatedAt: EDITED }),
   ];
   const twinTexts: Record<string, string> = {
     'concepts/评测记录.md': '---\n---\n\n概念那一张。\n',
@@ -655,7 +655,7 @@ describe('英文界面：回给模型的话跟随界面语言', () => {
   });
 
   it('重名候选是英文，路径照旧能原样传回', async () => {
-    const twin = [...pages, wikiPage({ rel: 'concepts/评测记录.md', type: 'concept', bookIds: ['b3f2a1cafe'] })];
+    const twin = [...pages, wikiPage({ rel: 'concepts/评测记录.md', type: 'output', bookIds: ['b3f2a1cafe'] })];
     const { deps: d } = english({ listWikiPages: async () => twin });
     const failure = await editPage({ action: 'edit', position: 'end', title: '评测记录', new_text: 'x' }, d)
       .catch(error => error as Error) as Error;
@@ -673,8 +673,8 @@ describe('英文界面 · 同名同类型的候选行（pickNamed）', () => {
     const EDITED = new Date(2026, 8, 21, 17, 12).getTime();
     const twin = [
       ...pages,
-      wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
-      wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'concept', updatedAt: EDITED }),
+      wikiPage({ rel: 'concepts/Agent 循环 草稿.md', type: 'output', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
+      wikiPage({ rel: 'concepts/Agent 循环 2.md', type: 'output', updatedAt: EDITED }),
     ];
     const texts: Record<string, string> = {
       'concepts/Agent 循环 草稿.md': '---\n---\n\n见 [[Anthropic]] 的说法。\n',

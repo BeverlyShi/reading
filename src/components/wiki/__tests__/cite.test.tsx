@@ -75,7 +75,7 @@ Element.prototype.getClientRects = rects;
 
 const SOURCE_PAGE: WikiPage = {
   rel: 'concepts/提取练习.md',
-  type: 'concept',
+  type: 'output',
   title: '提取练习',
   status: '未解答',
   createdAt: null,
@@ -331,8 +331,8 @@ describe('来源搜索', () => {
     const files: Record<string, string> = {
       'questions/美债.md': '---\nstatus: 未解答\nbook_ids: [b1]\n---\n',
       'outputs/美债笔记.md': '---\nrelations:\n  parent:\n    - 美债\n---\n\n正文 [[提取练习]]\n',
-      'concepts/提取练习.md': '---\ntype: concept\n---\n\n概念正文。\n',
-      'entities/英伟达.md': '---\ntype: entity\n---\n\n实体正文。\n',
+      'concepts/提取练习.md': '---\ntopic: 美债\n---\n\n概念正文。\n',
+      'entities/英伟达.md': '---\ntopic: 美债\n---\n\n实体正文。\n',
       'excerpts/某书.md': '---\nbook_id: b1\n---\n\n摘录。\n',
     };
     const index = await buildWikiIndex({
@@ -369,7 +369,7 @@ describe('来源搜索', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '搜原文和页面' }), { target: { value: '提取' } });
     expect(screen.queryByText('美债简史')).toBeNull();
     fireEvent.mouseDown(screen.getByTitle('提取练习'));
-    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ rel: 'concepts/提取练习.md', kind: 'concept' }));
+    expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ rel: 'concepts/提取练习.md', kind: 'summary' }));
     fireEvent.keyDown(screen.getByRole('dialog', { name: '引用' }), { key: 'Escape' });
     expect(onCancel).toHaveBeenCalled();
   });
@@ -377,7 +377,7 @@ describe('来源搜索', () => {
 
 describe('只读页复制：新打的块 id 落盘', () => {
   it('这一页没开着别的编辑器：读盘按文字找到那一段补 ` ^id` 写回', async () => {
-    readFile.mockResolvedValue('---\ntype: concept\n---\n\n第一段。\n\n第二段，被引的就是它。\n');
+    readFile.mockResolvedValue('---\ntopic: 美债\n---\n\n第一段。\n\n第二段，被引的就是它。\n');
     const ok = await persistBlockIdsFromReadOnly('/wiki', REL, [{ blockId: 'k3f9a2', text: '第二段，被引的就是它。', raw: '第二段，被引的就是它。' }]);
     expect(ok).toBe(true);
     expect(writeFile.mock.calls[0][2]).toContain('第二段，被引的就是它。 ^k3f9a2');

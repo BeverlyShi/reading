@@ -10,7 +10,6 @@ import {
   formatMonthDayFromMs,
   mergedFromEntries,
   preprocessWikiLinks,
-  relatedConceptPages,
   resolveName,
 } from '../pageView';
 
@@ -82,21 +81,6 @@ describe('resolveName', () => {
 
 });
 
-describe('relatedConceptPages', () => {
-  it('出链 + 入链里的概念页去重', async () => {
-    const index = await fixture();
-    const self = index.byRel.get('questions/利率如何影响估值.md')!;
-    // 展示顺序按中文排序（跟运行环境的 collation 走），这里只校集合内容
-    const titles = relatedConceptPages(self, index).map(p => p.title);
-    // 折现率只在页头 related 里出现过，页头关系已退役，不再算
-    expect([...titles].sort()).toEqual(['久期', '无关概念'].sort());
-  });
-
-  it('一个概念都不沾时为空', async () => {
-    const index = await fixture();
-    expect(relatedConceptPages(index.byRel.get('questions/估值只看盈利.md')!, index)).toEqual([]);
-  });
-});
 
 describe('mergedFromEntries', () => {
   it('能解析到页面的带页面，解析不到只留名字', async () => {

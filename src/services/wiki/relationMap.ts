@@ -7,8 +7,8 @@ import { referencedBookIds } from './bookReference';
 import { topicDirOf, topicRelOf } from './wikiLayout';
 
 /**
- * 页头声明的归属书：摘录取 book_id，主题取 book_ids。概念 / 实体页头的 book_ids 已退役（与书只有正文引用，
- * 走下面的 link 边），残留的旧字段这里不认，等 migrateKnowledgeTopics 改成正文书引用行。
+ * 页头声明的归属书：摘录取 book_id，主题取 book_ids。总结页头的 book_ids 已退役（与书只有正文引用，
+ * 走下面的 link 边），残留的旧字段这里不认。
  */
 export function ownedBookIds(page: WikiPage): string[] {
   if (page.type === 'excerpt') return page.bookId ? [page.bookId] : [];
@@ -23,7 +23,7 @@ export function relationMapBookIds(index: WikiIndex): string[] {
 
 /**
  * 全库只读图。三种线：正文链接（link，含正文书引用）、主题收录（includes：主题 → 页头 book_ids 的书，
- * 以及主题 → 页头 topic 写它的总结 / 概念 / 实体）、摘录挂原文（book：摘录 → 页头 book_id 的书）。
+ * 以及主题 → 页头 topic 写它的总结）、摘录挂原文（book：摘录 → 页头 book_id 的书）。
  * `dropMissingBooks`：书库里已经没有的书不画节点（连带它的边）。只有书名确实读完了才能开——
  * 还在读、读失败时 books 是空的，开了会把所有原文都当成删掉。
  */
@@ -105,7 +105,7 @@ export function buildRelationMap(
 
   for (const page of index.byRel.values()) {
     const source = `page:${page.rel}`;
-    if (page.topic && (page.type === 'output' || page.type === 'concept' || page.type === 'entity')) {
+    if (page.topic && page.type === 'output') {
       const topic = resolveName(names, page.topic, page.type, page.rel);
       if (topic?.type === 'question') addRelation(`page:${topic.rel}`, source, 'includes');
     }

@@ -3,11 +3,11 @@
  *
  * 外层白底，留白 24 / 28 / 110；版心不封顶、跟着可用宽度走，内边距 28 / 36 / 40。正文直接铺白，不再画圆角描边的外框。
  * 卡片里只放页头与正文，不嵌标签条、局部关系图、文件路径头。这里是骨架与几块零件：
- * 原文信息条、概念 / 实体页的共享横幅、页尾「出现在这些资料里」。
+ * 原文信息条、外部改动提示条。
  */
 
 import { useCallback, useState, type ReactNode, type Ref } from 'react';
-import { ExternalLink, Pencil, Users } from '@/components/ui/icons';
+import { ExternalLink } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -15,11 +15,10 @@ import { useFitsWidth } from '@/hooks/useElementWidth';
 import { OutlineFloatContext } from './TopicDocumentOutline';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
-import { useBookStore } from '@/stores/bookStore';
 import { Button } from '@/components/ui/button';
 import { BookInfoBar } from '@/components/materials/BookInfoBar';
-import { FormatIcon, truncateTitle } from '@/components/topics/topicVisuals';
-import { DOC_WRAP, DOC, DOC_CARD, CHIP_LINK } from './docLayout';
+import { truncateTitle } from '@/components/topics/topicVisuals';
+import { DOC_WRAP, DOC, DOC_CARD } from './docLayout';
 
 /**
  * 卡片左边并排一列目录：目录贴着内容区左边（-ml-4 让它和第一个标签的左边对齐），展开 148 宽、收起成小横线 28 宽；
@@ -52,8 +51,7 @@ export function bookIdOfTabRel(rel: string): string | null {
 }
 
 /**
- * 文档卡片与工作区标签的标题：摘录「摘录 · 书名」、概念「概念 · 名称」、实体「实体 · 名称」，
- * 其余用页面标题。max 只截书名（标签上用 16 字）。
+ * 文档卡片与工作区标签的标题：摘录「摘录 · 书名」，其余用页面标题。max 只截书名（标签上用 16 字）。
  */
 export function docTitle(page: WikiPage, books: Book[], max?: number): string {
   const cut = (text: string) => (max ? truncateTitle(text, max) : text);
@@ -61,8 +59,6 @@ export function docTitle(page: WikiPage, books: Book[], max?: number): string {
     const book = page.bookId ? books.find(item => item.id === page.bookId) : undefined;
     return i18n.t('page:docTitle.excerpt', { title: cut(book?.title ?? page.title) });
   }
-  if (page.type === 'concept') return i18n.t('page:docTitle.concept', { title: page.title });
-  if (page.type === 'entity') return i18n.t('page:docTitle.entity', { title: page.title });
   return page.title;
 }
 
@@ -169,99 +165,6 @@ export function ExternalWriteBar({ onLoadDisk, onKeepMine }: {
       >
         {t('externalWrite.keepMine')}
       </button>
-    </div>
-  );
-}
-
-/**
- * 概念 / 实体页的共享横幅（.shared）：写明哪些主题在用（不报人数），默认只读；点「编辑」进暖色警示态（文案同样按多个 / 一个 / 没有分三种），「完成」退出。
- */
-export function SharedKnowledgeBanner({ users, editing, bannerRef, onToggle, onOpenTopic }: {
-  /** 在用这一页的主题页 */
-  users: WikiPage[];
-  editing: boolean;
-  bannerRef?: Ref<HTMLDivElement>;
-  onToggle: () => void;
-  onOpenTopic: (rel: string) => void;
-}) {
-  const { t } = useTranslation('page');
-  const count = users.length;
-  const chips = users.map(topic => (
-    <button
-      key={topic.rel}
-      type="button"
-      title={topic.title}
-      onClick={() => onOpenTopic(topic.rel)}
-      className={cn(CHIP_LINK, 'bg-background')}
-    >
-      <span className="truncate">{truncateTitle(topic.title, 12)}</span>
-    </button>
-  ));
-  return (
-    <div
-      ref={bannerRef}
-      role="group"
-      aria-label={t('shared.label')}
-      data-editing={editing || undefined}
-      className={cn(
-        'mb-[18px] flex items-center gap-2.5 rounded-lg border px-3 py-2.5 text-meta leading-normal',
-        editing
-          ? 'border-warning/35 bg-warning/10 text-[color-mix(in_srgb,var(--warning),black_55%)]'
-          : 'border-border-soft bg-muted text-fg-2',
-      )}
-    >
-      {editing
-        ? <Pencil aria-hidden="true" className="size-3.5 shrink-0" />
-        : <Users aria-hidden="true" className="size-3.5 shrink-0" />}
-      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-        {editing ? (
-          count > 1 ? (
-            <span>{t('shared.editingMany')}</span>
-          ) : count === 1 ? (
-            <span>{t('shared.editingOne')}</span>
-          ) : (
-            <span>{t('shared.editingNone')}</span>
-          )
-        ) : count > 1 ? (
-          <span>{t('shared.viewMany')}</span>
-        ) : count === 1 ? (
-          <span>{t('shared.viewOne')}</span>
-        ) : (
-          <span>{t('shared.viewNone')}</span>
-        )}
-        {chips}
-      </div>
-      {editing ? (
-        <Button className="h-7 shrink-0 rounded-md px-2.5 text-xs" onClick={onToggle}>{t('shared.done')}</Button>
-      ) : (
-        <Button variant="outline" className="h-7 shrink-0 gap-1.5 rounded-md px-2.5 text-xs" onClick={onToggle}>
-          <Pencil className="size-3" />{t('shared.edit')}
-        </Button>
-      )}
-    </div>
-  );
-}
-
-/** 页尾「出现在这些资料里」（.backlinks）：书库里已经不在的资料不列 */
-export function KnowledgeBacklinks({ bookIds, onOpen }: { bookIds: string[]; onOpen: (bookId: string) => void }) {
-  const books = useBookStore(s => s.books);
-  const items = bookIds
-    .map(id => books.find(book => book.id === id))
-    .filter((book): book is Book => book !== undefined);
-  const { t } = useTranslation('page');
-  if (items.length === 0) return null;
-  return (
-    <div role="group" aria-label={t('backlinks.title')} className="mt-[26px] border-t border-border pt-3.5">
-      <div className="mb-2 text-meta text-muted-foreground">{t('backlinks.title')}</div>
-      <div className="flex flex-wrap gap-1.5">
-        {items.map(book => (
-          <button key={book.id} type="button" title={book.title} onClick={() => onOpen(book.id)} className={CHIP_LINK}>
-            <FormatIcon format={book.format} className="size-2.5 shrink-0" />
-
-            <span className="truncate">{truncateTitle(book.title, 26)}</span>
-          </button>
-        ))}
-      </div>
     </div>
   );
 }

@@ -6,11 +6,11 @@
  * 索引还没对上当前根、或书库还没加载完一次时先不出内容，免得把还没读到的条目当成已删除、先闪一下空态。
  *
  * 样式：灰色托盘 `rounded-2xl bg-muted` 里一张白卡 `rounded-lg`，一行 = 28px 类型色块 + 13px 标题 + 11px 副标题。
- * 色块颜色不照原型（原型概念用了青色），统一取 app 的类型色：wiki 页走 TYPE_META.tile，资料走格式色。
+ * 色块颜色不照原型，统一取 app 的类型色：wiki 页走 TYPE_META.tile，资料走格式色。
  */
 
 import { useMemo, type ReactNode } from 'react';
-import { Boxes, FileText, Folder, Lightbulb, type LucideIcon, Quote } from '@/components/ui/icons';
+import { FileText, Folder, type LucideIcon, Quote } from '@/components/ui/icons';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -33,8 +33,6 @@ export const RECENT_SHOWN = 8;
 const PAGE_ICON: Record<WikiPageType, LucideIcon> = {
   question: Folder,
   output: FileText,
-  concept: Lightbulb,
-  entity: Boxes,
   excerpt: Quote,
 };
 

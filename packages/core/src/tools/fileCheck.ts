@@ -69,6 +69,19 @@ export function wikiFileKind(rel: string): 'page' | 'digest' | 'component' | 'in
   return 'page';
 }
 
+/** 页头里退役的页面类型：概念页 / 实体页已经取消，页面只有一种 */
+const RETIRED_TYPE_LINE = /^type[ \t]*:[ \t]*['"]?(concept|entity)['"]?[ \t]*$/im;
+
+/** 页头写了 `type: concept` / `type: entity`：返回问题，没有返回 null */
+export function retiredPageTypeProblem(content: string, lang: McpUiLanguage = 'zh'): string | null {
+  const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(content.replace(/^﻿/, ''));
+  const m = head ? RETIRED_TYPE_LINE.exec(head[1]) : null;
+  if (!m) return null;
+  return lang === 'en'
+    ? `The header has \`type: ${m[1]}\`. Concept and entity pages no longer exist; every page in a Topic folder is an ordinary page. Delete that type line with edit.`
+    : `页头写了 \`type: ${m[1]}\`：已经没有概念页、实体页了，主题文件夹里的页面都是普通页面。用 edit 删掉这一行 type。`;
+}
+
 /** 一个 wiki 文件写完后的检查；before = 改前的全文（新文件为 null） */
 export async function checkWikiFile(
   rel: string,
@@ -88,5 +101,7 @@ export async function checkWikiFile(
   if (kind === 'intro') return { problems: checkTopicIntro(content, lang, before), notes: [] };
   const title = rel.replace(/\\/g, '/').split('/').pop()!.replace(/\.md$/i, '');
   const pages = deps.listWikiPages ? await deps.listWikiPages().catch(() => null) : null;
-  return { problems: await checkPageMarkdown(content, { title, before, pages }, lang), notes: [] };
+  const problems = await checkPageMarkdown(content, { title, before, pages }, lang);
+  const retired = retiredPageTypeProblem(content, lang);
+  return { problems: retired ? [retired, ...problems] : problems, notes: [] };
 }

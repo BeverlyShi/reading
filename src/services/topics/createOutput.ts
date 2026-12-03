@@ -11,13 +11,13 @@
  */
 
 import { yamlListValue } from '@/services/wiki/frontmatter';
-import type { PageAttribution } from './createKnowledge';
+import type { PageAttribution } from './pageFiles';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { OUTPUT_DIR } from '@/services/wiki/wikiIndex';
 import { createFile, ensureDir } from '@/services/wiki/wikiService';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { INBOX_DIR, TOPIC_FILE } from '@/services/wiki/wikiLayout';
-import { formatDay } from './createKnowledge';
+import { formatDay } from './pageFiles';
 import i18n, { currentUiLanguage, type UiLanguage } from '@/i18n';
 
 /** 新建文档的默认名（落盘文件名）：按新建当时的界面语言起，之后不随语言变 */

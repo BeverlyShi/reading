@@ -1,12 +1,12 @@
 /**
  * WikiReadingView — wiki 页面阅读态的版面（问题导向知识库 · 批 2b，审查态批 4b）
  *
- * 版面按页面类型分化：问题页左右两栏（正文 + 元信息），来源/概念/实体三类同样两栏（正文 + 关系图），
+ * 版面按页面类型分化：问题页左右两栏（正文 + 元信息），总结 / 摘录同样两栏（正文 + 关系图），
  * 索引之外的页（CLAUDE.md / 五目录外）退回纯正文；输出页不走这里（它有自己的编辑页）。
  * 四类页面的页头元信息都带一行「被 N 篇输出引用」——写出去的东西要能反向找回来（见 OutputCitations）。
  * 四类页面一律先剥 frontmatter 再渲染——页头是给 agent 看的，不该出现在正文里。
  *
- * 参与审查的页（问题/概念/实体/总结）多一件事：用户写过的页被外部改了正文时，顶部出一条
+ * 参与审查的页（问题 / 总结）多一件事：用户写过的页被外部改了正文时，顶部出一条
  * 「有 AI 改动待确认」的 bar，正文改成逐块渲染、在每条改动的锚点插一枚批注块（见 ReviewBody /
  * usePageReview）；收起批注就回到常驻编辑器，页面不因审查只读。不走审查的页与索引外的页不出任何审查元素。
  *
@@ -24,7 +24,6 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, Pin } from '@/components/ui/icons';
 import type { OpenBook, OpenPeek } from './peekContext';
@@ -34,20 +33,18 @@ import {
   formatMonthDay,
   formatMonthDayFromMs,
   mergedFromEntries,
-  relatedConceptPages,
   type WikiNameIndex,
 } from '@/services/wiki/pageView';
 import type { PageEditors } from '@/services/wiki/pageAttribution';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
-import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
 import { formatRelativeEdited, topicOutputs } from '@/services/topics/topicStats';
 import { cn } from '@/lib/utils';
 import { TopicDescription } from '@/components/topics/TopicDescription';
-import { flashElement, StatusDot } from '@/components/topics/topicVisuals';
+import { StatusDot } from '@/components/topics/topicVisuals';
 import { TopicStatusRadioGroup } from '@/components/topics/TopicActionsMenu';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import '@/components/topics/topicHome.css';
-import { DOC_H1, DOC_META, KnowledgeBacklinks, SharedKnowledgeBanner } from './DocCard';
+import { DOC_H1, DOC_META } from './DocCard';
 import type { TopicWorkspace } from './topicWorkspace';
 import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
@@ -62,17 +59,15 @@ import { WikiPageShell, type OpenBookRequest } from './WikiPageShell';
 import type { TopicHomeEmptyActions } from './TopicMapDrawer';
 import { REVIEW_DOT, STATUS_LABEL, TYPE_META, typeDotClass } from './wikiVisuals';
 
-export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree, homeEmptyActions, index: displayIndex }: {
+export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, editor, head, left, onRenameOutput, topicMeta, noteEmpty, noteFooter, openBookRequest, onOpenBookHandled, materialsTab, tree, homeEmptyActions, index: displayIndex }: {
   rel: string;
   /** 主题编辑时共用当前草稿的关系索引。 */
   index?: WikiIndex;
   /** 磁盘原文（含页头），渲染前在这里剥 */
   content: string;
   onOpenPage: (rel: string) => void;
-  /** 打开原文：关系图上的书籍 chip 与概念 / 实体页尾的资料 chip 都走它开整屏阅读页 */
+  /** 打开原文：关系图上的书籍 chip 都走它开整屏阅读页 */
   onOpenBook: OpenBook;
-  /** 共享页点「完成」前先把正文存掉 */
-  onFlush?: () => Promise<boolean>;
   /** 审查态由外层（WikiPage）持有——保存与审查得在同一次渲染里一起变，见那边的说明 */
   review: PageReview;
   /** 常驻编辑器（批 3）。给了就用它当正文；没给（有待审查改动）退回只读渲染 */
@@ -109,13 +104,12 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
 
   const annotated = review.state === 'dirty' && annotationsOpen;
   // 正文里的链接点开预览栏还是整页跳转，由外壳（宽屏与否）说了算，所以正文按需渲染
-  // withEditor=false：共享页默认只读，点「编辑」之前不挂可写编辑器
-  const renderBody = (openLink: (rel: string) => void, withEditor = true) => (
+  const renderBody = (openLink: (rel: string) => void) => (
     <ReviewBody
       onOpenBook={onOpenBook}
       content={content}
       body={body}
-      editor={withEditor ? editor : undefined}
+      editor={editor}
       names={names}
       fromType={page?.type}
       rel={rel}
@@ -178,7 +172,6 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, onFlush,
         reviewBar={reviewBar}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
-        onFlush={onFlush}
       />
     );
   }
@@ -218,8 +211,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
   homeEmptyActions?: (workspace: TopicWorkspace) => TopicHomeEmptyActions | undefined;
   tree?: (workspace: TopicWorkspace) => ReactNode;
 }) {
-  const { t } = useTranslation('editor');
-  const concepts = useMemo(() => relatedConceptPages(page, index), [page, index]);
   // 概览卡下方列的就是页头元信息数的那几篇：两处同一份口径，不会一边说「2 篇文档」一边说「还没有文档」
   const outputs = useMemo(() => topicOutputs(index, page.rel), [index, page.rel]);
   const editorsText = editors ? editorsLabel(editors) : null;
@@ -259,23 +250,6 @@ function QuestionLayout({ page, body, index, names, editors, reviewBar, onOpenPa
             <div className="flex items-center gap-2">
               <EditorAvatars editors={editors} />
               <span className="text-meta text-muted-foreground">{editorsText}</span>
-            </div>
-          )}
-          {concepts.length > 0 && (
-            <div>
-              <div className="text-meta text-muted-foreground mb-2">{t('readingView.relatedConcepts')}</div>
-              <div className="flex flex-wrap gap-1.5">
-                {concepts.map(c => (
-                  <button
-                    key={c.rel}
-                    onClick={() => onOpenPage(c.rel)}
-                    title={c.rel}
-                    className="h-6 px-2 rounded-full bg-muted text-meta text-fg-2 hover:bg-muted transition-colors"
-                  >
-                    {c.title}
-                  </button>
-                ))}
-              </div>
             </div>
           )}
         </>
@@ -520,58 +494,26 @@ function PageMeta({ page, names, onOpenPage }: {
   );
 }
 
-// ── 来源 / 概念 / 实体：共用双栏版面（正文 + 右栏关系图，与问题页同形态）────────
+// ── 总结 / 摘录：共用双栏版面（正文 + 右栏关系图，与问题页同形态）────────
 
-function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpenBook, onFlush }: {
+function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpenBook }: {
   page: WikiPage;
-  /** 同 QuestionLayout：链接怎么开由外壳决定；withEditor=false 时正文只读 */
-  body: (onOpenPage: (rel: string) => void, withEditor?: boolean) => ReactNode;
+  /** 同 QuestionLayout：链接怎么开由外壳决定 */
+  body: (onOpenPage: (rel: string) => void) => ReactNode;
   index: WikiIndex;
   names: WikiNameIndex;
   /** 审查态的顶部条；没有待审查改动的页（含摘录）传 null，整块不出 */
   reviewBar: ReactNode;
   onOpenPage: (rel: string) => void;
   onOpenBook: OpenBook;
-  onFlush?: () => Promise<boolean>;
 }) {
-  const { t } = useTranslation('editor');
   const type = TYPE_META[page.type];
-  // 概念 / 实体页跨主题共享：页头横幅写明哪些主题在用，默认只读，点「编辑」才挂可写编辑器
-  const shared = page.type === 'concept' || page.type === 'entity';
-  const [editing, setEditing] = useState(false);
-  const bannerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => { setEditing(false); }, [page.rel]);
-  const users = useMemo(() => (shared
-    ? topicsUsingKnowledge(index, page.rel)
-      .map(rel => index.byRel.get(rel))
-      .filter((topic): topic is WikiPage => topic !== undefined)
-    : []), [index, page.rel, shared]);
-  const materialIds = useMemo(() => (shared ? booksUsingKnowledge(index, page.rel) : []), [index, page.rel, shared]);
-  const toggleEditing = async () => {
-    if (!editing) {
-      setEditing(true);
-      flashElement(() => bannerRef.current);
-      return;
-    }
-    if (onFlush && !await onFlush()) {
-      toast.error(t('readingView.saveFailedRetry'));
-      return;
-    }
-    setEditing(false);
-    toast(users.length > 1 ? t('readingView.savedShared', { count: users.length }) : t('common.saved'));
-  };
   // 页头的类型行与页脚：夹着 PageHeader 一起出，宽窄屏同一块
   const typeLine = (
     <div className="flex items-center gap-2 mb-2">
       <span className={typeDotClass(page.type)} />
       <span className="text-meta text-muted-foreground">{type.label}</span>
     </div>
-  );
-  const headerFoot = (
-    <>
-      {/* 这一页被自己写的哪几篇文章用过：四类页面一视同仁，写出去的东西要能反向找回来 */}
-      <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
-    </>
   );
 
   return (
@@ -586,26 +528,15 @@ function MaterialLayout({ page, body, index, names, reviewBar, onOpenPage, onOpe
         <>
           {typeLine}
           <PageHeader page={page} names={names} onOpenPage={onOpenPage} />
-          {headerFoot}
+          {/* 这一页被自己写的哪几篇文章用过：写出去的东西要能反向找回来 */}
+          <OutputCitations page={page} index={index} onOpenPage={onOpenPage} />
         </>
       }
       body={openLink => (
         // 正文跟着可用宽度走，不封顶
         <div>
-          {shared && (
-            <SharedKnowledgeBanner
-              bannerRef={bannerRef}
-              users={users}
-              editing={editing}
-              onToggle={() => void toggleEditing()}
-              onOpenTopic={onOpenPage}
-            />
-          )}
           {reviewBar}
-          <div className={cn(shared && editing && '-mx-3 rounded-lg px-3 py-2.5 outline-[1.5px] outline-warning/55 outline-dashed')}>
-            {body(openLink, !shared || editing)}
-          </div>
-          {shared && <KnowledgeBacklinks bookIds={materialIds} onOpen={onOpenBook} />}
+          {body(openLink)}
         </div>
       )}
     />

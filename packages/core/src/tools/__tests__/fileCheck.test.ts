@@ -27,6 +27,17 @@ describe('checkWikiFile：页面', () => {
     expect(await checkWikiFile('主题/笔记.md', '---\ncreated_at: 2026-11-18\n---\n\n正文一段\n', null, d)).toEqual({ problems: [], notes: [] });
   });
 
+  it('页头写了 type: concept / entity → 让删掉（概念页、实体页已取消）', async () => {
+    const concept = await checkWikiFile('主题/记忆.md', '---\ntype: concept\ncreated_at: 2026-12-03\n---\n\n正文一段\n', null, d);
+    expect(concept.problems).toHaveLength(1);
+    expect(concept.problems[0]).toContain('type: concept');
+    expect(concept.problems[0]).toContain('删掉');
+    const entity = await checkWikiFile('主题/OpenAI.md', '---\ntype: "entity"\n---\n\n正文\n', null, d, 'en');
+    expect(entity.problems[0]).toContain('Concept and entity pages no longer exist');
+    // 正文里提到 type: concept 不算
+    expect((await checkWikiFile('主题/笔记.md', '---\ncreated_at: 2026-12-03\n---\n\n以前页头要写 type: concept\n', null, d)).problems).toEqual([]);
+  });
+
   it('开头一级标题和文件名重复 → 让删掉', async () => {
     const check = await checkWikiFile('主题/笔记.md', '# 笔记\n\n正文\n', null, d);
     expect(check.problems).toHaveLength(1);

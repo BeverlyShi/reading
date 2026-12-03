@@ -182,7 +182,7 @@ async function bookFilePath(bookId: string): Promise<string | null> {
 async function takenPageNames(): Promise<{ titles: string[]; rels: string[] }> {
   const index = (await import('../stores/wikiIndexStore')).useWikiIndexStore.getState().index;
   const tree = (await import('../stores/wikiStore')).useWikiStore.getState().tree ?? [];
-  const { treeFileTitles } = await import('./topics/createKnowledge');
+  const { treeFileTitles } = await import('./topics/pageFiles');
   return {
     titles: [...[...index.byRel.values()].map(page => page.title), ...treeFileTitles(tree)],
     rels: [...index.byRel.keys(), ...tree.map(entry => entry.relPath)],
@@ -191,7 +191,7 @@ async function takenPageNames(): Promise<{ titles: string[]; rels: string[] }> {
 
 /**
  * 建页之后把正文写进去：app 内的几个建页函数只落页头（空正文），
- * 概念 / 实体页挂多份原文也在这一次写完，免得为 MCP 另起一套落盘。
+ * 页面挂多份原文也在这一次写完，免得为 MCP 另起一套落盘。
  */
 async function fillNewPage(root: string, rel: string, body: string, bookIds?: string[]): Promise<void> {
   const wiki = await import('./wiki/wikiService');
@@ -374,19 +374,16 @@ export const productionMcpToolDeps: McpToolDeps = {
     const index = useWikiIndexStore.getState().index;
     const books = await (await import('./bookService')).getAllBooks();
     const { pageTopicRels, topicMaterialBookIds } = await import('./topics/topicStats');
-    const { referencedBookIds } = await import('./wiki/bookReference');
     return [...index.byRel.values()].map(page => {
-      // 概念 / 实体属于主题（页头 parent），页头 book_ids 已退役：交出去的书是正文里引用到的那几本
-      const knowledge = page.type === 'concept' || page.type === 'entity';
       return {
         rel: page.rel,
         type: page.type,
         title: page.title,
         status: page.status,
         bookId: page.bookId,
-        bookIds: knowledge ? referencedBookIds(page.linkNames) : page.bookIds,
+        bookIds: page.bookIds,
         ...(page.type === 'question' ? { materialBookIds: topicMaterialBookIds(page, books) } : {}),
-        ...(page.type === 'output' || knowledge
+        ...(page.type === 'output'
           ? {
             topicNames: pageTopicRels(page, index)
               .map(rel => index.byRel.get(rel)?.title)
@@ -613,7 +610,7 @@ export const productionMcpToolDeps: McpToolDeps = {
   createWikiPage: async ({ kind, title, topic, dir, bookId, body }) => {
     const root = await wikiRoot();
     const taken = await takenPageNames();
-    const knowledge = await import('./topics/createKnowledge');
+    const knowledge = await import('./topics/pageFiles');
     let rel: string;
     if (kind === 'output') {
       rel = await (await import('./topics/createOutput'))

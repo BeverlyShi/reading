@@ -1,8 +1,8 @@
 /**
  * useRelationsMigration — 页头去掉「页面关系」（需求四）的 App 级挂载点，App 里挂一次。
  *
- * 迁移口径见 services/topics/migratePageRelations。时机与收尾照 useKnowledgeTopicMigration：
- *   · wiki 根就绪、这个根的索引建好（不在重建），且前两个迁移（内容总结、概念 / 实体归主题）都没有待迁的页，
+ * 迁移口径见 services/topics/migratePageRelations。时机与收尾照 useRetireKnowledgePages：
+ *   · wiki 根就绪、这个根的索引建好（不在重建），且前两个迁移（内容总结、去掉退役的概念 / 实体 type）都没有待迁的页，
  *     有页头还带 relations 的页就迁——每次打开 app 都扫一遍，之后外部又写出老页头的，树 / 索引一刷新同样触发。
  *   · 同一时刻只跑一轮；跑的期间又被触发，跑完再扫一遍。
  *   · 打开中的页面：动一页前作废它欠着的保存，改写完恢复并通知编辑器重读。
@@ -14,7 +14,7 @@ import { useEffect } from 'react';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
-import { pendingKnowledgeRels } from '@/services/topics/migrateKnowledgeTopics';
+import { pendingRetiredRels } from '@/services/topics/retireKnowledgePages';
 import { migratePageRelations, pendingRelationRels } from '@/services/topics/migratePageRelations';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { commitWiki, type WikiEntry } from '@/services/wiki/wikiService';
@@ -35,7 +35,7 @@ const failKey = (root: string, rel: string) => `${root}\0${rel}`;
 function pendingRels(root: string, index: WikiIndex, tree: WikiEntry[]): string[] {
   // 前两个迁移还有活就先等它们：它们也改页头，别两边同时写一页
   if (pendingSourceRels(root, tree).length > 0) return [];
-  if (pendingKnowledgeRels(root, index).length > 0) return [];
+  if (pendingRetiredRels(index).length > 0) return [];
   return pendingRelationRels(index).filter(rel => !failed.has(failKey(root, rel)));
 }
 

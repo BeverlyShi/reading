@@ -13,7 +13,7 @@ import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { appendExcerpt } from '@/services/wiki/excerpts';
-import { treeFileTitles } from '@/services/topics/createKnowledge';
+import { treeFileTitles } from '@/services/topics/pageFiles';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 

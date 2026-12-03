@@ -36,7 +36,7 @@ describe('PageReferences', () => {
   });
 
   it('不是总结页、或没有引用时整块不出', () => {
-    const { container, rerender } = render(<PageReferences page={page('concept')} markdown={markdown} />);
+    const { container, rerender } = render(<PageReferences page={page('excerpt')} markdown={markdown} />);
     expect(container.querySelector('[data-page-references]')).toBeNull();
     rerender(<PageReferences page={page('output')} markdown="没有引用的一段。" />);
     expect(container.querySelector('[data-page-references]')).toBeNull();

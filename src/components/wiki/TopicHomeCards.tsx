@@ -1,8 +1,8 @@
 /**
  * TopicHomeCards — 主题首页地图下方的「资料」：标题行（全部资料 / 新建 ▾ / 添加资料 / 导入）+ 五张分类卡。
  *
- * 分类口径与资料表格共用（topicMaterials）：总结 → 文档 → 音视频 → 照片集 → 摘录 · 概念 · 实体，顺序固定。
- * 总结、照片集、摘录 · 概念 · 实体占整行，列表两列按列从上往下排、最多 8 条；文档、音视频各占半行、最多 5 条。
+ * 分类口径与资料表格共用（topicMaterials）：总结 → 文档 → 音视频 → 照片集 → 摘录，顺序固定。
+ * 总结、照片集、摘录占整行，列表两列按列从上往下排、最多 8 条；文档、音视频各占半行、最多 5 条。
  * 照片集卡就是 AlbumFolders（立体文件夹 + 新建卡）。某类为空整张卡不出；五类都空只剩标题行和一句提示。
  * 每张卡右上「查看全部」、标题行「全部资料」都交给 onViewAll，打开主题内的资料表格并筛到对应类别。
  * freshIds 里的原文（刚导入）那一行底色闪一下，照片集卡播落入动效。不显示任何数量。
@@ -36,7 +36,7 @@ const LIST_CATEGORIES: TopicMaterialCategory[] = ['summary', 'doc', 'media', 'pa
 const CARD = 'min-w-0 rounded-xl border border-border px-2 pt-2 pb-2.5';
 const VIEW_ALL = 'inline-flex h-7 shrink-0 items-center gap-0.5 rounded-md px-2 text-xs text-muted-foreground outline-hidden hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring';
 const ROW = 'flex h-[34px] w-full min-w-0 items-center gap-3 rounded-lg px-2 text-left outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring';
-/** 行首小圆点：与地图图例一致的三档（原文实心圆 / 总结小方块 / 摘录概念实体空心圆） */
+/** 行首小圆点：与地图图例一致的三档（原文实心圆 / 总结小方块 / 摘录空心圆） */
 const DOT_BOOK = 'size-2 rounded-full bg-foreground';
 const DOT_SUMMARY = 'size-2 rounded-[2px] bg-foreground/80';
 const DOT_PART = 'size-2 rounded-full border-[1.5px] border-muted-foreground';
@@ -81,7 +81,7 @@ export function TopicHomeCards({
   onViewAll: (category: TopicMaterialCategory | 'all') => void;
   onAddExisting?: () => void;
   onImport?: () => void;
-  /** 「新建 ▾」：新建总结 / 概念 / 实体 */
+  /** 「新建 ▾」：新建总结 */
   newPage?: NewPageActions;
   onCreateAlbum?: () => Promise<string | null>;
   onRenameAlbum: (bookId: string, title: string) => Promise<void>;

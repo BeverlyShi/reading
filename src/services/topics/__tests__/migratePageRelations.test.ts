@@ -88,7 +88,7 @@ describe('migratedRelationsContent（纯函数）', () => {
 
   it('非空关系搬进正文末尾「相关」一行；parent 里不是主题的也一起搬，主题选第一个是主题的', () => {
     const text = '---\nrelations:\n  parent:\n    - 心流\n    - 乙\n  related: [久期, "[[折现率]]"]\n  conflicts_with:\n    - 久期\n---\n\n正文\n';
-    expect(migratedRelationsContent(text, 'concept', isTopic))
+    expect(migratedRelationsContent(text, 'output', isTopic))
       .toBe('---\ntopic: 乙\n---\n\n正文\n\n相关：[[心流]]、[[久期]]、[[折现率]]\n');
   });
 

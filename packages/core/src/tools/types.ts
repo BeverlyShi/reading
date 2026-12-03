@@ -236,7 +236,7 @@ export interface McpDirectoryFeed {
 }
 
 /** wiki 页面的六类（同前端 WikiPageType，core 只是把取值抄过来） */
-export type McpWikiPageType = 'question' | 'source' | 'excerpt' | 'concept' | 'entity' | 'output';
+export type McpWikiPageType = 'question' | 'source' | 'excerpt' | 'output';
 
 /**
  * 一张 wiki 页面的索引行（前端 WikiPage 的子集）。**刻意只声明工具读得到的那几个字段**：
@@ -267,7 +267,7 @@ export interface McpWikiPage {
    */
   materialBookIds?: string[];
   /**
-   * 只对 output / concept / entity 有意义：这篇属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
+   * 只对 output 有意义：这篇属于哪个主题（单一归属，正常恰好一个），已解析成主题名。
    * 同样由 app 侧算好（topicStats.pageTopicRels）：只看页头 topic，正文链接不算归属。
    */
   topicNames?: string[];
@@ -649,7 +649,7 @@ export interface McpToolDeps {
   //
   // 与主题写入同一条纪律：整件工具只在 app 侧跑，缺席 = 接线出错。形状同样刻意窄——
   // **校验全在 core**（页头、链接、块 id、唯一命中都是纯函数），app 那侧只负责落盘：
-  // 建页复用既有的 createSummaryPage / createKnowledgePage / createTopicOutput，
+  // 建页复用既有的 createTopicOutput（遗留的内容总结走 createLegacySourcePage），
   // 改页头复用 serializeWikiMeta，写盘走 wikiService.writeFile（默认 git 提交）。
 
   /**

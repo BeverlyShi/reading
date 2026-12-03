@@ -31,11 +31,11 @@ function memoryPorts(files: Record<string, string>, opts: { unreadable?: string[
 const page = (front: string, body = '') => `---\n${front}\n---\n\n${body}\n`;
 
 describe('pageTypeOf', () => {
-  it('五目录按目录定类型，子目录也算', () => {
+  it('五目录按目录定类型，子目录也算；老的概念 / 实体目录按普通页面算', () => {
     expect(pageTypeOf('questions/a.md')).toBe('question');
     expect(pageTypeOf('excerpts/x.md')).toBe('excerpt');
-    expect(pageTypeOf('concepts/c.md')).toBe('concept');
-    expect(pageTypeOf('entities/d.md')).toBe('entity');
+    expect(pageTypeOf('concepts/c.md')).toBe('output');
+    expect(pageTypeOf('entities/d.md')).toBe('output');
   });
 
   it('输出目录是第五类页面，只认直接挂着的文件', () => {
@@ -117,9 +117,9 @@ describe('buildWikiIndex · 输出页', () => {
     const index = await buildWikiIndex(memoryPorts({
       'questions/同名.md': page('status: 未解答'),
       '输出/同名.md': '正文\n',
-      'concepts/引用者.md': page('', '见 [[同名]]'),
+      'excerpts/引用者.md': page('', '见 [[同名]]'),
     }));
-    expect(index.byRel.get('concepts/引用者.md')!.outLinks).toEqual(['questions/同名.md']);
+    expect(index.byRel.get('excerpts/引用者.md')!.outLinks).toEqual(['questions/同名.md']);
   });
 });
 
@@ -137,7 +137,7 @@ describe('buildWikiIndex', () => {
     }));
     expect(index.byRel.size).toBe(4);
     expect(index.byType.question.map(p => p.title)).toEqual(['问题A', '问题B']);
-    expect(Object.keys(index.byType).sort()).toEqual(['concept', 'entity', 'excerpt', 'output', 'question']);
+    expect(Object.keys(index.byType).sort()).toEqual(['excerpt', 'output', 'question']);
     expect(index.byRel.has('sources/某本书.md')).toBe(false);
     expect(index.byRel.get('questions/问题A.md')?.status).toBe('已回答');
     expect(index.byRel.has('analyses/旧分析.md')).toBe(false);
@@ -182,17 +182,17 @@ describe('buildWikiIndex', () => {
     expect(q.danglingLinks).toEqual(['还没写的页']);
   });
 
-  it('跨目录重名：同目录优先，其次 questions→excerpts→concepts→entities→输出', async () => {
+  it('跨目录重名：同类优先，其次 questions→excerpts→输出', async () => {
     const index = await buildWikiIndex(memoryPorts({
-      'entities/重名.md': page('', ''),
-      'concepts/重名.md': page('', ''),
-      'entities/发起页.md': page('', '看 [[重名]]'),
+      '输出/重名.md': '正文\n',
+      'excerpts/重名.md': page('', ''),
+      '输出/发起页.md': '看 [[重名]]\n',
       'questions/发问页.md': page('', '看 [[重名]]'),
     }));
-    // 同目录（entities）优先
-    expect(index.byRel.get('entities/发起页.md')!.outLinks).toEqual(['entities/重名.md']);
-    // 没有同目录候选时按类型顺序取第一个
-    expect(index.byRel.get('questions/发问页.md')!.outLinks).toEqual(['concepts/重名.md']);
+    // 同类（输出）优先
+    expect(index.byRel.get('输出/发起页.md')!.outLinks).toEqual(['输出/重名.md']);
+    // 没有同类候选时按类型顺序取第一个
+    expect(index.byRel.get('questions/发问页.md')!.outLinks).toEqual(['excerpts/重名.md']);
     expect(index.warnings.join()).toContain('重名');
   });
 

@@ -12,28 +12,23 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Waypoints } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
-import { relatedConceptPages, type WikiNameIndex } from '@/services/wiki/pageView';
-import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
-import type { OpenPeek } from './peekContext';
 import { RelationGraph } from './RelationGraph';
 import { STATUS_DOT, STATUS_LABEL } from './wikiVisuals';
 
 /** 右栏两档形态：full=400 整块（单栏），text=240 文字栏（分屏） */
 export type RailTier = 'full' | 'text';
 
-export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGraphContainer, onResetMap, revealGraph = 0, className }: {
+export function RailPanel({ tier, page, isMain, aside, onGraphContainer, onResetMap, revealGraph = 0, className }: {
   tier: RailTier;
   className?: string;
   /** 聚焦页：右栏这一刻在讲的那一页 */
   page: WikiPage;
   /** 聚焦的是不是主题标签——决定 aside（要文档钩子的那几行）能不能用 */
   isMain: boolean;
-  index: WikiIndex;
-  names: WikiNameIndex;
   /** 主页的元信息（审查行、编辑者头像这些只有主栏拿得到） */
   aside?: ReactNode;
-  onOpenPage: OpenPeek;
   onGraphContainer?: (element: HTMLDivElement | null) => void;
   onResetMap?: () => void;
   /** Opening a page from the map keeps the small graph visible as the rail shrinks. */
@@ -64,7 +59,7 @@ export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGrap
   const graphBody = (onClose?: () => void) => (
     <>
       <RelationGraph onContainer={onGraphContainer} onClose={onClose} />
-      {isMain ? aside : <PageBrief page={page} index={index} onOpenPage={onOpenPage} />}
+      {isMain ? aside : <PageBrief page={page} />}
     </>
   );
 
@@ -93,7 +88,7 @@ export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGrap
           <Waypoints className="size-3 shrink-0" />
           {label}
         </button>
-        {isMain ? aside : <PageBrief page={page} index={index} onOpenPage={onOpenPage} />}
+        {isMain ? aside : <PageBrief page={page} />}
       </div>
 
       {open && (
@@ -110,42 +105,15 @@ export function RailPanel({ tier, page, isMain, index, aside, onOpenPage, onGrap
 }
 
 /**
- * PageBrief — 非主栏聚焦时的元信息：只出索引里现算得出来的三样。
+ * PageBrief — 非主栏聚焦时的元信息：只出索引里现算得出来的（主题页的研究状态）。
  * 审查行与编辑者头像要 useWikiDocument 读盘，那是主栏 aside 的活，这里不出。
  */
-export function PageBrief({ page, index, onOpenPage }: {
-  page: WikiPage;
-  index: WikiIndex;
-  onOpenPage: (rel: string) => void;
-}) {
-  const { t } = useTranslation('page');
-  const concepts = relatedConceptPages(page, index);
-
+export function PageBrief({ page }: { page: WikiPage }) {
+  if (page.type !== 'question') return null;
   return (
-    <>
-      {page.type === 'question' && (
-        <div className="flex items-center gap-2">
-          <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
-          <span className="text-meta text-muted-foreground">{STATUS_LABEL[page.status]}</span>
-        </div>
-      )}
-      {concepts.length > 0 && (
-        <div>
-          <div className="text-meta text-muted-foreground mb-2">{t('relatedConcepts')}</div>
-          <div className="flex flex-wrap gap-1.5">
-            {concepts.map(c => (
-              <button
-                key={c.rel}
-                onClick={() => onOpenPage(c.rel)}
-                title={c.rel}
-                className="h-6 px-2 rounded-full bg-muted text-meta text-fg-2 hover:bg-muted transition-colors"
-              >
-                {c.title}
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-    </>
+    <div className="flex items-center gap-2">
+      <span className={`size-1.5 rounded-full ${STATUS_DOT[page.status]}`} />
+      <span className="text-meta text-muted-foreground">{STATUS_LABEL[page.status]}</span>
+    </div>
   );
 }
