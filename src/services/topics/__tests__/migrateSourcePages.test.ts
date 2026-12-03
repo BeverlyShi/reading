@@ -276,14 +276,15 @@ describe('引用不断', () => {
   it('路径被占：落到「X 2」，全库按旧标题指向它的链接一并改名', async () => {
     fs.files.set('输出/X.md', '---\nrelations:\n  parent: []\n---\n\n别人的总结');
     fs.files.set('sources/X.md', summary('b1', '自己链自己 [[X]]'));
-    fs.files.set('concepts/概念.md', '见 [[X]] 与 [[X|别名]]');
+    // 老的概念页现在也是总结，同名时会就近解析到「输出/X」；换一页摘录来引，它解析到的是内容总结
+    fs.files.set('excerpts/摘录.md', '见 [[X]] 与 [[X|别名]]');
 
     const result = await run();
 
     expect(result.moves).toEqual([{ from: 'sources/X.md', to: '输出/X 2.md' }]);
     expect(fs.files.get('输出/X.md')).toBe('---\nrelations:\n  parent: []\n---\n\n别人的总结');
     expect(parsePage(fs.files.get('输出/X 2.md')!).body).toBe('\n[[book:b1]]\n\n自己链自己 [[X 2]]');
-    expect(fs.files.get('concepts/概念.md')).toBe('见 [[X 2]] 与 [[X 2|别名]]');
+    expect(fs.files.get('excerpts/摘录.md')).toBe('见 [[X 2]] 与 [[X 2|别名]]');
   });
 
   it('标题被别的页面用了（不分大小写）也加序号', async () => {

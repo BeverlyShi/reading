@@ -23,7 +23,7 @@ export interface WikiMeta {
   createdAt: string | null;
   mergedFrom: string[];
   /**
-   * 总结 / 概念 / 实体属于哪个主题（主题名，单一归属）。页头 `topic:`；
+   * 总结属于哪个主题（主题名，单一归属）。页头 `topic:`；
    * 迁移前的老页没有它，读老页头 `relations.parent` 的第一个顶上
    */
   topic: string | null;
@@ -34,8 +34,8 @@ export interface WikiMeta {
   /** 仅学习主题页有意义：直接关联的原书 id，可跨主题复用 */
   bookIds: string[];
   /**
-   * 页头 `type:`（主题即文件夹的新布局才用）：主题文件夹里的页面类型不再由目录决定，概念与实体
-   * 写 `concept` / `entity`，摘录写 `excerpt`，app 生成的原文快照写 `source`。老布局不写它。
+   * 页头 `type:`（主题即文件夹的新布局才用）：主题文件夹里的页面类型不再由目录决定，摘录写 `excerpt`，
+   * app 生成的原文快照写 `source`，总结不写（退役的 `concept` / `entity` 也按总结算）。老布局不写它。
    * 页头没写就没有这个键（不写成 null），老页解析结果与以前逐字段一致。回写是定点改行，
    * 不重新序列化页头，所以别的字段改动不会丢掉它。
    */
@@ -405,7 +405,7 @@ function childKeySpan(lines: Array<{ content: string }>, blockAt: number, blockE
 }
 
 /**
- * 改总结 / 概念 / 实体属于哪个主题：页头只写一行 `topic: 主题名`（单一归属，需求四），
+ * 改总结属于哪个主题：页头只写一行 `topic: 主题名`（单一归属，需求四），
  * 页头其余字段、正文与行尾符逐字节保留（同 setQuestionStatus 的定点写法，不重新序列化整份页头）。
  *
  * 老页头里的 relations 块：parent 一律去掉（归属已经换成 topic，挪主题时老归属作废）；另外四种都空就整块去掉，
@@ -477,7 +477,7 @@ export function dropFrontmatterKey(text: string, key: string): string {
 
 /**
  * 页头里写一个顶层标量键（已有就整块换掉，没有就加在页头末尾；没有页头就补一个只含它的页头）。
- * 页头其余内容、正文与行尾符逐字节保留。主题即文件夹用它写 `type: concept | entity | excerpt`。
+ * 页头其余内容、正文与行尾符逐字节保留。主题即文件夹用它写 `type: excerpt`。
  */
 export function setFrontmatterScalar(text: string, key: string, value: string): string {
   const native = parseNativeTopic(text);

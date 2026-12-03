@@ -177,20 +177,21 @@ describe('migrateWikiLayout', () => {
     // 主题
     expect(disk.files.has('AI 记忆/主题.md')).toBe(true);
     expect(disk.files.has('写作/主题.md')).toBe(true);
-    expect(disk.keeps.has('AI 记忆/概念与实体')).toBe(true);
+    expect(disk.keeps.has('AI 记忆/概念与实体')).toBe(false);
     expect(disk.dirs.has('AI 记忆/论文/经典')).toBe(true);
     // 信封里的 materials 清掉了
     expect(parseNativeTopic(disk.files.get('AI 记忆/主题.md')!)!.materials).toBeUndefined();
 
-    // 总结 / 概念 / 实体
+    // 总结（含老的概念 / 实体）
     const summary = disk.files.get('AI 记忆/记忆综述.md')!;
     expect(parsePage(summary).meta.topic).toBeNull();
     expect(summary).not.toContain('topic:');
     expect(disk.files.has('写作/主题 2.md')).toBe(true);
     expect(disk.files.has('待整理/无主题.md')).toBe(true);
-    expect(parsePage(disk.files.get('AI 记忆/概念与实体/情景记忆.md')!).meta.type).toBe('concept');
-    expect(parsePage(disk.files.get('写作/概念与实体/OpenAI.md')!).meta.type).toBe('entity');
-    expect(parsePage(disk.files.get('待整理/概念与实体/孤儿概念.md')!).meta.type).toBe('concept');
+    // 老的概念 / 实体一律当普通页面，进主题根，页头不写 type
+    expect(parsePage(disk.files.get('AI 记忆/情景记忆.md')!).meta.type).toBeUndefined();
+    expect(parsePage(disk.files.get('写作/OpenAI.md')!).meta.type).toBeUndefined();
+    expect(disk.files.has('待整理/孤儿概念.md')).toBe(true);
 
     // 原文：资料文件夹、主题根、同名加序号、未归类、缺失
     expect(books.find(b => b.id === 'b1')!.relPath).toBe('AI 记忆/论文/经典/MemGPT.pdf');
@@ -221,11 +222,10 @@ describe('migrateWikiLayout', () => {
 
     // 新布局索引：页面类型与归属都对
     const after = await indexOf(disk);
-    expect(after.byRel.get('AI 记忆/主题.md')?.type).toBe('question');
     expect(after.byRel.get('AI 记忆/记忆综述.md')).toMatchObject({ type: 'output', topic: 'AI 记忆' });
-    expect(after.byRel.get('AI 记忆/概念与实体/情景记忆.md')).toMatchObject({ type: 'concept', topic: 'AI 记忆' });
+    expect(after.byRel.get('AI 记忆/情景记忆.md')).toMatchObject({ type: 'output', topic: 'AI 记忆' });
     expect(after.byRel.get('AI 记忆/论文/经典/MemGPT 摘录.md')?.type).toBe('excerpt');
-    expect(after.byRel.get('待整理/概念与实体/孤儿概念.md')).toMatchObject({ type: 'concept', topic: null });
+    expect(after.byRel.get('待整理/孤儿概念.md')).toMatchObject({ type: 'output', topic: null });
   });
 
   it('二次运行幂等：什么都不再挪', async () => {
@@ -278,7 +278,7 @@ describe('migrateWikiLayout', () => {
     second.ports.saveJournal(first.journal());
     await migrateWikiLayout(second.ports, { index: await indexOf(disk), uiLanguage: 'zh' });
     expect(second.isDone()).toBe(true);
-    expect(disk.files.has('AI 记忆/概念与实体/情景记忆.md')).toBe(true);
+    expect(disk.files.has('AI 记忆/情景记忆.md')).toBe(true);
     expect(disk.files.has('concepts/情景记忆.md')).toBe(false);
     expect(second.rekeyed.flat()).toContainEqual({ from: 'questions/AI 记忆.md', to: 'AI 记忆/主题.md' });
     expect(books.find(b => b.id === 'b1')!.relPath).toBe('AI 记忆/论文/经典/MemGPT.pdf');

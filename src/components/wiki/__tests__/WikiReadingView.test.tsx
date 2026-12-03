@@ -197,17 +197,14 @@ describe('WikiReadingView', () => {
     expect(state.mapIndex.mock.lastCall?.[0]).toBe(state.index);
   });
 
-  it('问题页：页头出标题/创建时间/合并自，不显示学习状态，侧栏保留相关概念', () => {
-    const { onOpenPage } = open('questions/利率如何影响估值.md');
+  it('问题页：页头出标题/创建时间/合并自，不显示学习状态，侧栏不再列相关概念', () => {
+    open('questions/利率如何影响估值.md');
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('利率如何影响估值');
     expect(screen.getByText('8月3日创建')).toBeTruthy();
     expect(screen.getByText(/合并自/)).toBeTruthy();
     expect(screen.queryByText('研究中')).not.toBeInTheDocument();
-    expect(screen.getByText('相关概念')).toBeTruthy();
+    expect(screen.queryByText('相关概念')).toBeNull();
     expect(screen.getByText('局部关系图')).toBeTruthy();
-    // 同名的还有正文里那条链接，这里点右栏的 chip
-    fireEvent.click(screen.getAllByTitle('concepts/折现率.md').find(el => el.tagName === 'BUTTON')!);
-    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
   });
 
   it('页头不再映出正文第一段：问题页与主题页的页头都没有摘要，正文照常渲染', async () => {
@@ -531,7 +528,7 @@ describe('WikiReadingView', () => {
       expect(review.getReviewRow).not.toHaveBeenCalled();
     });
 
-    it('概念页用户写过、外部改了正文：同样出提示条与批注', async () => {
+    it('普通页面用户写过、外部改了正文：同样出提示条与批注', async () => {
       const rel = 'concepts/折现率.md';
       await openWithRow({ rel, reviewSnapshot: '---\ncreated_at: 2026-06-06\n---\n\n旧的概念正文。\n', reviewedAt: 1, editedByUser: true }, rel, FILES[rel]);
       expect(await screen.findByText('有 AI 改动待确认')).toBeTruthy();
@@ -540,7 +537,7 @@ describe('WikiReadingView', () => {
   });
 
   describe('被输出引用', () => {
-    /** 概念页被 N 篇输出正文链到：索引现建一份，别的用例不受影响 */
+    /** 一页被 N 篇输出正文链到：索引现建一份，别的用例不受影响 */
     const withOutputs = async (count: number) => {
       const files: Record<string, string> = { ...FILES };
       for (let i = 1; i <= count; i++) {
@@ -549,7 +546,7 @@ describe('WikiReadingView', () => {
       state.index = await buildWikiIndex(memoryPorts(files));
     };
 
-    it('概念页页头写「被页面引用」（不报篇数），展开能看到篇名并跳过去', async () => {
+    it('页头写「被页面引用」（不报篇数），展开能看到篇名并跳过去', async () => {
       await withOutputs(2);
       const rel = 'concepts/折现率.md';
       const onOpenPage = vi.fn();
@@ -559,7 +556,7 @@ describe('WikiReadingView', () => {
       expect(onOpenPage).toHaveBeenCalledWith('输出/文章1.md');
     });
 
-    it('没有输出引用的概念页：整行不出', () => {
+    it('没有输出引用的页：整行不出', () => {
       open('concepts/折现率.md');
       expect(screen.queryByText(/篇主题页引用/)).toBeNull();
     });
@@ -582,60 +579,6 @@ describe('WikiReadingView', () => {
       const rel = 'questions/利率如何影响估值.md';
       render(<Harness rel={rel} content={FILES[rel]} onOpenPage={vi.fn()} />);
       expect(screen.getByText('被页面引用')).toBeTruthy();
-    });
-  });
-
-  describe('共享页（独立打开的概念 / 实体页）', () => {
-    function SharedHarness({ rel, onFlush }: { rel: string; onFlush?: () => Promise<boolean> }) {
-      const review = usePageReview(rel, FILES[rel], state.index.byRel.get(rel)?.type);
-      return (
-        <WikiReadingView
-          rel={rel}
-          content={FILES[rel]}
-          onOpenPage={vi.fn()}
-          onOpenBook={vi.fn()}
-          onFlush={onFlush}
-          review={review}
-          editor={<div data-testid="live-editor" />}
-        />
-      );
-    }
-
-    it('概念页顶部出共享横幅：在用的主题 chip（不报人数）；默认只读，点「编辑」才挂编辑器，「完成」先存再退出', async () => {
-      const onFlush = vi.fn(async () => true);
-      render(<SharedHarness rel="concepts/折现率.md" onFlush={onFlush} />);
-      const banner = screen.getByRole('group', { name: '共享页' });
-      expect(banner).toHaveTextContent('目前只有这个主题在用：');
-      expect(within(banner).getByRole('button', { name: '利率如何影响估值' })).toBeInTheDocument();
-      expect(screen.queryByTestId('live-editor')).toBeNull();
-
-      fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
-      expect(banner).toHaveAttribute('data-editing', 'true');
-      expect(banner).toHaveTextContent('正在编辑 · 目前只有这个主题在用：');
-      expect(screen.getByTestId('live-editor')).toBeTruthy();
-
-      fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
-      await waitFor(() => expect(screen.queryByTestId('live-editor')).toBeNull());
-      expect(onFlush).toHaveBeenCalledOnce();
-      expect(toast).toHaveBeenCalledWith('已保存');
-    });
-
-    it('多个主题在用时「完成」写「已保存，N 个主题里看到的都是新版本」', async () => {
-      state.index = await buildWikiIndex(memoryPorts({ ...FILES, 'questions/另一个主题.md': '---\nstatus: 未解答\n---\n\n也提到 [[折现率]]。\n' }));
-      render(<SharedHarness rel="concepts/折现率.md" onFlush={vi.fn(async () => true)} />);
-      const banner = screen.getByRole('group', { name: '共享页' });
-      fireEvent.click(within(banner).getByRole('button', { name: '编辑' }));
-      fireEvent.click(within(banner).getByRole('button', { name: '完成' }));
-      await waitFor(() => expect(toast).toHaveBeenCalledWith('已保存，2 个主题里看到的都是新版本'));
-    });
-
-    it('没有主题在用的实体页写「还没有主题在用」；摘录页不出横幅', () => {
-      const view = render(<SharedHarness rel="entities/利率与估值.md" />);
-      expect(screen.getByRole('group', { name: '共享页' })).toHaveTextContent('还没有主题在用');
-      view.unmount();
-      render(<SharedHarness rel="excerpts/某本书.md" />);
-      expect(screen.queryByRole('group', { name: '共享页' })).toBeNull();
-      expect(screen.getByTestId('live-editor')).toBeTruthy();
     });
   });
 

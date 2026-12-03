@@ -35,8 +35,8 @@ const looseBook = makeBook('b2', '第二本资料', 2);
 const otherBook = makeBook('b3', '别处的书', 3);
 const topic = page('questions/当前主题.md', 'question', '当前主题', { bookIds: ['b1'], mtimeMs: 10 });
 const other = page('questions/另一个主题.md', 'question', '另一个主题', { bookIds: ['b3'], mtimeMs: 9 });
-const concept = page('concepts/锚定效应.md', 'concept', '锚定效应', { mtimeMs: 5 });
-const entity = page('entities/卡尼曼.md', 'entity', '卡尼曼', { mtimeMs: 6 });
+const concept = page('当前主题/锚定效应.md', 'output', '锚定效应', { topic: '当前主题', mtimeMs: 5 });
+const entity = page('卡尼曼.md', 'output', '卡尼曼', { mtimeMs: 6 });
 const output = page('输出/当前总结.md', 'output', '当前总结', {
   topic: '当前主题', outLinks: [topic.rel, concept.rel], mtimeMs: 40,
 });
@@ -55,11 +55,11 @@ beforeEach(() => {
 
 describe('引用候选', () => {
   it('路径和标题索引只产生一个候选，同名不同页仍可区分', () => {
-    const sameName = { ...concept, rel: 'entities/锚定效应.md', type: 'entity' as const };
+    const sameName = { ...concept, rel: '另一个主题/锚定效应.md' };
     expect(matchPages([concept, concept, sameName, sameName], '锚定')).toEqual([concept, sameName]);
   });
 
-  it('没打字：先本主题（收录的书、本主题总结、总结里引用的概念），再最近', () => {
+  it('没打字：先本主题（收录的书、本主题的页面），再最近', () => {
     const groups = referenceGroups({ index, books, currentRel: output.rel, topicRel: topic.rel, query: '' });
     expect(labels(groups)).toEqual(['本主题 · 当前主题', '最近']);
     // 书按最近阅读（50）排，页面按修改时间；当前页（总结自己）不进
@@ -69,15 +69,15 @@ describe('引用候选', () => {
   });
 
   it('本主题最多 6 条、最近最多 4 条', () => {
-    const many = Array.from({ length: 9 }, (_, i) => page(`concepts/概念${i}.md`, 'concept', `概念${i}`, { mtimeMs: 100 + i }));
+    const many = Array.from({ length: 9 }, (_, i) => page(`当前主题/页面${i}.md`, 'output', `页面${i}`, { topic: '当前主题', mtimeMs: 100 + i }));
     const bigOutput = { ...output, outLinks: [topic.rel, ...many.map(item => item.rel)] };
-    const extra = Array.from({ length: 6 }, (_, i) => page(`entities/实体${i}.md`, 'entity', `实体${i}`, { mtimeMs: 200 + i }));
+    const extra = Array.from({ length: 6 }, (_, i) => page(`散页${i}.md`, 'output', `散页${i}`, { mtimeMs: 200 + i }));
     const big = makeIndex([topic, bigOutput, ...many, ...extra]);
     const groups = referenceGroups({ index: big, books, topicRel: topic.rel, query: '' });
     expect(groups[0].items).toHaveLength(6);
-    expect(groups[0].items[0].target).toBe('concepts/概念8.md');
+    expect(groups[0].items[0].target).toBe('当前主题/页面8.md');
     expect(groups[1].items).toHaveLength(4);
-    expect(groups[1].items[0].target).toBe('entities/实体5.md');
+    expect(groups[1].items[0].target).toBe('散页5.md');
   });
 
   it('没有本主题时只出最近', () => {
@@ -87,28 +87,29 @@ describe('引用候选', () => {
     expect(targets(groups)).not.toContain(concept.rel);
   });
 
-  it('从当前页推本主题：主题页是自己，主题总结取挂的主题，其他推不出', () => {
+  it('从当前页推本主题：主题页是自己，页面取挂的主题，没挂主题的推不出', () => {
     expect(inferTopicRel(index, topic.rel)).toBe(topic.rel);
     expect(inferTopicRel(index, output.rel)).toBe(topic.rel);
-    expect(inferTopicRel(index, concept.rel)).toBeUndefined();
+    expect(inferTopicRel(index, concept.rel)).toBe(topic.rel);
+    expect(inferTopicRel(index, entity.rel)).toBeUndefined();
     expect(inferTopicRel(index, undefined)).toBeUndefined();
   });
 
-  it('打字后按 原文 → 页面 → 概念 → 实体 → 主题 分组，前缀命中在前，每组 ≤5，空组不出，摘录与当前页不出', () => {
-    const concepts = Array.from({ length: 6 }, (_, i) => page(`concepts/心智概念${i}.md`, 'concept', `心智概念${i}`, { mtimeMs: 10 + i }));
+  it('打字后按 原文 → 页面 → 主题 分组，前缀命中在前，每组 ≤5，空组不出，摘录与当前页不出', () => {
+    const concepts = Array.from({ length: 6 }, (_, i) => page(`心智概念${i}.md`, 'output', `心智概念${i}`, { mtimeMs: 10 + i }));
     const pages = [
       ...concepts,
-      page('concepts/关于心智.md', 'concept', '关于心智', { mtimeMs: 999 }),
+      page('关于心智.md', 'output', '关于心智', { mtimeMs: 999 }),
       page('输出/心智总结.md', 'output', '心智总结'),
-      page('entities/心智实体.md', 'entity', '心智实体'),
+      page('心智实体.md', 'output', '心智实体'),
       page('questions/心智主题.md', 'question', '心智主题'),
       page('excerpts/心智摘录.md', 'excerpt', '心智摘录'),
     ];
     const mind = makeIndex(pages);
-    const groups = referenceGroups({ index: mind, books: [makeBook('m1', '心智之书', 1)], currentRel: 'entities/心智实体.md', query: '心智' });
-    expect(labels(groups)).toEqual(['原文', '页面', '概念', '主题']);
+    const groups = referenceGroups({ index: mind, books: [makeBook('m1', '心智之书', 1)], currentRel: '心智实体.md', query: '心智' });
+    expect(labels(groups)).toEqual(['原文', '页面', '主题']);
     expect(new Set(labels(groups)).size).toBe(groups.length);
-    const conceptGroup = groups.find(group => group.label === '概念')!;
+    const conceptGroup = groups.find(group => group.label === '页面')!;
     expect(conceptGroup.items.map(item => item.title)).toEqual(['心智概念5', '心智概念4', '心智概念3', '心智概念2', '心智概念1']);
     expect(targets(groups)).not.toContain('excerpts/心智摘录.md');
     const prefixLast = referenceGroups({ index: makeIndex([concepts[0], pages[6]]), books: [], query: '心智' });
@@ -124,8 +125,8 @@ describe('引用候选', () => {
     expect(detail('思考', 'book:b1')).toBe('原文 · 当前主题');
     expect(detail('第二本', 'book:b2')).toBe('原文');
     expect(detail('当前总结', output.rel)).toBe('页面 · 当前主题');
-    expect(detail('锚定', concept.rel)).toBe('概念');
-    expect(detail('卡尼曼', entity.rel)).toBe('实体');
+    expect(detail('锚定', concept.rel)).toBe('页面 · 当前主题');
+    expect(detail('卡尼曼', entity.rel)).toBe('页面');
     expect(detail('另一个', other.rel)).toBe('主题');
   });
 });
@@ -163,7 +164,7 @@ describe('编辑器引用菜单', () => {
     expect(document.querySelector('[data-slot="dropdown-menu-sub-content"]')).toBeNull();
   });
 
-  it('鼠标选概念：保留光标，插入 raw，撤销重做成对', async () => {
+  it('鼠标选页面：保留光标，插入 raw，撤销重做成对', async () => {
     const { editor } = await setup();
     await act(async () => { editor.commands.insertContent('锚定'); });
     expect(item(concept.title).querySelector('mark')).not.toBeNull();

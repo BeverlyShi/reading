@@ -102,7 +102,7 @@ const OUTLINE_OPEN_KEY = 'wiki.topicOutlineOpen';
 
 /** 标签名前的类型小图标：主题里开着的页按类型取（问题页不会成标签，跟总结同一个方块） */
 const TAB_MARK: Record<WikiPageType, TabMark> = {
-  output: 'summary', question: 'summary', concept: 'concept', entity: 'entity', excerpt: 'excerpt',
+  output: 'summary', question: 'summary', excerpt: 'excerpt',
 };
 function readOutlineOpen(): boolean {
   try { return localStorage.getItem(OUTLINE_OPEN_KEY) !== 'false'; } catch { return true; }
@@ -114,7 +114,7 @@ function writeOutlineOpen(open: boolean) {
 function expandThemeScope(graph: ReturnType<typeof useRelationMap>['graph'], seedIds: Iterable<string>): Set<string> {
   const seeds = new Set(seedIds);
   const result = new Set(seeds);
-  const allowed = new Set(['excerpt', 'concept', 'entity', 'book']);
+  const allowed = new Set(['excerpt', 'book']);
   for (const edge of graph.edges) {
     if (seeds.has(edge.source)) {
       const node = graph.nodes.find(candidate => candidate.id === edge.target);
@@ -514,7 +514,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       if (linked) scope.add(`page:${linked.rel}`);
     }
     for (const bookId of page.bookIds ?? []) scope.add(`book:${bookId}`);
-    // Extend the explicit theme links by one graph edge to include their concepts/entities.
+    // 明确的主题连线再往外扩一条边，带上它们的摘录与原文
     return expandThemeScope(map.graph, scope);
   }, [index, map.graph.edges, names, page]);
   const [expanded, setExpanded] = useState(false);
@@ -1019,14 +1019,11 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                           page={index.byRel.get(tab.rel)}
                           index={index}
                           names={names}
-                          active={tab.id === pane.activeId}
                           readOnly={tab.readOnly}
                           onFocusIn={focusIn}
                           onOpenBook={openBook}
                           onOpenPeek={(target, opts) => openFrom(tab.id, pane.id, target, opts)}
                           onOpenOriginal={id => tabs.openPeek(bookTabRel(id))}
-                          onOpenTopic={rel => (rel === page.rel ? workspace.openNote() : onOpenPage(rel))}
-                          onOpenMaterial={id => tabs.openPeek(bookTabRel(id))}
                           locate={locate}
                           onLocated={clearAnchor}
                           startEditing={!!tab.startEditing}
@@ -1063,10 +1060,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
         tier={split ? 'text' : 'full'}
         page={focusedPage}
         isMain={focusedPage.rel === page.rel}
-        index={index}
-        names={names}
         aside={aside}
-        onOpenPage={tabs.openPeek}
         onGraphContainer={setMapContainer}
         onResetMap={() => setHomeRequest(value => value + 1)}
         revealGraph={revealGraph}

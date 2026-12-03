@@ -1,11 +1,11 @@
 /**
- * WikiDocCard.test.tsx — 文档卡片：卡片头（标题 / chip）、概念实体页的共享横幅三种人数文案、
- * 编辑态切换与只读控制、页尾「出现在这些资料里」、文档页「来自主题」chip（正文链接 / 页头 relations.parent 都算）。
+ * WikiDocCard.test.tsx — 文档卡片：卡片头（标题 / chip）、只读控制、打开即编辑的意图、
+ * 文档页「来自主题」chip（页头 topic / relations.parent 都算）、标题改名、目录。
  *
- * 索引用真的 buildWikiIndex（共享人数走真实口径），文档读写与编辑器打桩：编辑器只报自己是不是只读。
+ * 索引用真的 buildWikiIndex，文档读写与编辑器打桩：编辑器只报自己是不是只读。
  */
 import { StrictMode, useState } from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { buildWikiIndex, type WikiIndex } from '@/services/wiki/wikiIndex';
@@ -49,14 +49,10 @@ vi.mock('../WikiEditor', () => ({
 
 const files: Record<string, string> = {
   'questions/研究甲.md': '---\nstatus: 部分回答\nbook_ids: [b1]\n---\n\n',
-  'questions/研究乙.md': '---\nstatus: 未解答\nbook_ids: [b1]\n---\n\n[[共享概念]] [[某个人]]',
-  'questions/研究丙是一个名字很长很长的主题.md': '---\nstatus: 未解答\n---\n\n[[独享概念]]',
+  'questions/研究乙.md': '---\nstatus: 未解答\nbook_ids: [b1]\n---\n\n',
+  'questions/研究丙是一个名字很长很长的主题.md': '---\nstatus: 未解答\n---\n\n',
   'excerpts/来源.md': '---\nbook_id: b1\n---\n\n划下的一段',
-  '输出/读书笔记.md': '[[book:b1]]\n\n[[共享概念]] [[某个人]]',
-  'concepts/共享概念.md': '---\nrelations:\n  parent: [研究甲]\n---\n\n正文',
-  'concepts/独享概念.md': '正文',
-  'concepts/无人概念.md': '正文',
-  'entities/某个人.md': '---\nrelations:\n  parent: [研究甲]\n---\n\n正文',
+  '输出/读书笔记.md': '[[book:b1]]\n\n正文',
   '输出/稿子.md': '---\nrelations:\n  parent:\n    - 研究甲\n---\n\n[[研究甲]]\n\n',
   '输出/页头稿.md': '---\nrelations:\n  parent:\n    - 研究乙\n---\n\n',
 };
@@ -81,104 +77,19 @@ function renderCard(rel: string, overrides: Partial<React.ComponentProps<typeof 
     names: buildNameIndex(index),
     onOpenPeek: vi.fn(),
     onOpenOriginal: vi.fn(),
-    onOpenTopic: vi.fn(),
-    onOpenMaterial: vi.fn(),
     ...overrides,
   };
   const view = render(<WikiDocCard {...props} />);
   return { props, view };
 }
 
-const banner = () => screen.getByRole('group', { name: '共享页' });
 const editor = () => screen.getByTestId('wiki-editor');
 
-describe('共享横幅', () => {
-  it('多个主题在用：「共享页 · 在用的主题：」+ 主题 chip（不报人数），点 chip 打开主题', () => {
-    const { props } = renderCard('concepts/共享概念.md');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('概念 · 共享概念');
-    expect(banner()).toHaveTextContent('共享页 · 在用的主题：研究甲研究乙编辑');
-    expect(banner()).not.toHaveTextContent(/\d/);
-    fireEvent.click(within(banner()).getByRole('button', { name: '研究乙' }));
-    expect(props.onOpenTopic).toHaveBeenCalledWith('questions/研究乙.md');
-  });
-
-  it('一个主题在用写「目前只有这个主题在用」，chip 最多 12 字；没有主题在用写「还没有主题在用」', () => {
-    const { view } = renderCard('concepts/独享概念.md');
-    expect(banner()).toHaveTextContent('目前只有这个主题在用：');
-    expect(within(banner()).getByRole('button', { name: '研究丙是一个名字很长很长…' })).toHaveAttribute('title', '研究丙是一个名字很长很长的主题');
-    view.unmount();
-
-    renderCard('concepts/无人概念.md');
-    expect(banner()).toHaveTextContent('还没有主题在用');
-    expect(within(banner()).getAllByRole('button').map(button => button.textContent)).toEqual(['编辑']);
-  });
-
-  it('默认只读；「编辑」进警示态、编辑器可写；「完成」先存再退出并提示', async () => {
-    renderCard('entities/某个人.md');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('实体 · 某个人');
-    expect(editor()).toHaveAttribute('data-readonly', 'true');
-
-    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    expect(banner()).toHaveAttribute('data-editing', 'true');
-    expect(banner()).toHaveTextContent('正在编辑共享页，改动会同步到这些主题：');
-    expect(editor()).toHaveAttribute('data-readonly', 'false');
-
-    await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
-    expect(state.doc.flush).toHaveBeenCalledOnce();
-    expect(state.toast).toHaveBeenCalledWith('已保存，2 个主题里看到的都是新版本');
-    expect(banner()).not.toHaveAttribute('data-editing');
-    expect(editor()).toHaveAttribute('data-readonly', 'true');
-  });
-
-  it('编辑态文案分一个主题、没有主题；「完成」只写「已保存」', async () => {
-    const { view } = renderCard('concepts/独享概念.md');
-    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    expect(banner()).toHaveTextContent('正在编辑 · 目前只有这个主题在用：');
-    await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
-    expect(state.toast).toHaveBeenCalledWith('已保存');
-    view.unmount();
-
-    renderCard('concepts/无人概念.md');
-    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    expect(banner()).toHaveTextContent('正在编辑 · 还没有主题在用这页');
-    await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
-    expect(state.toast).toHaveBeenLastCalledWith('已保存');
-  });
-
-  it('保存失败不退出编辑态；切到别的标签就回到只读', async () => {
-    state.doc.flush = vi.fn(async () => false);
-    const { props, view } = renderCard('concepts/共享概念.md');
-    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    await act(async () => { fireEvent.click(within(banner()).getByRole('button', { name: '完成' })); });
-    expect(state.toast.error).toHaveBeenCalled();
-    expect(editor()).toHaveAttribute('data-readonly', 'false');
-
-    view.rerender(<WikiDocCard {...props} active={false} />);
-    await waitFor(() => expect(editor()).toHaveAttribute('data-readonly', 'true'));
-    expect(state.doc.flush).toHaveBeenCalledTimes(2);
-  });
-
-  it('有待审查改动也不锁页：点了编辑照常开放编辑器', () => {
-    state.doc.review = { ...state.doc.review, state: 'dirty' };
-    renderCard('concepts/共享概念.md');
-    fireEvent.click(within(banner()).getByRole('button', { name: '编辑' }));
-    expect(editor()).toHaveAttribute('data-readonly', 'false');
-  });
-
-  it('页尾「出现在这些资料里」列出资料 chip，点了交给调用方', () => {
-    const { props } = renderCard('concepts/共享概念.md');
-    const backlinks = screen.getByRole('group', { name: '出现在这些资料里' });
-    fireEvent.click(within(backlinks).getByRole('button', { name: '第一本书' }));
-    expect(props.onOpenMaterial).toHaveBeenCalledWith('b1');
-  });
-});
-
 describe('卡片头', () => {
-  it('摘录页：标题带书名，chip 写「看原文」、不写文件路径；不出共享横幅；非只读时可写', () => {
+  it('摘录页：标题带书名，chip 写「看原文」、不写文件路径；非只读时可写', () => {
     const { props } = renderCard('excerpts/来源.md');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('摘录 · 第一本书');
     expect(screen.queryByText('excerpts/来源.md')).not.toBeInTheDocument();
-    expect(screen.queryByRole('group', { name: '共享页' })).not.toBeInTheDocument();
     expect(editor()).toHaveAttribute('data-readonly', 'false');
     fireEvent.click(screen.getByRole('button', { name: '看原文' }));
     expect(props.onOpenOriginal).toHaveBeenCalledWith('b1');
@@ -246,57 +157,13 @@ describe('卡片头', () => {
 });
 
 describe('打开即编辑（startEditing）', () => {
-  it('共享页带意图挂上就进编辑态并回调一次；意图擦掉后仍在编辑；换页回到只读', () => {
+  it('带意图挂上就回调一次、光标欠一次聚焦；页面还不在索引里时先不消费，进了索引再生效', () => {
     const onStartedEditing = vi.fn();
-    const { props, view } = renderCard('concepts/共享概念.md', { startEditing: true, onStartedEditing });
-    expect(banner()).toHaveAttribute('data-editing', 'true');
-    expect(editor()).toHaveAttribute('data-readonly', 'false');
-    expect(onStartedEditing).toHaveBeenCalledOnce();
-
-    view.rerender(<WikiDocCard {...props} startEditing={false} />);
-    expect(banner()).toHaveAttribute('data-editing', 'true');
-    expect(onStartedEditing).toHaveBeenCalledOnce();
-
-    view.rerender(<WikiDocCard {...props} rel="entities/某个人.md" page={index.byRel.get('entities/某个人.md')} startEditing={false} />);
-    expect(banner()).not.toHaveAttribute('data-editing');
-    expect(editor()).toHaveAttribute('data-readonly', 'true');
-  });
-
-  it('StrictMode 双调用下照样进编辑态，调用方擦掉意图后不再触发', () => {
-    const cleared = vi.fn();
-    function Host() {
-      const [intent, setIntent] = useState(true);
-      return (
-        <WikiDocCard
-          rel="concepts/共享概念.md"
-          page={index.byRel.get('concepts/共享概念.md')}
-          index={index}
-          names={buildNameIndex(index)}
-          onOpenPeek={vi.fn()}
-          onOpenTopic={vi.fn()}
-          onOpenMaterial={vi.fn()}
-          startEditing={intent}
-          onStartedEditing={() => { cleared(); setIntent(false); }}
-        />
-      );
-    }
-    render(<StrictMode><Host /></StrictMode>);
-    expect(banner()).toHaveAttribute('data-editing', 'true');
-    expect(editor()).toHaveAttribute('data-readonly', 'false');
-    const calls = cleared.mock.calls.length;
-    expect(calls).toBeGreaterThan(0);
-    fireEvent.click(within(banner()).getByRole('button', { name: '研究甲' }));
-    expect(cleared).toHaveBeenCalledTimes(calls);
-    expect(banner()).toHaveAttribute('data-editing', 'true');
-  });
-
-  it('页面还不在索引里时先不消费，进了索引再生效；非共享页只擦意图不进编辑态', () => {
-    const onStartedEditing = vi.fn();
-    const { props, view } = renderCard('concepts/共享概念.md', { page: undefined, startEditing: true, onStartedEditing });
+    const { props, view } = renderCard('输出/读书笔记.md', { page: undefined, startEditing: true, onStartedEditing });
     expect(onStartedEditing).not.toHaveBeenCalled();
-    view.rerender(<WikiDocCard {...props} page={index.byRel.get('concepts/共享概念.md')} />);
-    expect(banner()).toHaveAttribute('data-editing', 'true');
+    view.rerender(<WikiDocCard {...props} page={index.byRel.get('输出/读书笔记.md')} />);
     expect(onStartedEditing).toHaveBeenCalledOnce();
+    expect(editor()).toHaveAttribute('data-focus-end', 'true');
     view.unmount();
 
     const onSource = vi.fn();
@@ -304,15 +171,36 @@ describe('打开即编辑（startEditing）', () => {
     expect(onSource).toHaveBeenCalledOnce();
     expect(editor()).toHaveAttribute('data-readonly', 'true');
   });
+
+  it('StrictMode 双调用下照样消费意图，调用方擦掉意图后不再触发', () => {
+    const cleared = vi.fn();
+    function Host() {
+      const [intent, setIntent] = useState(true);
+      return (
+        <WikiDocCard
+          rel="输出/读书笔记.md"
+          page={index.byRel.get('输出/读书笔记.md')}
+          index={index}
+          names={buildNameIndex(index)}
+          onOpenPeek={vi.fn()}
+          startEditing={intent}
+          onStartedEditing={() => { cleared(); setIntent(false); }}
+        />
+      );
+    }
+    render(<StrictMode><Host /></StrictMode>);
+    expect(editor()).toHaveAttribute('data-readonly', 'false');
+    expect(cleared.mock.calls.length).toBeGreaterThan(0);
+  });
 });
 
 describe('打开即编辑的光标', () => {
-  it('消费意图时让可写编辑器聚焦到末尾，聚焦一次就清掉；平时打开不抢焦点', () => {
-    const { view, props } = renderCard('concepts/共享概念.md', { startEditing: true, onStartedEditing: vi.fn() });
+  it('消费意图时让可写编辑器聚焦到末尾，聚焦一次就清掉；换页不再聚焦', () => {
+    const { view, props } = renderCard('输出/读书笔记.md', { startEditing: true, onStartedEditing: vi.fn() });
     expect(editor()).toHaveAttribute('data-focus-end', 'true');
     fireEvent.click(screen.getByRole('button', { name: '已聚焦' }));
     expect(editor()).toHaveAttribute('data-focus-end', 'false');
-    view.rerender(<WikiDocCard {...props} startEditing={false} rel="entities/某个人.md" page={index.byRel.get('entities/某个人.md')} />);
+    view.rerender(<WikiDocCard {...props} startEditing={false} rel="输出/稿子.md" page={index.byRel.get('输出/稿子.md')} />);
     expect(editor()).toHaveAttribute('data-focus-end', 'false');
     view.unmount();
 
@@ -527,7 +415,7 @@ describe('总结的目录', () => {
   });
 
   it('其他类型的页面不出目录；不给 outline 的总结也不出', () => {
-    renderCard('concepts/共享概念.md', { outline: { open: true, onToggle: vi.fn() } });
+    renderCard('excerpts/来源.md', { outline: { open: true, onToggle: vi.fn() } });
     expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();
     renderCard('输出/页头稿.md');
     expect(screen.queryByRole('navigation', { name: '文档目录' })).not.toBeInTheDocument();

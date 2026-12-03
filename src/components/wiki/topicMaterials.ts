@@ -6,7 +6,7 @@
  *   · 文档 doc = 文字原文（epub / pdf / article）
  *   · 音视频 media = 转写类原文（transcript）
  *   · 照片集 photos = 照片集原文（photos）
- *   · 摘录 · 概念 · 实体 parts = 三类合一
+ *   · 摘录 parts = 摘录页
  * 每类按最近编辑倒序（原文取 bookRecent，页面取 mtime）。纯函数，不碰盘。
  */
 
@@ -47,9 +47,7 @@ function categoryOfNode(node: RelationMapNode, book: Book | undefined): TopicMat
   switch (node.type) {
     case 'book': return categoryOfBook(book ?? (node.bookFormat ? { format: node.bookFormat } : undefined));
     case 'output': return 'summary';
-    case 'excerpt':
-    case 'concept':
-    case 'entity': return 'parts';
+    case 'excerpt': return 'parts';
     default: return null;
   }
 }

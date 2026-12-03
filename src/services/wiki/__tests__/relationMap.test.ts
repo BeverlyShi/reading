@@ -125,15 +125,15 @@ describe('buildRelationMap', () => {
 
   it('输出引用数只算不同输出页的直接正文引用，不算页头、间接、自引和重复', async () => {
     const graph = await build({
-      'concepts/甲.md': page('', '[[乙]]'),
-      'concepts/乙.md': page(),
+      'excerpts/甲.md': page('', '[[乙]]'),
+      'excerpts/乙.md': page(),
       '输出/一.md': page('', '[[甲]] [[甲]] [[一]]'),
       '输出/二.md': page('', '[[甲]] [[一]]'),
       'questions/问题.md': page('', '[[甲]]'),
     });
     const count = (rel: string) => graph.nodes.find(node => node.id === id(rel))!.outputCitations;
-    expect(count('concepts/甲.md')).toBe(2);
-    expect(count('concepts/乙.md')).toBe(0);
+    expect(count('excerpts/甲.md')).toBe(2);
+    expect(count('excerpts/乙.md')).toBe(0);
     expect(count('输出/一.md')).toBe(1);
     expect(count('输出/二.md')).toBe(0);
   });

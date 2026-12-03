@@ -11,7 +11,7 @@ export const INK = { 900: '#262626', 700: '#525252', 500: '#737373', 400: '#A3A3
 
 /**
  * 节点分三档：一级原文（最大、永远带名字）；二级主题总结（自由的方块）/ 摘录（贴在原文旁的卫星）；
- * 三级概念 / 实体（空心小图形，默认不出名字）。
+ * 三级是其余（主题页）。
  */
 export type NodeTier = 1 | 2 | 3;
 export function nodeTier(type: RelationMapNodeType): NodeTier {
@@ -42,7 +42,7 @@ const MARK_WIDTH = 6;
 /**
  * 节点前的小类型标记（照原型「主题首页」地图：白色胶囊里一个小色点 + 名字），中心在 (0, 0)。
  * 原文按格式取类型色（与类型图标同一套：PDF 橙、网页紫、视频青、EPUB 蓝），照片集是一个小相框；
- * 总结实心小方块、摘录浅灰小点；概念空心圆、实体空心菱形（紫 / 青描边）；问题页是主题粉。
+ * 总结实心小方块、摘录浅灰小点；问题页是主题粉。
  * design-token-exception: 自绘 SVG 图形的颜色与描边，不是 lucide 图标
  */
 const BOOK_COLOR: Partial<Record<NonNullable<RelationMapNode['bookFormat']>, string>> = {
@@ -63,14 +63,10 @@ function NodeMark({ type, bookFormat, available = true, glyph }: {
   if (type === 'book') return <circle data-glyph={g} r={3} fill={off ? INK[300] : BOOK_COLOR[bookFormat ?? 'article'] ?? INK[900]} />;
   if (type === 'output') return <rect data-glyph={g} x={-3} y={-3} width={6} height={6} rx={1.5} fill={INK[500]} />;
   if (type === 'excerpt') return <circle data-glyph={g} r={2.5} fill={INK[400]} />;
-  // design-token-exception: 自绘 SVG 图形的颜色与描边
-  if (type === 'concept') return <circle data-glyph={g} r={2.75} fill="none" stroke="var(--type-article)" strokeWidth={1.25} />;
-  // design-token-exception: 自绘 SVG 图形的颜色与描边
-  if (type === 'entity') return <rect data-glyph={g} x={-2.5} y={-2.5} width={5} height={5} transform="rotate(45)" fill="none" stroke="var(--type-video)" strokeWidth={1.25} />;
   return <circle data-glyph={g} r={3} fill="var(--type-topic)" />;
 }
 
-const SWATCH_TYPE: Record<MapCategoryKey, RelationMapNodeType> = { book: 'book', summary: 'output', concept: 'concept', entity: 'entity', excerpt: 'excerpt', question: 'question' };
+const SWATCH_TYPE: Record<MapCategoryKey, RelationMapNodeType> = { book: 'book', summary: 'output', excerpt: 'excerpt', question: 'question' };
 
 /** 筛选 chip 前的小图形：与地图节点里的标记同形同色；关掉时整体褪成最浅灰 */
 export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; on: boolean }) {
@@ -81,7 +77,7 @@ export function MapCategorySwatch({ category, on }: { category: MapCategoryKey; 
   );
 }
 
-/** 图例只讲三档：原文（按格式着色）、照片集、总结 · 摘录、概念 · 实体 */
+/** 图例只讲三项：原文（按格式着色）、照片集、总结 · 摘录 */
 export function MapLegend({ className = '' }: { className?: string }) {
   const { t } = useTranslation('map');
   const item = (label: string, marks: { type: RelationMapNodeType; bookFormat?: RelationMapNode['bookFormat'] }[]) => (
@@ -274,7 +270,7 @@ export const GraphNodeGlyph = memo(function GraphNodeGlyph({ node, x, y, current
           <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
         ) : (
           <>
-            {/* 名字收起时（远一点的概念 / 实体）：一颗白色小圆点里放类型标记 ；design-token-exception: 自绘 SVG 图形的颜色与描边 */}
+            {/* 名字收起时：一颗白色小圆点里放类型标记 ；design-token-exception: 自绘 SVG 图形的颜色与描边 */}
             <circle r={6} fill={dark ? INK_CURRENT : 'var(--background)'} stroke={dark ? 'none' : ring} strokeWidth={1} vectorEffect="non-scaling-stroke" style={{ filter: 'drop-shadow(0 1px 2px rgb(0 0 0 / 0.06))' }} />
             <NodeMark type={node.type} bookFormat={node.bookFormat} available={node.available} glyph />
           </>

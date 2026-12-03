@@ -4,7 +4,7 @@ import {
   dropFrontmatterKey, legacyRelations, parsePage, setPageTopic, setQuestionBookIds,
   setQuestionStatus, splitFrontmatter,
 } from '../frontmatter';
-import { excerptPageContent, knowledgePageContent } from '@/services/topics/createKnowledge';
+import { excerptPageContent } from '@/services/topics/pageFiles';
 import { outputFileContent } from '@/services/topics/createOutput';
 import { questionTemplate } from '@/services/topics/createTopic';
 
@@ -261,10 +261,9 @@ describe('dropFrontmatterKey', () => {
 });
 
 describe('新建模板不再写 relations', () => {
-  it('主题、摘录、概念、总结四份模板', () => {
+  it('主题、摘录、总结三份模板', () => {
     expect(questionTemplate('未解答')).not.toContain('relations');
     expect(excerptPageContent('bk-1', new Date(2026, 8, 21))).toBe('---\ncreated_at: 2026-09-21\nbook_id: bk-1\n---\n\n');
-    expect(knowledgePageContent('Harness 主题', [], new Date(2026, 8, 21))).toBe('---\ncreated_at: 2026-09-21\ntopic: Harness 主题\n---\n\n');
     expect(outputFileContent('Harness')).toBe('---\ntopic: Harness\n---\n\n');
     expect(parsePage(outputFileContent('Harness')).meta.topic).toBe('Harness');
   });

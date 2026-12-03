@@ -18,7 +18,7 @@
  */
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FilePlus, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, Lightbulb, LoaderCircle, PanelLeftClose, Plus, RefreshCw, Search, User, X } from '@/components/ui/icons';
+import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FilePlus, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, LoaderCircle, PanelLeftClose, Plus, RefreshCw, Search, X } from '@/components/ui/icons';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -235,9 +235,7 @@ function NodeIcon({ node, dropping = false, wikiRoot }: { node: TopicTreeNode; d
   }
   const meta = TYPE_META[node.pageType];
   const color = meta.dot.replace('bg-', 'text-');
-  // 概念、实体和总结混在一起放，靠图标认
-  const Icon = node.pageType === 'concept' ? Lightbulb : node.pageType === 'entity' ? User : FileText;
-  return <Icon aria-hidden="true" className={cn('size-3.5 shrink-0', node.pageType === 'output' ? 'text-muted-foreground' : color)} />;
+  return <FileText aria-hidden="true" className={cn('size-3.5 shrink-0', node.pageType === 'output' ? 'text-muted-foreground' : color)} />;
 }
 
 export interface TopicFileTreeProps {

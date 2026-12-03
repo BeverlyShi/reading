@@ -1,7 +1,7 @@
 /**
  * deleteTopic — 在主题工作区里删除主题（口径同首页卡片菜单）。
  *
- * 删主题文件 + 归属它的总结、概念、实体（exclusiveTopicOutputs），再删掉「主题介绍.md」里它那一行。
+ * 删主题文件 + 归属它的总结（exclusiveTopicOutputs），再删掉「主题介绍.md」里它那一行。
  * 删之前把原文读下来，读全了才给撤销；读不全照样删，只是不给撤销。固定列表、刷新树与索引留给调用方。
  *
  * 主题即文件夹布局：删 = 删整个主题文件夹。文件夹里的原文**先挪到 `待整理/`**（连同旁边的摘录页，经 relocate），
@@ -81,7 +81,7 @@ export async function restorePageBackup(root: string, rel: string, text: string)
   await markUserEdit(root, rel, text).catch(() => { /* 归属记不上不影响恢复 */ });
 }
 
-/** 删掉主题与归属它的总结 / 概念 / 实体；backups 是可用于撤销的原文，读不全时为 null（不给撤销） */
+/** 删掉主题与归属它的总结；backups 是可用于撤销的原文，读不全时为 null（不给撤销） */
 export async function deleteTopicFiles(
   root: string,
   index: WikiIndex,

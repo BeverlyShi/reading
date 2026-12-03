@@ -186,7 +186,7 @@ function rewriteYamlInline(raw: string, matches: (inner: string) => boolean, new
 }
 
 /**
- * 页头里指向目标的名字换掉：顶格的 `topic:`（总结 / 概念 / 实体属于哪个主题），以及迁移前老页头
+ * 页头里指向目标的名字换掉：顶格的 `topic:`（总结属于哪个主题），以及迁移前老页头
  * relations 各字段里的值（迁移跑完之前改名也不能把它们留成旧名）。只动值本身，页头其余内容逐字节保留。
  * 顶层判定口径照 frontmatter 解析器：顶格的 `relations:` 下面缩进的子键才算。
  */

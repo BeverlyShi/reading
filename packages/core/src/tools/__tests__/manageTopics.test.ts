@@ -42,7 +42,7 @@ const pages = [
   wikiPage({ rel: '输出/agent - verification.md', type: 'output', topic: 'Agent 评测' }),
   wikiPage({ rel: 'sources/Writing effective tools.md', type: 'source', bookId: 'b3f2a1cafe' }),
   // 概念属于主题（页头 parent），正文引用了这份原文：挪原文时它不跟着走
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'output', bookIds: ['b3f2a1cafe'], topic: 'Harness' }),
 ];
 
 /** 写工具的依赖：app 独有的那几件全部在场（缺了就是接线出错，另有一条用例盯） */

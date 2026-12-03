@@ -330,10 +330,8 @@ describe('pageReviewState 两态', () => {
 });
 
 describe('审查范围与汇总', () => {
-  it('question / concept / entity / output 参与审查，摘录不审', () => {
+  it('question / output 参与审查，摘录不审', () => {
     expect(isReviewable('question')).toBe(true);
-    expect(isReviewable('concept')).toBe(true);
-    expect(isReviewable('entity')).toBe(true);
     expect(isReviewable('output')).toBe(true);
     expect(isReviewable('excerpt')).toBe(false);
   });
@@ -350,11 +348,11 @@ describe('审查范围与汇总', () => {
     ]);
     const pages = [
       { rel: 'questions/a.md', type: 'question' as const, content: '新' },
-      { rel: 'concepts/b.md', type: 'concept' as const, content: '同' },
-      { rel: 'entities/c.md', type: 'entity' as const, content: '库里没有这一行' },
+      { rel: 'concepts/b.md', type: 'output' as const, content: '同' },
+      { rel: 'entities/c.md', type: 'output' as const, content: '库里没有这一行' },
       { rel: 'excerpts/s.md', type: 'excerpt' as const, content: '新' },
       { rel: 'outputs/o.md', type: 'output' as const, content: '新' },
-      { rel: 'concepts/ai.md', type: 'concept' as const, content: '新' },
+      { rel: 'concepts/ai.md', type: 'output' as const, content: '新' },
     ];
 
     expect([...collectReviewStates(pages, rows)]).toEqual([

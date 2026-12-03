@@ -172,7 +172,7 @@ const wikiDeps = {
   listWikiPages: vi.fn().mockResolvedValue([
     {
       rel: 'concepts/工具描述即提示词.md',
-      type: 'concept' as const,
+      type: 'output' as const,
       title: '工具描述即提示词',
       bookIds: ['b1'],
       updatedAt: 1700000000000,
@@ -216,7 +216,7 @@ const mapDeps = {
     nodes: [
       {
         id: 'page:concepts/工具描述即提示词.md',
-        type: 'concept',
+        type: 'output',
         title: '工具描述即提示词',
         available: true,
       },
@@ -321,12 +321,12 @@ describe('browse_topics map · 验收修复', () => {
 });
 
 describe('browse_topics · 重名候选', () => {
-  /** 两张同名总结页挂在不同原文上，外加一张名字含着它的概念页 */
+  /** 两张同名总结页挂在不同原文上，外加一张名字含着它的普通页面 */
   const twinPages = {
     listWikiPages: vi.fn().mockResolvedValue([
       { rel: 'sources/a.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b1' },
       { rel: 'sources/b.md', type: 'source' as const, title: 'The Busy Brain Cure', bookId: 'b2' },
-      { rel: 'concepts/c.md', type: 'concept' as const, title: 'The Busy Brain Cure 2' },
+      { rel: 'concepts/c.md', type: 'output' as const, title: 'The Busy Brain Cure 2' },
     ]),
     readWikiPage: vi.fn().mockResolvedValue('---\nbook_id: b2\n---\n\n第二张总结页。'),
     listBooks: vi.fn().mockResolvedValue([

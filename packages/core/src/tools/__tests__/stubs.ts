@@ -63,20 +63,20 @@ export function feedItemSource(items: readonly McpFeedItem[]): (query: McpFeedIt
 /**
  * 一张 wiki 页面的索引行；标题默认取 rel 的文件名。
  * 由 app 侧算好的派生字段不传就按**只有页头那一半**兜底：主题的资料取 book_ids；
- * 总结 / 概念 / 实体的归属（topicNames）传 topic 时由它补成单元素数组；要测正文 `[[book:]]` 引用那一半就显式传。
+ * 总结的归属（topicNames）传 topic 时由它补成单元素数组；要测正文 `[[book:]]` 引用那一半就显式传。
  */
 export function wikiPage(patch: Partial<McpWikiPage> & { rel: string; topic?: string }): McpWikiPage {
   const { topic, ...rest } = patch;
   const page: McpWikiPage = {
-    type: 'concept',
+    type: 'output',
     title: (patch.rel.split('/').pop() ?? '').replace(/\.md$/i, ''),
     ...rest,
   };
   return {
     ...page,
     ...(page.type === 'question' ? { materialBookIds: page.materialBookIds ?? page.bookIds ?? [] } : {}),
-    // 总结 / 概念 / 实体属于哪个主题看页头 topic（同 app 侧 pageTopicRels）
-    ...(page.type === 'output' || page.type === 'concept' || page.type === 'entity'
+    // 总结属于哪个主题看页头 topic（同 app 侧 pageTopicRels）
+    ...(page.type === 'output'
       ? { topicNames: page.topicNames ?? (topic ? [topic] : []) }
       : {}),
   };

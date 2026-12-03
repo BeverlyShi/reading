@@ -1,5 +1,5 @@
 /**
- * ReadOnlySelectionBar — 只读页面（右栏打开的概念 / 实体、只读标签）里划选后浮出的「引用 · 复制」
+ * ReadOnlySelectionBar — 只读页面（只读标签等）里划选后浮出的「引用 · 复制」
  *
  * 可编辑的编辑器用 Tiptap 的 BubbleMenu（EditorBubbleMenu），它只在编辑器有焦点时出——只读视图
  * 拿不到焦点，所以另写这一条：在正文上松开鼠标 / 键盘选完后，DOM 选区落在这只编辑器里就浮在选区上方，

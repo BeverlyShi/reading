@@ -338,7 +338,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const articleProps = {
       ref: articleRef,
       onCopy: handleCopy,
-      // 正文排版与总结 / 概念页同一套（WikiEditor 的 prose-sm + wiki-lists + wiki-headings，链接 --link 蓝）：
+      // 正文排版与页面同一套（WikiEditor 的 prose-sm + wiki-lists + wiki-headings，链接 --link 蓝）：
       // 原文打开就是一张页面，不再有电子书式的字体 / 字号 / 底色设置。
       // contain:paint —— WebKit 画多行选区时会把行间的空隙铺到最近的绘制根整宽，
       // 不加这一条，选区高亮会一路铺到阅读区左右边缘（跳转高亮的 outline 只溢出 4px，裁不到）

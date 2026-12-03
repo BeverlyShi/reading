@@ -412,7 +412,8 @@ describe('wiki 文件（信息速递）', () => {
     await mkdir(path.join(root, 'assets'));
     expect((await deps.listResearchTopics()).sort()).toEqual(['AI 安全', 'AI 记忆', '美债']);
     const summaries = (await deps.listTopicSummaries()).filter(s => s.topics[0] === 'AI 记忆');
-    expect(summaries.map(s => s.title).sort()).toEqual(['挪进来的总结', '细读', '综述']);
+    // 概念页 / 实体页已取消：页头还写着 type: concept / entity 的老页也按总结算
+    expect(summaries.map(s => s.title).sort()).toEqual(['OpenAI', '工作记忆', '情景记忆', '挪进来的总结', '细读', '综述']);
     db.close();
   });
 
