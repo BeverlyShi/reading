@@ -74,8 +74,6 @@ const NODE_TYPE_EN: Record<McpWikiPageType | 'book', string> = {
   question: 'Topic',
   source: 'Page',
   excerpt: 'Excerpt',
-  concept: 'Page',
-  entity: 'Page',
   output: 'Page',
 };
 
@@ -272,7 +270,7 @@ async function centerFacts(
   const rel = pageRel(node) ?? '';
   const page = (await deps.listWikiPages?.())?.find(item => item.rel === rel);
   let owner: string | undefined;
-  if (node.type === 'output' || node.type === 'concept' || node.type === 'entity') {
+  if (node.type === 'output') {
     owner = topicOwnerText(page?.topicNames ?? [], lang);
   } else if (node.type !== 'question') {
     owner = bookOwnerText(neighbors(new Set(['book']), isBook), lang);

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SEED_CLAUDE, SEED_CLAUDE_EN } from '@reading/core/wiki/seed';
-import { parsePage } from '../frontmatter';
-import { retiredClaudeMd, retiredPageText, retireKnowledgeFolders, type RetireKnowledgeFoldersPorts } from '../retireKnowledgeFolders';
+import { retiredClaudeMd, retireKnowledgeFolders, type RetireKnowledgeFoldersPorts } from '../retireKnowledgeFolders';
 
 function fakeDisk(files: Record<string, string>, dirs: string[]) {
   const disk = new Map(Object.entries(files));
@@ -28,7 +27,7 @@ function fakeDisk(files: Record<string, string>, dirs: string[]) {
 }
 
 describe('retireKnowledgeFolders', () => {
-  it('空的老文件夹删掉，有内容的留着；没写 type 的页补成概念，写了的不动', async () => {
+  it('空的老文件夹删掉，有内容的留着；里面的页一个字不动（概念页已取消，都按总结算）', async () => {
     const { disk, folders, commits, ports } = fakeDisk({
       '甲/主题.md': '',
       '乙/主题.md': '',
@@ -42,7 +41,7 @@ describe('retireKnowledgeFolders', () => {
     expect(folders.has('甲/概念与实体')).toBe(false);
     expect(folders.has('待整理/概念与实体')).toBe(false);
     expect(folders.has('乙/概念与实体')).toBe(true);
-    expect(parsePage(disk.get('乙/概念与实体/没写类型.md')!).meta.type).toBe('concept');
+    expect(disk.get('乙/概念与实体/没写类型.md')).toBe('正文');
     expect(disk.get('乙/概念与实体/实体.md')).toBe('---\ntype: entity\n---\n正文');
     expect(disk.get('乙/概念与实体/概念.md')).toBe('---\ntype: concept\n---\n正文');
     expect(commits).toHaveLength(1);
@@ -62,10 +61,6 @@ describe('retireKnowledgeFolders', () => {
     expect(folders.has('甲/论文/概念与实体')).toBe(true);
     expect(commits).toHaveLength(0);
   });
-
-  it('原文快照不是页面，不补类型', () => {
-    expect(retiredPageText('---\ntype: source\n---\n')).toBeNull();
-  });
 });
 
 describe('retiredClaudeMd', () => {
@@ -75,6 +70,9 @@ describe('retiredClaudeMd', () => {
     expect(next).toContain('# 我改过的标题');
     expect(next).toContain('概念页写分歧。');
     expect(next).not.toContain('概念与实体/');
+    // 换成的「放在任意位置」那句接着被 withoutKnowledgeRules 换成「页面只有总结一种」
+    expect(next).not.toContain('type: concept');
+    expect(next).toContain('页面只有总结一种');
     expect(retiredClaudeMd(next)).toBeNull();
   });
 

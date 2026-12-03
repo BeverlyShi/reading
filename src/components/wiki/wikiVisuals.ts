@@ -34,24 +34,22 @@ export const REVIEW_DOT: Record<PageReviewState, string> = {
 /**
  * 非学习主题页的类型标识（学习主题页的身份由三态承担，不再另出类型点）。
  * 输出页是自己写出来的东西，不是收进来的素材：色点走品牌色、形状换成方块，
- * 与四类知识页一眼分得开（形状差异比第五种颜色可靠，色板也不必再扩）。
+ * 与主题、摘录一眼分得开（形状差异比第五种颜色可靠，色板也不必再扩）。
  * `tile` 是同一颜色的图标色块（12% 淡底 + 主色图标，品牌色按淡底 10%），工作台「最近」等处用；类名写全，Tailwind 才扫得到。
  */
 export const TYPE_META: Record<WikiPageType, { readonly label: string; dot: string; tile: string; square?: boolean }> = {
   question: { get label() { return i18n.t('page:types.question'); }, dot: 'bg-type-topic', tile: 'bg-type-topic/12 text-type-topic' },
   excerpt: { get label() { return i18n.t('page:types.excerpt'); }, dot: 'bg-type-epub', tile: 'bg-type-epub/12 text-type-epub' },
-  concept: { get label() { return i18n.t('page:types.concept'); }, dot: 'bg-type-article', tile: 'bg-type-article/12 text-type-article' },
-  entity: { get label() { return i18n.t('page:types.entity'); }, dot: 'bg-type-video', tile: 'bg-type-video/12 text-type-video' },
   output: { get label() { return i18n.t('page:types.output'); }, dot: 'bg-primary', tile: 'bg-primary/10 text-primary', square: true },
 };
 
-/** 类型色点的完整类名：四类知识页是圆点，输出页是方块。各屏的色点都从这里取 */
+/** 类型色点的完整类名：主题、摘录是圆点，输出页是方块。各屏的色点都从这里取 */
 export function typeDotClass(type: WikiPageType): string {
   const meta = TYPE_META[type];
   return `size-1.5 shrink-0 ${meta.dot} ${meta.square ? 'rounded-[1px]' : 'rounded-full'}`;
 }
 
-export type MapCategoryKey = 'book' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'question';
+export type MapCategoryKey = 'book' | 'summary' | 'excerpt' | 'question';
 
 const mapCategory = (key: MapCategoryKey, types: RelationMapNodeType[]) => ({
   key,
@@ -59,12 +57,10 @@ const mapCategory = (key: MapCategoryKey, types: RelationMapNodeType[]) => ({
   types,
 });
 
-/** 知识库地图里用户看到的六类：主题总结叫「总结」，其余一一对应。顺序即筛选 chip 的顺序；label 按当前界面语言取 */
+/** 知识库地图里用户看到的四类：主题总结叫「总结」，其余一一对应。顺序即筛选 chip 的顺序；label 按当前界面语言取 */
 export const MAP_CATEGORIES: { key: MapCategoryKey; readonly label: string; types: RelationMapNodeType[] }[] = [
   mapCategory('book', ['book']),
   mapCategory('summary', ['output']),
-  mapCategory('concept', ['concept']),
-  mapCategory('entity', ['entity']),
   mapCategory('excerpt', ['excerpt']),
   mapCategory('question', ['question']),
 ];

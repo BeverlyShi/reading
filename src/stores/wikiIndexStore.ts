@@ -48,7 +48,7 @@ interface WikiIndexStore {
   warnings: string[];
   /** rel → 被谁编辑过；对账完成前是空的（页面上就是不出头像） */
   attribution: WikiAttribution;
-  /** rel → 审查三态；只含 question/concept/entity 三类，算完之前是空的 */
+  /** rel → 审查三态；只含 question / output 两类，算完之前是空的 */
   reviewStates: Map<string, PageReviewState>;
   /**
    * 全量重建。`background`：已经建好的同一个根在后台对一遍盘（切回窗口那种），不亮 loading、

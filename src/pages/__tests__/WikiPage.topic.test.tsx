@@ -19,7 +19,7 @@ const state = vi.hoisted(() => {
     summary: '', outLinks: [], danglingLinks: [], linkNames: [], parseWarnings: [],
   };
   const index: WikiIndex = {
-    byRel: new Map(), byType: { question: [], excerpt: [], concept: [], entity: [], output: [] },
+    byRel: new Map(), byType: { question: [], excerpt: [], output: [] },
     backlinks: new Map(), bookIdToExcerpts: new Map(),
     warnings: [], readFailures: [],
   };
@@ -57,7 +57,6 @@ const state = vi.hoisted(() => {
       state.calls.push('renameOutput');
       return `输出/${title}.md`;
     }),
-    createKnowledgePage: vi.fn(async (_root: string, { name }: { name: string }) => `concepts/${name}.md`),
     deleteFile: vi.fn(async () => { state.calls.push('deleteFile'); }),
     discardWikiWrites: vi.fn(async () => { state.calls.push('discardWikiWrites'); }),
     resumeWikiWrites: vi.fn(() => { state.calls.push('resumeWikiWrites'); }),
@@ -103,13 +102,11 @@ vi.mock('@/services/topics/renameOutput', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/topics/renameOutput')>(),
   renameOutput: state.renameOutput,
 }));
-vi.mock('@/services/topics/createKnowledge', async () => ({
+vi.mock('@/services/topics/pageFiles', async () => ({
   ...(({ cleanPageTitle, isReservedPageName }) => ({ cleanPageTitle, isReservedPageName }))(
-    await vi.importActual<typeof import('@/services/topics/createKnowledge')>('@/services/topics/createKnowledge'),
+    await vi.importActual<typeof import('@/services/topics/pageFiles')>('@/services/topics/pageFiles'),
   ),
-  KNOWLEDGE_LABEL: { concept: '概念', entity: '实体' },
   treeFileTitles: () => [],
-  createKnowledgePage: state.createKnowledgePage,
 }));
 vi.mock('@/services/wiki/wikiService', () => ({ deleteFile: state.deleteFile }));
 vi.mock('@/components/wiki/useWikiAutoSave', () => ({ discardWikiWrites: state.discardWikiWrites, resumeWikiWrites: state.resumeWikiWrites }));
@@ -224,7 +221,6 @@ beforeEach(() => {
   state.migrateTopicNote.mockClear();
   state.doc.adoptSavedContent.mockClear();
   state.doc.review = {};
-  state.createKnowledgePage.mockClear();
   for (const fn of ['openPeek', 'openNote', 'closeTabs', 'closeRel', 'renameRel', 'toggleMap', 'toggleOutline'] as const) state.workspace[fn].mockReset();
   state.workspace.mapInline = false;
   localStorage.clear();
@@ -375,7 +371,7 @@ describe('WikiPage · 主题导入与导航竞态', () => {
     expect(state.onOpenBook).toHaveBeenCalledWith('book-1', { from: { topic: 'questions/主题.md' } });
   });
 
-  it('不是主题页（概念页）打开原文不记来处', async () => {
+  it('不是主题页打开原文不记来处', async () => {
     state.doc.flush = vi.fn(async () => true);
     render(<WikiPageView {...props({ rel: 'concepts/example.md' })} />);
 
@@ -549,7 +545,7 @@ describe('WikiPage · 文档改名', () => {
   });
 
   it('与其他类型页面同名（不分大小写）：toast.error 并返回 null，不 flush、不作废保存、不动盘', async () => {
-    seed(page(OUTPUT, 'output', '稿一'), page('concepts/Harness.md', 'concept', 'Harness'));
+    seed(page(OUTPUT, 'output', '稿一'), page('excerpts/Harness.md', 'excerpt', 'Harness'));
     render(<WikiPageView {...props()} />);
     expect(await renameFrom()(OUTPUT, 'harness', cardFlush)).toBeNull();
     expect(state.toast.error).toHaveBeenCalledWith('已有同名页面「Harness」，没有改名');

@@ -47,13 +47,17 @@ function fixture({ summaries = 0, docs = 0, media = 0, photos = 0, parts = 0 } =
   for (let i = 0; i < media; i++) books.push(book(`m${i}`, 'transcript', NOW - 5 * DAY));
   for (let i = 0; i < photos; i++) books.push(book(`p${i}`, 'photos', NOW - i * DAY));
   for (const b of books) members.push(node(`book:${b.id}`, 'book', { bookId: b.id, bookFormat: b.format, title: b.title }));
-  for (let i = 0; i < parts; i++) members.push(page(`concepts/概念${i}.md`, 'concept', NOW));
+  for (let i = 0; i < parts; i++) members.push(page(`excerpts/摘录${i}.md`, 'excerpt', NOW));
   const topic = node(`page:${TOPIC}`, 'question');
   const graph: RelationMap = {
     nodes: [topic, ...members],
-    edges: members.map(member => ({
+    // 摘录跟着原文进主题框：挂在第一份文档上
+    edges: members.map(member => (member.type === 'excerpt' ? {
+      id: `${member.id}->book:d0`, source: member.id, target: 'book:d0',
+      relations: [{ source: member.id, target: 'book:d0', kind: 'book' as const }],
+    } : {
       id: `${topic.id}->${member.id}`, source: topic.id, target: member.id,
-      relations: [{ source: topic.id, target: member.id, kind: 'includes' }],
+      relations: [{ source: topic.id, target: member.id, kind: 'includes' as const }],
     })),
   };
   return { graph, books };
@@ -94,26 +98,26 @@ describe('TopicHomeCards', () => {
     transcribe.errors = {};
   });
 
-  it('五类都有：卡片按 页面 → 文档 → 音视频 → 照片集 → 摘录 · 概念 · 实体 排，整行 / 半行各归各位', () => {
+  it('五类都有：卡片按 页面 → 文档 → 音视频 → 照片集 → 摘录 排，整行 / 半行各归各位', () => {
     renderCards({ summaries: 2, docs: 2, media: 1, photos: 1, parts: 1 });
-    expect(cards()).toEqual(['页面', '文档', '音视频', '照片集', '摘录 · 概念 · 实体']);
-    for (const name of ['照片集', '摘录 · 概念 · 实体']) expect(screen.getByRole('region', { name })).toHaveClass('col-span-full');
+    expect(cards()).toEqual(['页面', '文档', '音视频', '照片集', '摘录']);
+    for (const name of ['照片集', '摘录']) expect(screen.getByRole('region', { name })).toHaveClass('col-span-full');
     for (const name of ['页面', '文档', '音视频']) expect(screen.getByRole('region', { name })).not.toHaveClass('col-span-full');
   });
 
   it('条数上限：整行卡最多 8 条、半行卡最多 5 条', () => {
     renderCards({ summaries: 7, docs: 7, parts: 10 });
-    expect(within(screen.getByRole('region', { name: '摘录 · 概念 · 实体' })).getAllByRole('button', { name: /^概念\d/ })).toHaveLength(8);
+    expect(within(screen.getByRole('region', { name: '摘录' })).getAllByRole('button', { name: /^摘录\d/ })).toHaveLength(8);
     expect(within(screen.getByRole('region', { name: '页面' })).getAllByRole('button', { name: /^总结\d/ })).toHaveLength(5);
     expect(within(screen.getByRole('region', { name: '文档' })).getAllByRole('button', { name: /^书 d/ })).toHaveLength(5);
   });
 
-  it('空类不出卡；元信息写今天 / 昨天，摘录 · 概念 · 实体前面带类型', () => {
+  it('空类不出卡；元信息写今天 / 昨天，摘录前面带类型', () => {
     renderCards({ summaries: 1, docs: 1, parts: 1 });
-    expect(cards()).toEqual(['页面', '文档', '摘录 · 概念 · 实体']);
+    expect(cards()).toEqual(['页面', '文档', '摘录']);
     expect(within(screen.getByRole('region', { name: '页面' })).getByText('今天')).toBeInTheDocument();
     expect(within(screen.getByRole('region', { name: '文档' })).getByText('昨天')).toBeInTheDocument();
-    expect(within(screen.getByRole('region', { name: '摘录 · 概念 · 实体' })).getByText('概念 · 今天')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: '摘录' })).getByText('摘录 · 今天')).toBeInTheDocument();
   });
 
   it('五类都空：只有标题行与提示，不出卡', () => {

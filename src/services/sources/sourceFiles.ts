@@ -22,7 +22,7 @@ import { DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
 import { setBookFilePath, setBookLocation, wikiAbsPath } from '@/services/bookLocationService';
-import { formatDay, untitledBookPageName } from '@/services/topics/createKnowledge';
+import { formatDay, untitledBookPageName } from '@/services/topics/pageFiles';
 import { parsePage } from '@/services/wiki/frontmatter';
 import { docToMarkdown, wikiMarkdownSchema } from '@/services/wiki/markdownRoundtrip';
 import { copyIntoWiki, createFile, ensureDir, readFile, writeFile } from '@/services/wiki/wikiService';

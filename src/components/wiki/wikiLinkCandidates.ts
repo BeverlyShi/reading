@@ -6,8 +6,8 @@ import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 
 export type ReferenceTarget = { target: string; title: string; bookId?: string; type: WikiPage['type'] | 'book' };
 export type ReferenceLibrary = { books: Book[]; index: WikiIndex };
-/** 补全里的五类：原文、总结（主题总结）、概念、实体、主题；摘录不进 */
-export type ReferenceKind = 'book' | 'summary' | 'concept' | 'entity' | 'topic';
+/** 补全里的三类：原文、总结（主题总结）、主题；摘录不进 */
+export type ReferenceKind = 'book' | 'summary' | 'topic';
 export type ReferenceItem = ReferenceTarget & {
   kind: ReferenceKind;
   /** 右侧浅灰小字「类型 · 挂在哪」 */
@@ -20,7 +20,7 @@ export type ReferenceItem = ReferenceTarget & {
 export type ReferenceGroup = { label: string; items: ReferenceItem[] };
 
 /** 打字后的分组顺序；标题取 editor 文案 wikiLink.kind.<kind> */
-const KIND_ORDER: ReferenceKind[] = ['book', 'summary', 'concept', 'entity', 'topic'];
+const KIND_ORDER: ReferenceKind[] = ['book', 'summary', 'topic'];
 const SCOPE_LIMIT = 6;
 const RECENT_LIMIT = 4;
 const GROUP_LIMIT = 5;
@@ -80,8 +80,6 @@ export function pageReferenceDetail(page: WikiPage, { index, bookById }: Referen
       const bookTitle = page.bookId ? bookById.get(page.bookId)?.title : undefined;
       return bookTitle ? i18n.t('editor:wikiLink.excerptOf', { title: bookTitle }) : i18n.t('editor:wikiLink.kind.excerpt');
     }
-    case 'concept': return i18n.t('editor:wikiLink.kind.concept');
-    case 'entity': return i18n.t('editor:wikiLink.kind.entity');
     case 'question': return i18n.t('editor:wikiLink.kind.topic');
     default: return '';
   }
@@ -90,25 +88,17 @@ export function pageReferenceDetail(page: WikiPage, { index, bookById }: Referen
 function pageKind(page: WikiPage): ReferenceKind | null {
   switch (page.type) {
     case 'output': return 'summary';
-    case 'concept': return 'concept';
-    case 'entity': return 'entity';
     case 'question': return 'topic';
     default: return null;
   }
 }
 
-/** 本主题的内容：收录的书、本主题的总结、总结正文里引用到的概念 / 实体 */
+/** 本主题的内容：收录的书、本主题的总结 */
 function topicScopeKeys(index: WikiIndex, books: Book[], topic: WikiPage): Set<string> {
   const keys = new Set<string>();
   const bookIds = topicMaterialBookIds(topic, books);
   for (const id of bookIds) keys.add(`book:${id}`);
-  for (const output of topicOutputs(index, topic.rel)) {
-    keys.add(output.rel);
-    for (const rel of output.outLinks) {
-      const type = index.byRel.get(rel)?.type;
-      if (type === 'concept' || type === 'entity') keys.add(rel);
-    }
-  }
+  for (const output of topicOutputs(index, topic.rel)) keys.add(output.rel);
   return keys;
 }
 
@@ -118,7 +108,7 @@ function byRecent(a: ReferenceItem, b: ReferenceItem): number {
 
 /**
  * `[[` 补全的候选：给定全库索引、书库、当前页、本主题与查询，出分组后的列表。
- * 没打字时先「本主题」（≤6）再「最近」（≤4）；打字后按 原文 → 总结 → 概念 → 实体 → 主题 分组，
+ * 没打字时先「本主题」（≤6）再「最近」（≤4）；打字后按 原文 → 总结 → 主题 分组，
  * 组内标题以查询开头的在前、再按最近，每组 ≤5，空组不出。摘录与当前页不进。
  */
 export function referenceGroups({ index, books, currentRel, topicRel, query }: {
@@ -175,21 +165,21 @@ export function referenceAttrs(reference: ReferenceTarget) {
   };
 }
 
-/** 斜杠「引用」能选的来源：原文（标签里读得了的格式）、总结、概念、实体；摘录、主题不进 */
-export type CiteSourceKind = 'book' | 'summary' | 'concept' | 'entity';
+/** 斜杠「引用」能选的来源：原文（标签里读得了的格式）、总结；摘录、主题不进 */
+export type CiteSourceKind = 'book' | 'summary';
 export type CiteSourceItem = {
   /** 在工作区里开哪个标签：wiki 页 rel 或 `book:<id>` */
   rel: string;
   title: string;
   kind: CiteSourceKind;
-  /** 右侧浅灰小字：原文 · EPUB / 总结 / 概念 / 实体 */
+  /** 右侧浅灰小字：原文 · EPUB / 总结 */
   detail: string;
   recent: number;
 };
 export type CiteSourceGroup = { label: string; items: CiteSourceItem[] };
 
 const CITE_GROUP_LIMIT = 8;
-const CITE_PAGE_KIND: Partial<Record<WikiPage['type'], CiteSourceKind>> = { output: 'summary', concept: 'concept', entity: 'entity' };
+const CITE_PAGE_KIND: Partial<Record<WikiPage['type'], CiteSourceKind>> = { output: 'summary' };
 const CITE_BOOK_FORMATS = new Set(['article', 'pdf', 'epub']);
 const CITE_FORMAT_LABEL: Record<string, 'article' | 'pdf' | 'epub'> = { article: 'article', pdf: 'pdf', epub: 'epub' };
 

@@ -18,7 +18,7 @@ class FakeWorker {
   terminate = vi.fn();
   constructor() { FakeWorker.instances.push(this); }
 }
-const graph: RelationMap = { nodes: [{ id: 'page:x', title: 'X', type: 'concept', summary: '', available: true, outputCitations: 0 }], edges: [] };
+const graph: RelationMap = { nodes: [{ id: 'page:x', title: 'X', type: 'output', summary: '', available: true, outputCitations: 0 }], edges: [] };
 const node = (id: string, type: RelationMap['nodes'][number]['type']) => ({ id, title: id, type, summary: '', available: true, outputCitations: 0 });
 const contains = (topic: string, target: string) => ({
   id: `${topic}-${target}`, source: topic, target, conflict: false,

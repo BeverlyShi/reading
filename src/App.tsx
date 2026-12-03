@@ -13,7 +13,7 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
-import { useKnowledgeTopicMigration } from './hooks/useKnowledgeTopicMigration';
+import { useRetireKnowledgePages } from './hooks/useRetireKnowledgePages';
 import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useLearningPlanMigration } from './hooks/useLearningPlanMigration';
 import { useWikiWatcher } from './hooks/useWikiWatcher';
@@ -182,8 +182,8 @@ function App() {
   // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
   // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
   useSourcePageMigration();
-  // 概念 / 实体改成属于主题：页头 book_ids 改成正文书引用行、parent 只留一个主题、老页推一次主题（见 useKnowledgeTopicMigration）
-  useKnowledgeTopicMigration();
+  // 概念页 / 实体页已取消：存量页去掉页头退役的 type、book_ids 改成正文书引用行，CLAUDE.md 去掉对应规则（见 useRetireKnowledgePages）
+  useRetireKnowledgePages();
   // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
   useRelationsMigration();
   // 学习计划装进计划文件夹：老结构（计划建在主题根、数据 .data/plan.json）逐个主题迁一次，计划文件夹改了名对回登记表（见 useLearningPlanMigration）
@@ -329,10 +329,11 @@ function App() {
       openDigestDateTab(digestDate);
       return;
     }
-    // 挂在主题下的文档：落到那个主题的工作区里开成标签（同速递的「说法不同」），不进旧版输出编辑页
+    // 挂在主题下的页面（总结、摘录）：落到那个主题的工作区里开成标签（同速递的「说法不同」），
+    // 不进旧版的单页（顶上一行路径、正文包在卡片里的那种）
     const index = useWikiIndexStore.getState().index;
     const doc = index.byRel.get(rel);
-    const topicRel = doc?.type === 'output' ? outputTopicRels(doc, index)[0] : undefined;
+    const topicRel = doc && doc.type !== 'question' ? outputTopicRels(doc, index)[0] : undefined;
     if (topicRel) {
       useTopicTabRequestStore.getState().open(topicRel, rel);
       if (view.page === 'wiki' && view.rel === topicRel) return; // 已经在这个主题里：工作区自己接请求开标签

@@ -36,7 +36,7 @@ import { findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiMo
 import { findPhotoFences } from '@reading/core/wikiPhotoFence';
 import i18n from '@/i18n';
 
-export type WikiPageType = 'question' | 'excerpt' | 'concept' | 'entity' | 'output';
+export type WikiPageType = 'question' | 'excerpt' | 'output';
 
 /** 遗留：`sources/` 下待迁移的旧内容总结。只出现在迁移用的索引里（见 withLegacySourcePages） */
 export type LegacySourceType = 'source';
@@ -60,15 +60,16 @@ const DIR_TYPES: Array<[string, LegacyAwarePageType]> = [
   // 遗留：排位保持内容总结在时的样子，迁移期间的重名裁决与原来一致
   [LEGACY_SOURCE_DIR, 'source'],
   ['excerpts', 'excerpt'],
-  ['concepts', 'concept'],
-  ['entities', 'entity'],
+  // 老布局的概念 / 实体目录：概念页、实体页已经取消，里面的页按总结算（迁新布局时当总结搬）
+  ['concepts', 'output'],
+  ['entities', 'output'],
   [OUTPUT_DIR, 'output'],
 ];
 
 /** 重名裁决用的类型优先级——建索引与视图层解析链接共用同一份顺序 */
 export const PAGE_TYPE_ORDER: LegacyAwarePageType[] = DIR_TYPES.map(([, t]) => t);
 
-const LIVE_TYPES: WikiPageType[] = ['question', 'excerpt', 'concept', 'entity', 'output'];
+const LIVE_TYPES: WikiPageType[] = ['question', 'excerpt', 'output'];
 const LEGACY_AWARE_TYPES: LegacyAwarePageType[] = [...LIVE_TYPES, 'source'];
 
 const IGNORED_NAMES = ['CLAUDE.md'];
@@ -87,6 +88,8 @@ export interface WikiPage<T extends LegacyAwarePageType = WikiPageType> {
   topic: string | null;
   /** 页头里还留着老的 relations 块，待 migratePageRelations 迁 */
   legacyRelations?: boolean;
+  /** 页头里还留着退役的 `type: concept` / `type: entity`（概念页、实体页已取消，按总结算），待 retireKnowledgePages 删掉 */
+  retiredType?: boolean;
   /** 摘录页页头的 book_id（遗留的内容总结也写它） */
   bookId: string | null;
   /** 主题、概念、实体页头直接关联的原书 id */
@@ -211,12 +214,17 @@ function slotOf(rel: string, topicDirs?: ReadonlySet<string>): Slot | null {
 
 /**
  * 主题文件夹 / 待整理里的 .md 是什么（方案第五节第 3 条）：原文快照（页头 `type: source`）不是页面，返回 null；
- * 页头 `type: concept` / `entity` 的是概念 / 实体（放在哪个文件夹都一样）；页头 `type: excerpt`、或有 book_id 且文件名以「 摘录」结尾的是摘录；其余是总结。
+ * 页头 `type: excerpt`、或有 book_id 且文件名以「 摘录」结尾的是摘录；其余是总结（退役的 `type: concept` / `entity` 也按总结算）。
  */
+/** 页头 type 是不是退役的概念 / 实体 */
+export function isRetiredPageType(type: string | null | undefined): boolean {
+  const t = type?.trim().toLowerCase();
+  return t === 'concept' || t === 'entity';
+}
+
 function folderTypeOf(rel: string, meta: PageTypeMeta): WikiPageType | null {
   const type = meta.type?.trim().toLowerCase();
   if (type === 'source' || type === SOURCE_REF_TYPE) return null;
-  if (type === 'concept' || type === 'entity') return type;
   if (type === 'excerpt' || (meta.bookId && fileBaseOfRel(rel).endsWith(EXCERPT_FILE_SUFFIX))) return 'excerpt';
   return 'output';
 }
@@ -276,6 +284,7 @@ type PageSeed =
       mergedFrom: string[];
       topic: string | null;
       legacyRelations?: boolean;
+      retiredType?: boolean;
       bookId: string | null;
       bookIds: string[];
       referenceBooks?: Record<string, string>;
@@ -349,6 +358,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null, ctx: Pa
   let type: LegacyAwarePageType;
   let topic = parsed.meta.topic;
   let bookIds = parsed.meta.bookIds;
+  let retiredType = false;
   if (!slot || slot.kind === 'legacy') {
     type = slot?.type ?? legacyAwareTypeOf(rel)!;
   } else if (slot.kind === 'topic') {
@@ -363,6 +373,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null, ctx: Pa
     }
     type = folderType;
     topic = slot.topicDir;
+    retiredType = isRetiredPageType(parsed.meta.type);
   }
   const native = parseNativeTopic(text);
   return {
@@ -375,6 +386,7 @@ function seedFromText(rel: string, text: string, mtimeMs: number | null, ctx: Pa
     mergedFrom: parsed.meta.mergedFrom,
     topic,
     ...(parsed.meta.legacyRelations ? { legacyRelations: true } : {}),
+    ...(retiredType ? { retiredType: true } : {}),
     bookId: parsed.meta.bookId,
     bookIds,
     referenceBooks: native ? collectReferenceBooks(native.doc) : {},
@@ -474,6 +486,7 @@ function assembleIndex(
       mergedFrom: seed.mergedFrom,
       topic: seed.topic,
       ...(seed.legacyRelations ? { legacyRelations: true } : {}),
+      ...(seed.retiredType ? { retiredType: true } : {}),
       bookId: seed.bookId,
       bookIds: isFolderTopicRel(rel) ? [...(booksInTopic.get(topicDirOf(rel)!) ?? [])] : seed.bookIds,
       referenceBooks: seed.referenceBooks ?? {},
@@ -611,6 +624,7 @@ function seedOfPage(page: WikiPage<LegacyAwarePageType>): PageSeed {
     mergedFrom: page.mergedFrom,
     topic: page.topic,
     legacyRelations: page.legacyRelations,
+    retiredType: page.retiredType,
     bookId: page.bookId,
     bookIds: page.bookIds ?? [],
     referenceBooks: page.referenceBooks,

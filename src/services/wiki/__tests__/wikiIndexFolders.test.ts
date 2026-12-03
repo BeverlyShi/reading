@@ -71,13 +71,13 @@ describe('pageTypeOf · 双模式', () => {
     expect(pageTypeOf('analyses/a.md')).toBeNull();
   });
 
-  it('主题文件夹 / 待整理里按页头 type 判，放在哪个文件夹都一样', () => {
+  it('主题文件夹 / 待整理里按页头 type 判，放在哪个文件夹都一样；老的 concept / entity 按普通页面算', () => {
     const topicDirs = new Set(['X']);
-    expect(pageTypeOf('X/a.md', { topicDirs, meta: { type: 'concept' } })).toBe('concept');
-    expect(pageTypeOf('X/论文/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
+    expect(pageTypeOf('X/a.md', { topicDirs, meta: { type: 'concept' } })).toBe('output');
+    expect(pageTypeOf('X/论文/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('output');
     // 老的「概念与实体」文件夹只是普通文件夹：挪进去的总结还是总结
     expect(pageTypeOf('X/概念与实体/a.md', { topicDirs, meta: {} })).toBe('output');
-    expect(pageTypeOf('X/概念与实体/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
+    expect(pageTypeOf('X/概念与实体/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('output');
     expect(pageTypeOf('X/论文/书 摘录.md', { topicDirs, meta: { bookId: 'b1' } })).toBe('excerpt');
     expect(pageTypeOf('X/论文/书 摘录.md', { topicDirs, meta: {} })).toBe('output');
     expect(pageTypeOf('X/a.md', { topicDirs, meta: { type: 'excerpt' } })).toBe('excerpt');
@@ -85,7 +85,7 @@ describe('pageTypeOf · 双模式', () => {
     expect(pageTypeOf('X/a.md', { topicDirs, meta: {} })).toBe('output');
     expect(pageTypeOf('Y/a.md', { topicDirs, meta: {} })).toBeNull();
     expect(pageTypeOf('待整理/a.md', { topicDirs, meta: {} })).toBe('output');
-    expect(pageTypeOf('待整理/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('entity');
+    expect(pageTypeOf('待整理/a.md', { topicDirs, meta: { type: 'entity' } })).toBe('output');
   });
 });
 
@@ -161,8 +161,8 @@ describe('buildWikiIndex · 新布局', () => {
     expect(topicPage.topic).toBeNull();
 
     expect(index.byRel.get('AI 记忆/研究笔记.md')).toMatchObject({ type: 'output', topic: 'AI 记忆' });
-    expect(index.byRel.get('AI 记忆/概念与实体/情景记忆.md')).toMatchObject({ type: 'concept', topic: 'AI 记忆' });
-    expect(index.byRel.get('AI 记忆/概念与实体/MemGPT.md')).toMatchObject({ type: 'entity', topic: 'AI 记忆' });
+    expect(index.byRel.get('AI 记忆/概念与实体/情景记忆.md')).toMatchObject({ type: 'output', retiredType: true, topic: 'AI 记忆' });
+    expect(index.byRel.get('AI 记忆/概念与实体/MemGPT.md')).toMatchObject({ type: 'output', retiredType: true, topic: 'AI 记忆' });
     expect(index.byRel.get('AI 记忆/论文/MemGPT 摘录.md')).toMatchObject({ type: 'excerpt', bookId: 'b1' });
     expect(index.bookIdToExcerpts.get('b1')).toEqual(['AI 记忆/论文/MemGPT 摘录.md']);
     expect(index.byRel.get('待整理/零散.md')).toMatchObject({ type: 'output', topic: null });
@@ -218,7 +218,7 @@ describe('buildWikiIndex · 新布局', () => {
     for (const p of rebuilt.byRel.values()) p.mtimeMs = null;
     for (const p of next.byRel.values()) p.mtimeMs = null;
     expect(next.byRel.has('AI 记忆/概念与实体/情景记忆.md')).toBe(false);
-    expect(next.byRel.get('AI 记忆/概念与实体/情节记忆.md')).toMatchObject({ type: 'concept', title: '情节记忆' });
+    expect(next.byRel.get('AI 记忆/概念与实体/情节记忆.md')).toMatchObject({ type: 'output', title: '情节记忆' });
     expect(next.byRel).toEqual(rebuilt.byRel);
     expect(next.backlinks).toEqual(rebuilt.backlinks);
   });

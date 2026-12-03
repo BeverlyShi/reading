@@ -58,15 +58,13 @@ export interface TabLabel {
   mark?: TabMark;
 }
 
-/** 标签类型小图标，形状与地图图例一致：原文实心圆、照片集小相框、总结小方块、概念空心圆、实体空心菱形、摘录小点；资料表是列表图标 */
-export type TabMark = 'book' | 'photos' | 'summary' | 'concept' | 'entity' | 'excerpt' | 'list';
+/** 标签类型小图标，形状与地图图例一致：原文实心圆、照片集小相框、总结小方块、摘录小点；资料表是列表图标 */
+export type TabMark = 'book' | 'photos' | 'summary' | 'excerpt' | 'list';
 
 const MARK_SHAPE: Record<Exclude<TabMark, 'list'>, string> = {
   book: 'size-2 rounded-full bg-current',
   photos: 'h-[9px] w-3 rounded-[2px] border-[1.5px] border-current',
   summary: 'size-2 rounded-[2px] bg-current',
-  concept: 'size-2 rounded-full border-[1.5px] border-current',
-  entity: 'size-[7px] rotate-45 border-[1.5px] border-current',
   excerpt: 'size-1.5 rounded-full bg-current opacity-60',
 };
 

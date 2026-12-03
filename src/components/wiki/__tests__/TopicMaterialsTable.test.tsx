@@ -26,7 +26,7 @@ const index = { byType: { question: [topic] } } as unknown as WikiIndex;
 const graph: RelationMap = { nodes: [], edges: [] };
 
 const DAY = 24 * 3600 * 1000;
-function page(rel: string, title: string, type: 'output' | 'concept', editedAt: number): TopicMaterialItem {
+function page(rel: string, title: string, type: 'output' | 'excerpt', editedAt: number): TopicMaterialItem {
   return { id: `page:${rel}`, category: type === 'output' ? 'summary' : 'parts', type, title, rel, editedAt, addedAt: editedAt };
 }
 function book(id: string, title: string, format: 'epub' | 'photos' | 'transcript', editedAt: number): TopicMaterialItem {
@@ -43,7 +43,7 @@ const SAMPLE = [
   page('summaries/行程总结.md', 'B 行程总结', 'output', BASE + 5 * DAY),
   book('a1', 'C 京都照片', 'photos', BASE + 4 * DAY),
   book('d1', 'A 京都指南', 'epub', BASE + 3 * DAY),
-  page('concepts/町屋.md', 'D 町屋', 'concept', BASE + 2 * DAY),
+  page('concepts/町屋.md', 'D 町屋', 'excerpt', BASE + 2 * DAY),
   book('v1', 'E 祇园祭录像', 'transcript', BASE + 1 * DAY),
 ];
 
@@ -109,7 +109,7 @@ describe('TopicMaterialsTable', () => {
     // 再点一下已选中的不会变成什么都没选
     fireEvent.click(filters.getByRole('button', { name: '文档' }));
     expect(rowTitles()).toEqual(['A 京都指南']);
-    fireEvent.click(filters.getByRole('button', { name: '摘录 · 概念 · 实体' }));
+    fireEvent.click(filters.getByRole('button', { name: '摘录' }));
     expect(rowTitles()).toEqual(['D 町屋']);
   });
 
@@ -142,7 +142,7 @@ describe('TopicMaterialsTable', () => {
   });
 
   it('超过 40 条先出 40 行，滚到底接着加载，出完说没有更多了', () => {
-    fixture.items = Array.from({ length: 90 }, (_, i) => page(`concepts/c${i}.md`, `概念 ${String(i).padStart(2, '0')}`, 'concept', BASE - i * DAY));
+    fixture.items = Array.from({ length: 90 }, (_, i) => page(`excerpts/c${i}.md`, `摘录 ${String(i).padStart(2, '0')}`, 'excerpt', BASE - i * DAY));
     renderTable();
     expect(rowTitles()).toHaveLength(40);
     expect(screen.queryByText('没有更多了')).not.toBeInTheDocument();

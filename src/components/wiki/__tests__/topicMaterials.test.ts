@@ -17,8 +17,9 @@ describe('topicMaterials', () => {
     expect(groups.photos.map(item => item.id)).toEqual(['book:b2']);
     expect(groups.doc.map(item => item.id)).toEqual(['book:b1']);
     expect(groups.media).toEqual([]);
-    expect(new Set(groups.summary.map(item => item.id))).toEqual(new Set([`page:${NOTE}`, `page:${SGOV}`]));
-    expect(new Set(groups.parts.map(item => item.id))).toEqual(new Set([`page:${EXCERPT}`, `page:${SUMMARY}`, `page:${DURATION}`, `page:${FED}`]));
+    // 老的概念 / 实体目录里的页也是普通页面
+    expect(new Set(groups.summary.map(item => item.id))).toEqual(new Set([`page:${NOTE}`, `page:${SGOV}`, `page:${DURATION}`, `page:${FED}`]));
+    expect(new Set(groups.parts.map(item => item.id))).toEqual(new Set([`page:${EXCERPT}`, `page:${SUMMARY}`]));
     // 每类最近编辑在前
     for (const list of Object.values(groups)) {
       expect(list.map(item => item.editedAt)).toEqual([...list.map(item => item.editedAt)].sort((a, b) => b - a));

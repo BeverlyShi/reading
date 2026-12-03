@@ -24,7 +24,7 @@ type WikiPage = import('@/services/wiki/wikiIndex').WikiPage;
 
 const SOURCE_PAGE: WikiPage = {
   rel: 'concepts/提取练习.md',
-  type: 'concept',
+  type: 'output',
   title: '提取练习',
   status: '未解答',
   createdAt: null,
@@ -39,7 +39,7 @@ const SOURCE_PAGE: WikiPage = {
   parseWarnings: [],
 };
 
-const SOURCE_MARKDOWN = '---\ntype: concept\n---\n\n第一段。\n\n第二段，被引的就是它。 ^k3f9a2\n';
+const SOURCE_MARKDOWN = '---\ntopic: 学习\n---\n\n第一段。\n\n第二段，被引的就是它。 ^k3f9a2\n';
 
 const body = (page: WikiPage) => `:::excerpt{src=${page.rel} block=k3f9a2}\n摘录的整段话。\n:::`;
 
@@ -85,7 +85,7 @@ describe('引用块的出处行', () => {
   it('源段落被删了：不出段号，摘录照旧', async () => {
     // 另起一页：源页面的读盘结果按 rel 缓存 30 秒，同一页在别的用例里已经读过了
     const other: WikiPage = { ...SOURCE_PAGE, rel: 'concepts/间隔练习.md', title: '间隔练习' };
-    readFile.mockResolvedValue('---\ntype: concept\n---\n\n源段落已经不在了。\n');
+    readFile.mockResolvedValue('---\ntopic: 学习\n---\n\n源段落已经不在了。\n');
     const { container } = renderEditor(other, withSource(other));
     await waitFor(() => expect(container.textContent).toContain('出自《间隔练习》'));
     expect(container.textContent).not.toContain('· 第');

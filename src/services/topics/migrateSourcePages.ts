@@ -1,7 +1,7 @@
 /**
  * migrateSourcePages — 存量内容总结迁成总结（内容总结退役 · 批 ②A）。
  *
- * 全库只剩 总结 / 概念 / 实体（+ 摘录）。每篇 `sources/<X>.md`（页头 book_id = B）按下面的口径挪到 `输出/` 下：
+ * 全库只剩 总结（+ 摘录）。每篇 `sources/<X>.md`（页头 book_id = B）按下面的口径挪到 `输出/` 下：
  *   · 挂哪个主题：buildBookTopicIndex 查书 B 所在的主题，取第一个——索引的主题列表按标题 zh 排序
  *     （localeCompare 'zh'），所以就是「标题排第一的那个主题」，与 App 打开原文时的兜底主题同一口径。
  *     只挂这一个，写进页头 relations.parent；书不在任何主题里就不挂（parent 为空），只靠正文的书链接连着书。

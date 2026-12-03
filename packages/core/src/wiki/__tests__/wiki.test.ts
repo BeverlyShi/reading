@@ -28,7 +28,7 @@ import {
   wikiSeed,
   wikiWriteFile,
 } from '../index.js';
-import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from '../seed.js';
+import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN, withoutKnowledgeRules } from '../seed.js';
 
 const TOPIC_DOCUMENT =
   '{"format":"reading-topic","version":1,"head":"---\\nstatus: 未解答\\n---\\n\\n","doc":{"type":"doc","content":[{"type":"paragraph","attrs":{"blockId":"abc123"},"content":[{"type":"text","text":"原生正文","marks":[{"type":"bold"}]}]}]}}';
@@ -274,10 +274,26 @@ describe('播种', () => {
     for (const dir of ['questions', 'sources', 'excerpts', 'concepts', 'entities']) {
       expect(SEED_CLAUDE_LEGACY_EN).toContain(`\`${dir}/\``);
     }
-    for (const v of ['未解答', '部分回答', '已回答', 'reading-topic', '译：', 'book_id', 'browse_topics', '主题.tiptap.json', 'type: concept', 'type: entity', '待整理/', 'type: source', 'type: excerpt']) {
+    for (const v of ['未解答', '部分回答', '已回答', 'reading-topic', '译：', 'book_id', 'browse_topics', '主题.tiptap.json', '待整理/', 'type: source', 'type: excerpt']) {
       expect(SEED_CLAUDE_EN).toContain(v);
       expect(SEED_CLAUDE).toContain(v);
     }
+    // 概念页 / 实体页已取消：新版规范不再教 agent 写它们
+    for (const v of ['type: concept', 'type: entity']) {
+      expect(SEED_CLAUDE_EN).not.toContain(v);
+      expect(SEED_CLAUDE).not.toContain(v);
+    }
+  });
+
+  it('withoutKnowledgeRules：老规范里讲概念 / 实体的句子换掉，没有就返回 null', () => {
+    for (const seed of [SEED_CLAUDE, SEED_CLAUDE_EN]) expect(withoutKnowledgeRules(seed)).toBeNull();
+    const zh = '# 规范\n\n- 概念页与实体页：放在主题文件夹里的任意位置（根目录或子文件夹都行），页头必须写 `type: concept` 或 `type: entity`，不写会被当成总结。\n\n## 记住的事\n- 用户自己的规矩\n';
+    const next = withoutKnowledgeRules(zh);
+    expect(next).not.toContain('type: concept');
+    expect(next).toContain('页面只有总结一种');
+    expect(next).toContain('- 用户自己的规矩');
+    const en = 'Concepts and entities can sit anywhere inside the topic folder; the header must have `type: concept` or `type: entity`, otherwise the page counts as a summary.';
+    expect(withoutKnowledgeRules(en)).toContain('no concept or entity pages');
   });
 });
 
