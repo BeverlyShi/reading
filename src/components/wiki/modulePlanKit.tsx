@@ -1497,7 +1497,7 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
             {(['quiz', 'notes'] as const).map(k => (
               <button key={k} type="button" disabled={busy} onClick={() => run(() => act.generate(k))}
                 className="flex flex-col items-start gap-0.5 rounded-lg border border-border-soft px-3.5 py-3 text-left transition-colors duration-150 hover:bg-muted disabled:opacity-50">
-                <span className="text-ui font-medium">{k === 'quiz' ? t.chooseQuiz : t.chooseNotes}</span>
+                <span className="text-ui font-semibold">{k === 'quiz' ? t.chooseQuiz : t.chooseNotes}</span>
                 <span className="text-meta text-muted-foreground">{k === 'quiz' ? t.chooseQuizNote : t.chooseNotesNote}</span>
               </button>
             ))}
