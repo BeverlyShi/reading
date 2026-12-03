@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_QUOTE_MAX, formatAttachmentBlock, formatQuoteBlock, makeQuote, splitSkillBlock, type AgentAttachment } from '@reading/core/agent';
+import { AGENT_QUOTE_MAX, formatAttachmentBlock, formatContextBlock, formatQuoteBlock, makeQuote, splitContextBlock, splitSkillBlock, type AgentAttachment } from '@reading/core/agent';
 
 import { historyOf } from '../host.js';
 
@@ -65,6 +65,24 @@ describe('historyOf：老会话回放给界面', () => {
     expect(quote.text).toBe('生成式分子设计最大的问题不是能不能生成。');
   });
 
+  it('模块附带的数据：拆出来只留说明行；技能段、引用段、附件段一起时也拆得开', () => {
+    const context = { label: '第 2 单元的题目和回答', data: { answers: { q1: '有 <context> 字样也不怕' } } };
+    const skill = '<skill name="unit-assessment" location="/s/SKILL.md">\n正文\n</skill>\n\n';
+    const pdf: AgentAttachment = { id: '44444444-4444-4444-8444-444444444444', kind: 'text', name: 'b.md', size: 1, path: '/a/4/b.md' };
+    const quote = makeQuote('一段', { kind: 'page', title: 'p', path: 'p.md' })!;
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: `${skill}批改第 2 单元${formatContextBlock(context)}` }] },
+      { role: 'user', content: [{ type: 'text', text: `看看${formatQuoteBlock(quote)}${formatContextBlock(context, 'en')}${formatAttachmentBlock([pdf])}` }] },
+    ];
+    expect(historyOf(messages as never)).toEqual([
+      { kind: 'user', text: '批改第 2 单元', skill: 'unit-assessment', context: { label: context.label } },
+      { kind: 'user', text: '看看', files: [pdf], quote, context: { label: context.label } },
+    ]);
+    expect(formatContextBlock(context)).toContain('"data":{"answers"');
+    expect(splitContextBlock('没有附带')).toEqual({ text: '没有附带' });
+    expect(formatContextBlock(null)).toBe('');
+  });
+
   it('引用最多带 AGENT_QUOTE_MAX 字，超出标 truncated；空的不成引用', () => {
     const long = makeQuote('字'.repeat(AGENT_QUOTE_MAX + 5), { kind: 'feed_item', title: 'x', short_id: 'abcd1234' })!;
     expect(Array.from(long.text)).toHaveLength(AGENT_QUOTE_MAX);
@@ -105,5 +123,22 @@ describe('点名技能的一句', () => {
       { kind: 'user', text: '', skill: 'learning-plan', quote },
       { kind: 'user', text: '', skill: 'learning-plan' },
     ]);
+  });
+});
+
+describe('loadTaskSkill：后台任务点名的技能', () => {
+  it('只认白名单里的技能，读 SKILL.md 去掉 frontmatter；文件没有或是空的为 null', async () => {
+    const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { loadTaskSkill } = await import('../host.js');
+    const dir = await mkdtemp(join(tmpdir(), 'skills-'));
+    await mkdir(join(dir, 'unit-assessment'));
+    await writeFile(join(dir, 'unit-assessment', 'SKILL.md'), '---\nname: unit-assessment\ndescription: x\n---\n\n# 单元测评\n\n出题带出处\n');
+    await mkdir(join(dir, 'learning-plan'));
+    await writeFile(join(dir, 'learning-plan', 'SKILL.md'), '# 学习计划\n');
+    expect(await loadTaskSkill('unit-assessment', dir)).toEqual({ name: 'unit-assessment', body: '# 单元测评\n\n出题带出处', dir: join(dir, 'unit-assessment') });
+    expect(await loadTaskSkill('learning-plan', dir)).toBeNull();
+    expect(await loadTaskSkill('unit-assessment', join(dir, 'nope'))).toBeNull();
   });
 });

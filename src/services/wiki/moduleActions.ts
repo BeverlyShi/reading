@@ -30,7 +30,8 @@ import {
 } from './modulePermissions';
 import { ModuleCallError } from './moduleCallError';
 import { assistantRunAction } from './moduleAssistantAction';
-import { isTopicDataValue, readTopicData, writeTopicData } from './topicData';
+import { assistantChatAction, assistantOpenAction } from './moduleChatAction';
+import { isTopicDataValue, readTopicData, updateTopicData, writeTopicData } from './topicData';
 
 /** 一次调用时模块所在的位置与声明 */
 export interface ModuleCallContext {
@@ -49,7 +50,7 @@ export interface ModuleCallContext {
   /** 页面只读：写动作一律拒绝 */
   readOnly: boolean;
   /** 打开一页（与正文里点链接同一条路） */
-  openPage: (rel: string) => void;
+  openPage: (rel: string, opts?: { beside?: boolean }) => void;
 }
 
 export type ModuleActionParams = Record<string, unknown>;
@@ -170,6 +171,9 @@ export async function moduleMarkdownProblem(markdown: string): Promise<string | 
   return null;
 }
 
+/** files.createPage 的 unique：最多试到「 <n+1>」 */
+const UNIQUE_PAGE_TRIES = 20;
+
 export const MODULE_ACTIONS: readonly ModuleAction[] = [
   {
     name: 'page.open',
@@ -181,7 +185,8 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
       const rel = typeof params.path === 'string' ? topicPageRel(ctx.topic, params.path) : null;
       if (!rel) return fail('badPath');
       if (!useWikiIndexStore.getState().index.byRel.has(rel)) return fail('pageNotFound', { path: text(params.path) });
-      ctx.openPage(rel);
+      // beside：在另一栏打开（单元页留在原地，作答页开在右边）；窗口太窄放不下两栏就开新标签
+      ctx.openPage(rel, params.beside === true ? { beside: true } : undefined);
       return null;
     },
   },
@@ -210,6 +215,29 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
     },
   },
   {
+    // 只改几个顶层键：在盘上那份的基础上合并（和 app 别处的写入同一个串行队列），值为 null 的键删掉。
+    // 几个地方同时写同一份数据（模块、助手交回的结果）时不会互相盖掉
+    name: 'data.patch',
+    permission: 'data',
+    writes: true,
+    describe: params => i18n.t('editor:module.action.dataWrite', { name: text(params.name) }),
+    run: async (ctx, params) => {
+      const name = dataName(params);
+      const values = params.values;
+      if (!isTopicDataValue(values) || Object.keys(values).some(key => key === '__proto__')) return fail('badValue');
+      const { root, topic } = topicRoot(ctx);
+      const next = await updateTopicData(root, topic, name, current => {
+        const merged: Record<string, unknown> = { ...(current ?? {}) };
+        for (const [key, value] of Object.entries(values)) {
+          if (value === null) delete merged[key];
+          else merged[key] = value;
+        }
+        return merged;
+      });
+      return next ?? null;
+    },
+  },
+  {
     name: 'files.createFolder',
     permission: 'files',
     writes: true,
@@ -219,7 +247,11 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
       const rel = typeof params.path === 'string' ? topicFolderRel(topic, params.path) : null;
       if (!rel) return fail('badFolderPath');
       await checkNames(topic, rel, false);
-      if ((await takenRels()).has(rel.toLowerCase())) return fail('exists', { path: inTopic(topic, rel) });
+      if ((await takenRels()).has(rel.toLowerCase())) {
+        // reuse：已有同名文件夹就直接用（计划组件建单元文件夹时，用户可能已经自己建过）
+        if (params.reuse === true) return { path: inTopic(topic, rel), existed: true };
+        return fail('exists', { path: inTopic(topic, rel) });
+      }
       const { makeFolder } = await import('@/services/topics/topicFileOps');
       const at = rel.lastIndexOf('/');
       // 中间缺的文件夹由建目录那一步一并补上
@@ -235,15 +267,22 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
     describe: params => i18n.t('editor:module.action.filesCreatePage', { path: text(params.path) }),
     run: async (ctx, params) => {
       const { root, topic } = topicRoot(ctx);
-      const rel = typeof params.path === 'string' ? topicPageRel(topic, params.path) : null;
-      if (!rel) return fail('badPath');
+      const wanted = typeof params.path === 'string' ? topicPageRel(topic, params.path) : null;
+      if (!wanted) return fail('badPath');
       const markdown = params.markdown ?? '';
       if (typeof markdown !== 'string') return fail('badMarkdown');
-      await checkNames(topic, rel, true);
-      // 页面标题全库唯一（[[链接]] 按标题找页），同名的页在别的主题里也算占用
-      const title = rel.slice(rel.lastIndexOf('/') + 1).replace(/\.md$/i, '').toLowerCase();
-      const titleTaken = [...useWikiIndexStore.getState().index.byRel.values()].some(page => page.title.toLowerCase() === title);
-      if (titleTaken || (await takenRels()).has(rel.toLowerCase())) return fail('exists', { path: inTopic(topic, rel) });
+      await checkNames(topic, wanted, true);
+      // 页面标题全库唯一（[[链接]] 按标题找页），同名的页在别的主题里也算占用。
+      // unique：名字被占了就在后面加「 2」「 3」…换一个（计划组件建单元页、作答页用），返回实际建在哪
+      const titles = new Set([...useWikiIndexStore.getState().index.byRel.values()].map(page => page.title.toLowerCase()));
+      const taken = await takenRels();
+      const free = (rel: string) => !titles.has(rel.slice(rel.lastIndexOf('/') + 1).replace(/\.md$/i, '').toLowerCase()) && !taken.has(rel.toLowerCase());
+      let rel = wanted;
+      if (!free(rel) && params.unique === true) {
+        const base = wanted.replace(/\.md$/i, '');
+        rel = Array.from({ length: UNIQUE_PAGE_TRIES }, (_, i) => `${base} ${i + 2}.md`).find(free) ?? wanted;
+      }
+      if (!free(rel)) return fail('exists', { path: inTopic(topic, wanted) });
       const problem = await moduleMarkdownProblem(markdown);
       if (problem) throw new ModuleCallError(problem);
       const [{ createFile, ensureDir }, { folderOutputFileContent }] = await Promise.all([
@@ -259,6 +298,8 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
     },
   },
   assistantRunAction,
+  assistantChatAction,
+  assistantOpenAction,
 ];
 
 export function findModuleAction(name: string): ModuleAction | undefined {
@@ -339,7 +380,8 @@ export function createModuleCaller(deps: ModuleCallerDeps): ModuleCaller {
       return fail('rateLimited');
     }
     recent.set(name, [...times, at]);
-    if (action.permission && !ctx.permissions.includes(action.permission)) {
+    // 只用自带学习组件的模块是 app 自己的代码，调什么由组件决定：不看它声明了哪些权限（老学习指南的声明可能不全）
+    if (action.permission && !ctx.permissions.includes(action.permission) && !isPlanOnlyModule(ctx.format, ctx.code)) {
       return fail('notDeclared', { permission: action.permission, action: name });
     }
     if (action.permission && !ctx.topic) return fail('notInTopic');

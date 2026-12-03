@@ -155,7 +155,15 @@
       "failed": "操作失败：{{message}}",
       "badTask": "任务说明不能为空，最多 {{max}} 字",
       "badInput": "交给助手的输入要是 JSON（最多 64 KB）",
-      "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空"
+      "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空",
+      "badResult": "result 只能是 quiz、notes-prompts、grade 或 json",
+      "badTaskSkill": "skill 只能是 unit-assessment",
+      "badChatText": "要发给助手的话不能为空，最多 {{max}} 字",
+      "badSkill": "skill 只能是 app 登记过的技能",
+      "badContext": "context 要写成 { label: 一行说明（最多 80 字）, data: JSON（最多 64 KB）}",
+      "badBind": "bind 要写成 { data: 数据名, key: 键名, kind: quiz / notes-prompts / grade / json }",
+      "assistantBusy": "助手正在忙，等它答完再试",
+      "badSession": "找不到这段对话了"
     },
     "permission": {
       "files": "这个模块想在本主题里新建页面和文件夹",
@@ -188,11 +196,14 @@
       "dataWrite": "保存本主题数据 {{name}}",
       "filesCreateFolder": "新建文件夹 {{path}}",
       "filesCreatePage": "新建页面 {{path}}",
-      "assistantRun": "请助手做：{{task}}"
+      "assistantRun": "请助手做：{{task}}",
+      "assistantChat": "打开助手并发出：{{text}}",
+      "assistantOpen": "打开助手里的一段对话"
     },
     "assistant": {
       "unavailable": "这里用不了助手：只有桌面版能请助手做事",
-      "noResult": "助手没有交回结果"
+      "noResult": "助手没有交回结果",
+      "badValue": "助手交回的结果格式不对：{{errors}}"
     },
     "dataChange": {
       "title": "助手改了本主题的数据「{{name}}」",

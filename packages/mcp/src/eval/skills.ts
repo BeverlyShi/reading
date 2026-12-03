@@ -39,7 +39,7 @@ export function parseSkill(text: string, fallbackName: string): EvalSkill {
 }
 
 /** 只给 app 内助手、不进插件包的 skill（与 scripts/pack-plugin.mjs 的 APP_ONLY_SKILLS 保持一致）：评测台模拟的是插件 */
-export const APP_ONLY_SKILLS: readonly string[] = ['learning-plan'];
+export const APP_ONLY_SKILLS: readonly string[] = ['learning-plan', 'unit-assessment'];
 
 export async function loadSkills(dir: string = PLUGIN_SKILLS_DIR): Promise<EvalSkill[]> {
   const names = (await readdir(dir, { withFileTypes: true }))

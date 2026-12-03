@@ -102,9 +102,12 @@ export const MODULE_ACTION_PERMISSIONS: Readonly<Record<string, ModulePermission
   'page.open': null,
   'data.read': 'data',
   'data.write': 'data',
+  'data.patch': 'data',
   'files.createFolder': 'files',
   'files.createPage': 'files',
   'assistant.run': 'assistant',
+  'assistant.chat': 'assistant',
+  'assistant.open': 'assistant',
 };
 
 /** permissions 的规范形：只留认得的权限、去重、按 MODULE_PERMISSIONS 的顺序；不是数组当空 */

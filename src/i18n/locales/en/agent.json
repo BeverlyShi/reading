@@ -42,6 +42,7 @@
     "fetch_url": "read a web page",
     "web_search": "search the web",
     "ask_user": "ask you",
+    "submit_result": "hand back the result",
     "save_component": "save a component",
     "other": "use a tool"
   },
@@ -147,6 +148,10 @@
       "other": "File"
     }
   },
+  "context": {
+    "attached": "Attached: {{label}}",
+    "hint": "Data the page attached for the assistant"
+  },
   "quote": {
     "label": "Quoted text",
     "remove": "Remove quote",
@@ -162,6 +167,15 @@
       "title": "Study plan",
       "desc": "Turn it into a plan you can follow",
       "hint": "What do you want to learn? Paste a roadmap, link or screenshot"
+    },
+    "unitAssessment": {
+      "command": "assess",
+      "title": "Unit assessment",
+      "desc": "Write or grade questions for a study unit",
+      "hint": "Use it on a unit page: how many questions, which type, which part, or ask me to grade"
     }
+  },
+  "assessment": {
+    "contextLabel": "Unit {{n}}: {{title}}"
   }
 }

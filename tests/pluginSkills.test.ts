@@ -13,7 +13,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
-import { MODULE_ACTION_PERMISSIONS, MODULE_ALLOWED_IMPORTS } from '@reading/core/wikiModuleSpec';
+import { isPlanOnlyModule, MODULE_ACTION_PERMISSIONS, MODULE_ALLOWED_IMPORTS } from '@reading/core/wikiModuleSpec';
+import { findModuleFences, parseIndentedModuleFence } from '@reading/core/wikiModuleFence';
 import { checkModuleSource } from '@reading/core/tools/moduleCheck';
 import { checkModuleStyle } from '@reading/core/tools/moduleStyle';
 import { DIGEST_WORDING, WATCH_MAX } from '@reading/core/tools/digest';
@@ -44,7 +45,7 @@ describe('插件清单', () => {
 
   it('每个 skill 的 frontmatter 只用 claude.ai 认的字段，name 与目录同名、合规，description 不超 1024 字', () => {
     const names = readdirSync(SKILLS);
-    expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules', 'learning-plan']);
+    expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules', 'learning-plan', 'unit-assessment']);
     for (const name of names) {
       const { meta } = splitSkill(skill(name));
       for (const key of Object.keys(meta)) {
@@ -142,5 +143,34 @@ describe('速递 skill ↔ 写入检查', () => {
   it('条数上限与代码一致，不写字数上限（速递不限字数）', () => {
     expect(body).toContain(`最多 ${WATCH_MAX} 条`);
     expect(body).not.toMatch(/不超过 \d+ 字|字数上限|个单词/);
+  });
+});
+
+describe('学习计划 skill ↔ 计划组件', () => {
+  const ref = (name: string) => readFileSync(join(SKILLS, 'learning-plan', 'references', name), 'utf8');
+  const docs = [skill('learning-plan'), ref('plan-data.md'), ref('examples.md')];
+
+  it('文档里的模块只引用 @/components/plan（app 直接放行），JSON 里的单元不写 page / deliverable（单元页由 app 建、交付进单元再选）', () => {
+    for (const doc of docs) {
+      for (const fence of findModuleFences(doc)) {
+        const attrs = parseIndentedModuleFence(fence.raw)!.attrs;
+        expect(isPlanOnlyModule(attrs.format, attrs.code)).toBe(true);
+      }
+      for (const [, json] of doc.matchAll(/```json\n([\s\S]*?)\n```/g)) {
+        const value = JSON.parse(json) as { units?: Array<Record<string, unknown>> };
+        for (const unit of value.units ?? []) {
+          expect(unit).not.toHaveProperty('page');
+          expect(unit).not.toHaveProperty('deliverable');
+        }
+      }
+    }
+  });
+
+  it('材料要核实、不建单元页、不碰进度', () => {
+    const body = skill('learning-plan');
+    expect(body).toContain('web_search');
+    expect(body).toContain('fetch_url');
+    expect(body).toContain('不建单元页');
+    expect(body).toMatch(/不碰 progress|不写 progress/);
   });
 });

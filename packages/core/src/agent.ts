@@ -5,6 +5,8 @@
  * 界面（src/）。这里只有类型和常量，不带任何运行时依赖。
  */
 
+import type { ResultBinding } from './assessment.js';
+
 export type PageChangeAction = 'create' | 'edit' | 'delete';
 
 export interface PageChange {
@@ -59,6 +61,11 @@ export type WenjiEvent =
   | { type: 'retry'; attempt: number; maxAttempts: number; error: string }
   /** 缺 key / key 无效出「填 key」卡，其余出报错行 */
   | { type: 'error'; kind: WenjiErrorKind; message: string }
+  /**
+   * 绑定了结果去处的对话里，助手用 submit_result 交回了一份（已校验的）结果；界面按 binding 写进主题数据。
+   * 同一会话可以交多次（改判），以最后一次为准。session：会话文件
+   */
+  | { type: 'result'; binding: ResultBinding; value: unknown; session: string | null }
   /** Pi 不会再自动继续：停止按钮变回发送 */
   | { type: 'done'; aborted: boolean; tokens: number; cost: number };
 
@@ -223,6 +230,46 @@ export function splitQuoteBlock(text: string): { text: string; quote?: AgentQuot
   return { text: rest };
 }
 
+// ── 附带上下文（模块打开的对话）──────────────────────────────────────────────
+//
+// 模块打开助手对话时（assistant.chat）可以附一份 JSON：比如第 2 单元的题目和用户的回答。整份跟着这一句发给模型，
+// 界面上只显示一行「附带：<label>」。回放、起标题时拆掉。
+
+export interface AgentContext {
+  /** 给人看的一行说明，如「第 2 单元的题目和回答」 */
+  label: string;
+  /** 任意 JSON */
+  data: unknown;
+}
+
+/** 附带上下文序列化后最多这么多字节 */
+export const AGENT_CONTEXT_MAX_BYTES = 64 * 1024;
+export const AGENT_CONTEXT_LABEL_MAX = 80;
+
+const CONTEXT_RE = /\n*<context>\n([\s\S]*?)\n<\/context>/;
+
+export function formatContextBlock(context: AgentContext | null | undefined, lang: 'zh' | 'en' = 'zh'): string {
+  if (!context) return '';
+  const note = lang === 'en'
+    ? 'The page the user is on attached this data to the message (JSON below, in "data"). Use it directly instead of looking it up again.'
+    : '用户所在的页面给这句话附带了下面这份数据（JSON 里的 data），直接用，不用再去查。';
+  return `\n\n<context>\n${note}\n${JSON.stringify({ label: context.label, data: context.data })}\n</context>`;
+}
+
+/** 从发给模型的那句话里拿出附带上下文的说明行；没有就原样返回 */
+export function splitContextBlock(text: string): { text: string; context?: { label: string } } {
+  const m = CONTEXT_RE.exec(text);
+  if (!m) return { text };
+  const rest = (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trimEnd();
+  try {
+    const parsed = JSON.parse(m[1].split('\n').pop() ?? '') as { label?: unknown };
+    if (typeof parsed.label === 'string') return { text: rest, context: { label: parsed.label } };
+  } catch {
+    // 说明段被改坏了：只把它从正文里拿掉
+  }
+  return { text: rest };
+}
+
 // ── 技能（输入框开头 /技能词）──────────────────────────────────────────────────
 //
 // 界面把开头的技能词换成 `/skill:<名字>` 发出去，Pi 展开成整段技能说明 + 用户那句（见 Pi 的 parseSkillBlock）。
@@ -242,7 +289,8 @@ export function splitSkillBlock(text: string): { skill: string | null; text: str
 export type AgentHistoryItem =
   /** images：data: 地址（会话里存的是缩小后的图）；files：图片以外的附件 */
   /** skill：这句点名用了哪个技能（技能 id），text 只是用户自己写的话 */
-  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
+  /** context：模块附带的上下文，回放只有说明行 */
+  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote; context?: { label: string } }
   | { kind: 'assistant'; text: string; thinking?: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; ok: boolean; error?: string }
   | { kind: 'page'; change: PageChange }
@@ -268,10 +316,15 @@ export interface AgentStartOptions {
    */
   keys?: Record<string, string>;
   allowBash: boolean;
+  /**
+   * 新对话的结果去处（只对 session: 'new' 有效）：会话带上 submit_result，结果经 result 事件交给界面。
+   * 记进会话文件，之后打开这段对话自动恢复
+   */
+  bind?: ResultBinding;
 }
 
 /**
- * 后台任务（模块请助手做事，学习路线批 2）：独立会话、只读，跑完把最后输出的 JSON 交回。
+ * 后台任务（模块请助手做事，学习路线批 2）：独立会话、只读，结果用 submit_result 交回。
  * 和聊天的会话互不影响：关掉、切换聊天不会打断任务
  */
 export interface AgentTaskOptions {
@@ -289,6 +342,18 @@ export interface AgentTaskOptions {
   apiKey?: string;
   /** 同 AgentStartOptions.keys */
   keys?: Record<string, string>;
+  /** 结果去处与格式；不给按任意 JSON（kind: 'json'） */
+  bind?: ResultBinding;
+  /** 按哪个技能做（AGENT_TASK_SKILLS 里的）：宿主把技能正文拼进任务说明，任务不用自己去找技能 */
+  skill?: AgentTaskSkill;
+}
+
+/** 后台任务能点名的技能（白名单） */
+export const AGENT_TASK_SKILLS = ['unit-assessment'] as const;
+export type AgentTaskSkill = (typeof AGENT_TASK_SKILLS)[number];
+
+export function isAgentTaskSkill(value: unknown): value is AgentTaskSkill {
+  return typeof value === 'string' && (AGENT_TASK_SKILLS as readonly string[]).includes(value);
 }
 
 /** task 的回复：任务失败也是正常回复（ok: false），不走请求失败 */
@@ -296,7 +361,7 @@ export type AgentTaskResult = { ok: true; value: unknown } | { ok: false; error:
 
 export type AgentHostRequest =
   | { op: 'start'; options: AgentStartOptions }
-  | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote }
+  | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote; context?: AgentContext }
   | { op: 'stop' }
   | { op: 'answer'; id: string; value: boolean | 'session' | AskAnswer[] | null }
   | { op: 'setModel'; model: AgentModelId }

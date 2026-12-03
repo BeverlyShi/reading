@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildTaskPrompt, extractTaskJson, finalAssistant, taskErrorText } from '../taskPrompt.js';
+import { buildTaskPrompt, finalAssistant, taskErrorText } from '../taskPrompt.js';
 
 describe('buildTaskPrompt：固定说明 + 任务 + 输入', () => {
-  it('带主题目录、只读说明、最后只输出 json 代码块；输入放进 json 代码块', () => {
+  it('带主题目录、只读说明、用 submit_result 交回；输入放进 json 代码块', () => {
     const text = buildTaskPrompt({ task: '  出 3 道题  ', input: { goal: '第一周' }, topic: 'AI 自学' });
     expect(text).toContain('`AI 自学/`');
     expect(text).toContain('只读任务');
-    expect(text).toContain('```json 代码块');
+    expect(text).toContain('submit_result');
+    expect(text).not.toContain('```json 代码块');
     expect(text).toContain('## 任务\n\n出 3 道题\n');
     expect(text).toContain('```json\n{\n  "goal": "第一周"\n}\n```');
   });
@@ -32,29 +33,23 @@ describe('buildTaskPrompt：固定说明 + 任务 + 输入', () => {
   });
 });
 
-describe('extractTaskJson：取最后一个 json 代码块，没有就整段解析', () => {
-  it('多个代码块取最后一个', () => {
-    const text = '先想一下\n```json\n{"draft":true}\n```\n最终：\n```json\n{"score": 80, "ok": true}\n```';
-    expect(extractTaskJson(text)).toEqual({ ok: true, value: { score: 80, ok: true } });
+describe('buildTaskPrompt：点名技能', () => {
+  it('技能正文与目录放在任务前面的技能段里', () => {
+    const skill = { name: 'unit-assessment', body: '## 出题\n\n每题带出处', dir: '/s/unit-assessment' };
+    const zh = buildTaskPrompt({ task: '出 3 道题', input: null, topic: 'AI' }, 'zh', skill);
+    expect(zh).toContain('## 技能：unit-assessment');
+    expect(zh).toContain('每题带出处');
+    expect(zh).toContain('`/s/unit-assessment`');
+    expect(zh.indexOf('每题带出处')).toBeLessThan(zh.lastIndexOf('出 3 道题'));
+    expect(buildTaskPrompt({ task: 'x', input: null, topic: 'AI' }, 'en', skill)).toContain('## Skill: unit-assessment');
+    expect(buildTaskPrompt({ task: 'x', input: null, topic: 'AI' }, 'zh')).not.toContain('技能：');
   });
+});
 
-  it('加长的围栏、内容里有三个反引号', () => {
-    const text = '````json\n{"code":"```x```"}\n````';
-    expect(extractTaskJson(text)).toEqual({ ok: true, value: { code: '```x```' } });
-  });
-
-  it('没有代码块：整段试解析（数组、字符串都行）', () => {
-    expect(extractTaskJson(' [1, 2] ')).toEqual({ ok: true, value: [1, 2] });
-    expect(extractTaskJson('"好"')).toEqual({ ok: true, value: '好' });
-  });
-
-  it('解析不了算失败，带出原文开头；空的算没给结果', () => {
-    const bad = extractTaskJson('做不了，因为链接打不开');
-    expect(bad.ok).toBe(false);
-    expect(!bad.ok && bad.error).toContain('不是 JSON');
-    expect(!bad.ok && bad.error).toContain('链接打不开');
-    expect(extractTaskJson('```json\n{bad}\n```').ok).toBe(false);
-    expect(extractTaskJson('  ')).toEqual({ ok: false, error: taskErrorText('empty') });
+describe('taskErrorText', () => {
+  it('没交回结果有中英两种说法', () => {
+    expect(taskErrorText('noResult')).toBe('助手没有交回结果');
+    expect(taskErrorText('noResult', 'en')).not.toMatch(/[一-鿿]/);
   });
 });
 

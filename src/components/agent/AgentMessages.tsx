@@ -9,7 +9,7 @@ import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
+import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, Paperclip, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
 import { slashSkillById, skillText } from '@/services/agent/slashSkills';
@@ -23,7 +23,7 @@ type T = ReturnType<typeof useTranslation<'agent'>>['t'];
 /** 有显示名的工具；browse_topics / edit_page 等老工具已从助手里去掉，留着名字给历史会话回放用 */
 const KNOWN_TOOLS = [
   'check_feeds', 'manage_feeds', 'transcribe_media', 'import_file', 'check_maps', 'fetch_url', 'web_search',
-  'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'ask_user',
+  'read', 'ls', 'grep', 'find', 'bash', 'write', 'edit', 'ask_user', 'submit_result',
   'browse_topics', 'manage_topics', 'manage_files', 'edit_page', 'get_app_context', 'save_component',
 ] as const;
 
@@ -546,6 +546,17 @@ function SentQuote({ text }: { text: string }) {
   );
 }
 
+/** 发出去的那条上面的附带数据（模块打开对话时带的）：一行说明，数据本身不显示 */
+function SentContext({ label }: { label: string }) {
+  const { t } = useTranslation('agent');
+  return (
+    <div className="ag-msg-quote" title={t('context.hint')}>
+      <Paperclip size={12} className="ag-quote-ico" aria-hidden />
+      <span className="ag-quote-t">{t('context.attached', { label })}</span>
+    </div>
+  );
+}
+
 /** 技能词：蓝字，斜杠浅一档（输入框里和发出去的消息里同一个样子） */
 export function SkillWord({ command }: { command: string }) {
   return <span className="ag-tok"><span className="ag-tok-sl">/</span>{command}</span>;
@@ -560,6 +571,7 @@ function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }
   return (
     <div className="ag-msg end ag-msg-in">
       {block.quote && <SentQuote text={block.quote.text} />}
+      {block.context && <SentContext label={block.context.label} />}
       {images.length > 0 && (
         <div className="ag-msg-imgs" data-one={images.length === 1 ? '1' : '0'}>
           {images.map((src, i) => {

@@ -155,7 +155,15 @@
       "failed": "Something went wrong: {{message}}",
       "badTask": "The task description must not be empty (up to {{max}} characters)",
       "badInput": "The input for the assistant must be JSON (up to 64 KB)",
-      "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty"
+      "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty",
+      "badResult": "result must be quiz, notes-prompts, grade or json",
+      "badTaskSkill": "skill must be unit-assessment",
+      "badChatText": "The message for the assistant can't be empty and can be at most {{max}} characters",
+      "badSkill": "skill must be one of the skills registered in the app",
+      "badContext": "context must be { label: a one-line description (up to 80 characters), data: JSON (up to 64 KB) }",
+      "badBind": "bind must be { data: data name, key: key name, kind: quiz / notes-prompts / grade / json }",
+      "assistantBusy": "The assistant is busy. Try again once it has finished answering",
+      "badSession": "That conversation can't be found"
     },
     "permission": {
       "files": "This module wants to create pages and folders in this topic",
@@ -188,11 +196,14 @@
       "dataWrite": "save the topic data {{name}}",
       "filesCreateFolder": "create the folder {{path}}",
       "filesCreatePage": "create the page {{path}}",
-      "assistantRun": "ask the assistant to: {{task}}"
+      "assistantRun": "ask the assistant to: {{task}}",
+      "assistantChat": "open the assistant and send: {{text}}",
+      "assistantOpen": "open a conversation in the assistant"
     },
     "assistant": {
       "unavailable": "The assistant isn't available here: only the desktop app can ask the assistant to do things",
-      "noResult": "The assistant didn't return a result"
+      "noResult": "The assistant didn't return a result",
+      "badValue": "The result the assistant handed back has the wrong format: {{errors}}"
     },
     "dataChange": {
       "title": "The assistant changed this topic's data \"{{name}}\"",

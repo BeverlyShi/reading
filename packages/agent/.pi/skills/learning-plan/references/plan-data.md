@@ -4,14 +4,14 @@
 
 ```
 <主题>/
-  Agent Infra 学习/                 ← 计划文件夹（名字就是计划名）
-    学习指南.md
-    01 推理服务/01 推理服务.md
-    02 调度/02 调度.md
+  Agent Infra 学习/                 ← 计划文件夹（名字就是计划名，你建）
+    学习指南.md                      ← 你写
+    01 推理服务/01 推理服务.md         ← 单元页：用户点「去学习」时 app 建
+    01 推理服务/01 推理服务 笔记.md    ← 笔记作答页：用户选了写笔记时 app 建
   .data/
-    plans.json                      ← 登记表：这个主题有哪几份计划、各在哪个文件夹
+    plans.json                      ← 登记表：这个主题有哪几份计划、各在哪个文件夹（你写）
     plan-agent-infra.json           ← 计划数据（你写）
-    progress-agent-infra.json       ← 进度（app 写）
+    progress-agent-infra.json       ← 进度（只由 app 写，你只读）
 ```
 
 数据文件都用 write 写（已存在用 edit 改，或读出来改完整体 write）。都必须是一个 JSON 对象，不超过 256 KB。
@@ -44,18 +44,20 @@
       "stage": "阶段一 · 编程基础",
       "title": "Python 基础",
       "hours": 8,
-      "page": "01 Python 基础/01 Python 基础.md",
       "goals": [
         { "id": "g1", "text": "能用列表、字典写小脚本处理数据", "check": "自测里能写出代码思路" },
         { "id": "g2", "text": "会用函数和模块组织代码" }
       ],
-      "deliverable": { "kind": "quiz", "text": "做一组自测题，答到要点就算通过" }
+      "materials": [
+        { "title": "The Python Tutorial（第 3–6 章）", "url": "https://docs.python.org/3/tutorial/", "note": "列表、字典、函数、模块，跳过已经会的", "minutes": 180 },
+        { "title": "Python 标准库：collections", "url": "https://docs.python.org/3/library/collections.html", "note": "看 Counter 和 defaultdict 两节", "minutes": 30 }
+      ]
     },
     {
-      "id": "u5",
-      "stage": "阶段三 · 深度学习",
-      "title": "神经网络入门",
-      "hours": 12
+      "id": "u13",
+      "stage": "阶段四 · 大模型",
+      "title": "Transformer 结构",
+      "hours": 10
     }
   ]
 }
@@ -63,23 +65,26 @@
 
 - `startDate`：开始日期 YYYY-MM-DD。`hoursPerWeek`：每周小时（1–80）。用户在日历里能改这两项。
 - 单元按数组顺序排。每个单元从新的一周开始，占 ceil(hours / hoursPerWeek) 周，模块自己算周次和日期，不写进数据。
-- `id`：u1、u2……建好后不改（进度按 id 记）。插入新单元用没用过的号（如 u9），顺序看数组位置。
-- `stage`：所属阶段，单元列表按它分组；相邻单元同一阶段才归成一组。
-- `page`：单元页路径，**相对计划文件夹**（如 `01 Python 基础/01 Python 基础.md`，不带计划文件夹名）；还没拆的单元不写，指南上显示「快学到时让助手拆这一单元」。
-- `goals`、`deliverable`、`page`：只给已经拆出单元页的单元写；还没拆的单元只写 id、stage、title、hours，拆的时候再补。
-- `goals`：学习目标，每条一句话写「学完能做到什么」；`check` 可选，写怎么算做到。
-- `deliverable.kind`：`quiz`（自测：助手按单元材料出题、用户作答、助手批改）、`homework`（作业：用户写在单独的页面，链接到单元页，交给助手批改）、`notes`（笔记：同作业，批改只提意见）。`text` 一句话说明交什么。研究型单元一般用 notes 或 homework。
+- `id`：u1、u2……建好后不改（进度按 id 记）。插入新单元用没用过的号（如 u20），顺序看数组位置。
+- `stage`：所属阶段，单元列表按它分组；相邻单元同一阶段才归成一组。「展开这一阶段」按它找单元。
+- `goals`：学习目标，每条一句话写「学完能做到什么」；`check` 可选，写怎么算做到。出题和批改都对着它。
+- `materials`：2–4 条，每条 `title`（照页面写）、`url`（**web_search 找到、fetch_url 核实过**）、`note`（看哪部分、为什么看）、`minutes`（大概多久）。
+- **展开** = 写了 goals 和 materials。一共 12 个单元以内全部展开；超过的，后面没展开的只写 id、stage、title、hours，单元列表上显示「展开」按钮。
+- **不写** `page`、`deliverable`：单元页由 app 建、路径记在进度里；交付方式由用户进单元后选。老计划里有这两个字段的照样能用，不用删，也不要再写。
+- 单元页建好以后以页面为准：用户可能在页面上改了材料，之后再加材料加到页面上，不改这里。
 
-## progress-<id>.json（不要主动改）
+## progress-<id>.json（只读，不要改）
 
-`<主题>/.data/progress-<id>.json` 由模块和后台批改任务写，平铺的键：
+`<主题>/.data/progress-<id>.json` 只由 app 写（模块操作、助手用 submit_result 交回的结果），平铺的键：
 
-- `quiz-<单元id>`：出题任务，`{status, result: {questions: [{id, q}]}}`。
-- `answers-<单元id>`：用户的回答。
-- `grade-<单元id>`：批改任务，`{status, result: {verdict: "pass" | "revise", summary, comments}}`。verdict 为 pass 就算这个单元完成。
-- `manual-<单元id>`：用户自己标了完成（`{at}`）。
+- `page-<单元id>`：单元页建在哪（`{page}`，相对计划文件夹）。有它就说明用户已经开始学这个单元。
+- `choice-<单元id>`：用户选的交付方式（`{kind: "quiz" | "notes"}`）。
+- `quiz-<单元id>`：出的题（`{status, result: {questions} | {prompts}}`）。
+- `answers-<单元id>`、`locked-<单元id>`、`sheet-<单元id>`：作答、重做时锁住的题、笔记作答页。
+- `grade-<单元id>`：批改结论（`{status, result: {verdict: "pass" | "revise", summary, comments: [{ref?, text}]}}`）。verdict 为 pass 就算这个单元完成。**展开后面的单元时参考这里的 comments**。
+- `manual-<单元id>`：用户自己标了完成。
 
-单元完成 = 批改通过或手动完成。总进度 = 完成的单元数 / 单元总数。
+单元完成 = 批改通过或手动完成。总进度 = 完成的单元数 / 单元总数。用户要改进度，让他在单元页交付里操作。
 
 ## 模块
 
@@ -87,15 +92,16 @@
 
 这一节就是全部用法：照下面的写法原样写，只改 title 和 id。组件按自己所在的计划文件夹找到 plan-<id>.json 和 progress-<id>.json，文字、样式、状态都自己画，所以学习指南和单元页都要放在计划文件夹里（PlanCalendar 也一样）。不用 EditableText，不用读「写交互模块」技能，也不用找组件源码（app 里看不到）。
 
-单元页的两个组件有一个可选参数 `unit`（单元 id）：不写时组件按当前页面去计划里找 `page` 指向这一页的单元；写了（如 `unit="u1"`）就按 id 找。两种都行，**推荐不写**：单元和页面只靠 `page` 对上一处，不会出现 page 和 unit 指向两个单元的情况。
+单元页、作答页由 app 建，上面的模块也由 app 放好；你只在学习指南上写模块。
 
 | 组件 | 放在哪 | 显示什么 | permissions |
 | --- | --- | --- | --- |
 | `PlanOverview` | 学习指南 | 总进度、开始日期 / 每周小时（点开是按周月历，可以改）、现在学哪个单元和「去学习」 | `["data"]` |
-| `PlanUnits` | 学习指南 | 全部单元按阶段分组：状态、第几周、交付方式、「去学习」 | `["data"]` |
+| `PlanUnits` | 学习指南 | 全部单元按阶段分组：状态、第几周、「去学习」；没展开的单元「展开」、阶段旁「展开这一阶段」（打开助手对话叫你展开） | `["data"]` |
 | `PlanCalendar` | 任意（可选） | 单独的按周月历 | `["data"]` |
-| `UnitGoals` | 单元页 | 这个单元的学习目标 | `["data"]` |
-| `UnitDeliverable` | 单元页 | 交付：「去测试」（自测）、「交给助手批改」，批改中 / 需要修改 / 通过 / 手动完成 | `["data","assistant"]` |
+| `UnitGoals` | 单元页（app 放） | 这个单元的学习目标 | `["data"]` |
+| `UnitDeliverable` | 单元页（app 放） | 交付：选做自测 / 写笔记、作答、交卷、批改结论 | `["files","data","assistant"]` |
+| `DeliverableSheet` | 笔记作答页（app 放） | 作答页页顶：状态、交给助手批改、批改意见 | `["data","assistant"]` |
 
 写法（学习指南页）：
 
@@ -117,24 +123,4 @@ export default function Units() {
 ```
 ````
 
-单元页（id 里带上单元 id，页内不重复就行；组件不写 unit）：
-
-````
-```reading-module {"version":1,"title":"学习目标","format":"react","layout":"block","width":100,"id":"goals-u1","permissions":["data"]}
-import { UnitGoals } from "@/components/plan"
-
-export default function Goals() {
-  return <UnitGoals />
-}
-```
-
-```reading-module {"version":1,"title":"交付","format":"react","layout":"block","width":100,"id":"deliverable-u1","permissions":["data","assistant"]}
-import { UnitDeliverable } from "@/components/plan"
-
-export default function Deliverable() {
-  return <UnitDeliverable />
-}
-```
-````
-
-用户第一次在模块里操作时，app 会问一次是否允许这个模块读写本主题的数据、请助手做事。
+这些模块只引用 `@/components/plan`，app 直接放行，不会问用户要权限。

@@ -7,8 +7,11 @@
  * 消息约定见 @reading/core/agent。
  */
 
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { splitAttachmentBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
+import { isAgentTaskSkill, splitAttachmentBlock, splitContextBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
 import { setHandedKeys } from '@reading/core/keychain';
 import type {
   AgentAttachment,
@@ -20,7 +23,7 @@ import type {
   PageChange,
 } from '@reading/core/agent';
 
-import { createWenjiAgent, type WenjiAgent } from './agent.js';
+import { createWenjiAgent, DEFAULT_SKILLS_DIR, type WenjiAgent } from './agent.js';
 import { MissingApiKeyError } from './models.js';
 import { taskSessionsDir } from './paths.js';
 import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
@@ -49,6 +52,18 @@ function textParts(content: unknown): string {
   return (content as ContentPart[]).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
 }
 
+/**
+ * 后台任务点名的技能：读 <技能目录>/<名字>/SKILL.md，去掉 frontmatter。只认白名单（AGENT_TASK_SKILLS），读不到为 null
+ */
+export async function loadTaskSkill(name: string, skillsDir = DEFAULT_SKILLS_DIR): Promise<{ name: string; body: string; dir: string } | null> {
+  if (!isAgentTaskSkill(name)) return null;
+  const dir = join(skillsDir, name);
+  const text = await readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => null);
+  if (!text) return null;
+  const body = text.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+  return body ? { name, body, dir } : null;
+}
+
 /** 会话里的消息 → 界面回放用的记录（较早内容整理过的只剩一条分隔线） */
 export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[] {
   const items: AgentHistoryItem[] = [];
@@ -61,13 +76,14 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
       const { skill, text: afterSkill } = splitSkillBlock(textParts(raw.content).trim());
       const split = splitAttachmentBlock(afterSkill);
       const { attachments } = split;
-      const { text, quote } = splitQuoteBlock(split.text);
+      const { text: afterQuote, quote } = splitQuoteBlock(split.text);
+      const { text, context } = splitContextBlock(afterQuote);
       const images = Array.isArray(raw.content)
         ? (raw.content as ContentPart[]).filter(p => p.type === 'image' && p.data).map(p => `data:${p.mimeType ?? 'image/png'};base64,${p.data}`)
         : [];
       const files = attachments.filter((a): a is AgentAttachment => a.kind !== 'image' && typeof a.path === 'string');
-      if (text || skill || images.length || files.length || quote) {
-        items.push({ kind: 'user', text, ...(skill ? { skill } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
+      if (text || skill || images.length || files.length || quote || context) {
+        items.push({ kind: 'user', text, ...(skill ? { skill } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}), ...(context ? { context } : {}) });
       }
     } else if (role === 'assistant') {
       const parts = (raw.content ?? []) as ContentPart[];
@@ -117,12 +133,19 @@ export function runHost(port: HostPort): void {
   const start = async (options: AgentStartOptions): Promise<AgentStarted> => {
     close();
     setHandedKeys(options.keys ?? {});
+    // 结果去处：新对话按 bind 绑定；打开老会话按会话文件里记的恢复（没记就没有 submit_result）
+    let sessionPath: string | null = null;
     const next = await createWenjiAgent({
       session: options.session,
       model: options.model,
       apiKey: options.apiKey,
       allowBash: options.allowBash,
+      result: {
+        ...(options.session === 'new' && options.bind ? { binding: options.bind } : {}),
+        submit: (value, binding) => port.post({ type: 'event', event: { type: 'result', binding, value, session: sessionPath } }),
+      },
     });
+    sessionPath = next.session.sessionFile ?? null;
     agent = next;
     unsubscribe = next.subscribe(event => port.post({ type: 'event', event }));
     if (phoenixUrl) {
@@ -131,9 +154,11 @@ export function runHost(port: HostPort): void {
     return { sessionPath: next.session.sessionFile ?? null, model: next.model, history: historyOf(next.session.messages) };
   };
 
-  // 后台任务：每个任务一个只读会话（不能写、不能问人、不附位置行），会话文件放 sessions/tasks
+  // 后台任务：每个任务一个只读会话（不能写、不能问人、不附位置行），会话文件放 sessions/tasks。
+  // 结果用 submit_result 交回；没给去处的按任意 JSON
   const tasks = createTaskRunner({
-    create: options => createWenjiAgent({
+    loadSkill: name => loadTaskSkill(name),
+    create: (options, submit) => createWenjiAgent({
       mode: 'background',
       readOnly: true,
       interactive: false,
@@ -143,6 +168,10 @@ export function runHost(port: HostPort): void {
       model: options.model,
       apiKey: options.apiKey,
       ...(options.lang ? { lang: options.lang } : {}),
+      result: {
+        binding: options.bind ?? { topic: options.topic ?? '', data: '', key: '', kind: 'json' },
+        submit,
+      },
     }),
   });
 
@@ -159,7 +188,7 @@ export function runHost(port: HostPort): void {
         const current = need();
         tracer?.begin(request.text);
         // 一轮跑完才 resolve：不等它，结果都走事件
-        current.send(request.text, request.attachments ?? [], request.quote).catch((e: unknown) => {
+        current.send(request.text, request.attachments ?? [], request.quote, request.context).catch((e: unknown) => {
           port.post({ type: 'event', event: { type: 'error', kind: 'other', message: (e as Error).message ?? String(e) } });
           port.post({ type: 'event', event: { type: 'done', aborted: true, tokens: 0, cost: 0 } });
         });

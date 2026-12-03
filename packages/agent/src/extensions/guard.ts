@@ -11,7 +11,7 @@
  *     每条命令先问用户（套了沙箱时可以选「本次对话都允许」）。powershell 一律不给；
  *  4. 后台会话（没人看着）只能做加法：没有 bash / edit，write 只能新建文件，别的工具按动作放行；
  *  5. 只读任务（模块请助手做事，readOnly）什么都不能写：只放行读文件、读订阅、看地图、读网页、搜索这几件，
- *     结果全靠最后输出的 JSON 交回。
+ *     结果用 submit_result 交回。
  *
  * checkToolCall 是纯函数，便于单测；guardExtension 把它挂到 Pi 的 tool_call 事件上。
  */
@@ -56,12 +56,12 @@ const BACKGROUND_ALLOWED_ACTIONS: Readonly<Record<string, readonly string[]>> = 
 /** 后台会话整件不给的工具：花用户钱的转写、执行命令、改已有文件 */
 const BACKGROUND_BLOCKED_TOOLS: readonly string[] = ['transcribe_media'];
 
-/** 只读任务能用的工具（白名单，没列的一律拦）：读文件四件、读订阅、看地图、读网页、搜索、加载工具 */
+/** 只读任务能用的工具（白名单，没列的一律拦）：读文件四件、读订阅、看地图、读网页、搜索、加载工具、交回结果 */
 export const READ_ONLY_TOOLS: readonly string[] = [
-  ...FS_READ_TOOLS, 'check_feeds', 'manage_feeds', 'check_maps', 'fetch_url', 'web_search', 'tool_search',
+  ...FS_READ_TOOLS, 'check_feeds', 'manage_feeds', 'check_maps', 'fetch_url', 'web_search', 'tool_search', 'submit_result',
 ];
 
-const READ_ONLY_DENIED = '这是只读任务，不能写文件、不能改资料库，也不能执行命令。需要的结果放进最后输出的 JSON 里交回。';
+const READ_ONLY_DENIED = '这是只读任务，不能写文件、不能改资料库，也不能执行命令。需要的结果用 submit_result 交回。';
 
 /** `~`、`@` 前缀和相对路径都展开成绝对路径（与 Pi 自己解析路径的口径一致） */
 export function expandToAbsolute(raw: string, cwd: string): string {
