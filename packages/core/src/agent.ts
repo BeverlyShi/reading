@@ -5,6 +5,8 @@
  * 界面（src/）。这里只有类型和常量，不带任何运行时依赖。
  */
 
+import type { ResultBinding } from './assessment.js';
+
 export type PageChangeAction = 'create' | 'edit' | 'delete';
 
 export interface PageChange {
@@ -59,6 +61,11 @@ export type WenjiEvent =
   | { type: 'retry'; attempt: number; maxAttempts: number; error: string }
   /** 缺 key / key 无效出「填 key」卡，其余出报错行 */
   | { type: 'error'; kind: WenjiErrorKind; message: string }
+  /**
+   * 绑定了结果去处的对话里，助手用 submit_result 交回了一份（已校验的）结果；界面按 binding 写进主题数据。
+   * 同一会话可以交多次（改判），以最后一次为准。session：会话文件
+   */
+  | { type: 'result'; binding: ResultBinding; value: unknown; session: string | null }
   /** Pi 不会再自动继续：停止按钮变回发送 */
   | { type: 'done'; aborted: boolean; tokens: number; cost: number };
 
@@ -268,10 +275,15 @@ export interface AgentStartOptions {
    */
   keys?: Record<string, string>;
   allowBash: boolean;
+  /**
+   * 新对话的结果去处（只对 session: 'new' 有效）：会话带上 submit_result，结果经 result 事件交给界面。
+   * 记进会话文件，之后打开这段对话自动恢复
+   */
+  bind?: ResultBinding;
 }
 
 /**
- * 后台任务（模块请助手做事，学习路线批 2）：独立会话、只读，跑完把最后输出的 JSON 交回。
+ * 后台任务（模块请助手做事，学习路线批 2）：独立会话、只读，结果用 submit_result 交回。
  * 和聊天的会话互不影响：关掉、切换聊天不会打断任务
  */
 export interface AgentTaskOptions {
@@ -289,6 +301,8 @@ export interface AgentTaskOptions {
   apiKey?: string;
   /** 同 AgentStartOptions.keys */
   keys?: Record<string, string>;
+  /** 结果去处与格式；不给按任意 JSON（kind: 'json'） */
+  bind?: ResultBinding;
 }
 
 /** task 的回复：任务失败也是正常回复（ok: false），不走请求失败 */

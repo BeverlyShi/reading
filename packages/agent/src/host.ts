@@ -117,12 +117,19 @@ export function runHost(port: HostPort): void {
   const start = async (options: AgentStartOptions): Promise<AgentStarted> => {
     close();
     setHandedKeys(options.keys ?? {});
+    // 结果去处：新对话按 bind 绑定；打开老会话按会话文件里记的恢复（没记就没有 submit_result）
+    let sessionPath: string | null = null;
     const next = await createWenjiAgent({
       session: options.session,
       model: options.model,
       apiKey: options.apiKey,
       allowBash: options.allowBash,
+      result: {
+        ...(options.session === 'new' && options.bind ? { binding: options.bind } : {}),
+        submit: (value, binding) => port.post({ type: 'event', event: { type: 'result', binding, value, session: sessionPath } }),
+      },
     });
+    sessionPath = next.session.sessionFile ?? null;
     agent = next;
     unsubscribe = next.subscribe(event => port.post({ type: 'event', event }));
     if (phoenixUrl) {
@@ -131,9 +138,10 @@ export function runHost(port: HostPort): void {
     return { sessionPath: next.session.sessionFile ?? null, model: next.model, history: historyOf(next.session.messages) };
   };
 
-  // 后台任务：每个任务一个只读会话（不能写、不能问人、不附位置行），会话文件放 sessions/tasks
+  // 后台任务：每个任务一个只读会话（不能写、不能问人、不附位置行），会话文件放 sessions/tasks。
+  // 结果用 submit_result 交回；没给去处的按任意 JSON
   const tasks = createTaskRunner({
-    create: options => createWenjiAgent({
+    create: (options, submit) => createWenjiAgent({
       mode: 'background',
       readOnly: true,
       interactive: false,
@@ -143,6 +151,10 @@ export function runHost(port: HostPort): void {
       model: options.model,
       apiKey: options.apiKey,
       ...(options.lang ? { lang: options.lang } : {}),
+      result: {
+        binding: options.bind ?? { topic: options.topic ?? '', data: '', key: '', kind: 'json' },
+        submit,
+      },
     }),
   });
 

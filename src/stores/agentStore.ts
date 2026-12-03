@@ -49,6 +49,8 @@ import {
   startAgent,
   stopAgent,
 } from '@/services/agentService';
+import { writeBoundResult } from '@/services/agent/boundResults';
+import { useWikiStore } from '@/stores/wikiStore';
 import { skillText, splitSkillText, toWireText, typedSkillText } from '@/services/agent/slashSkills';
 
 export type AgentBlock =
@@ -223,6 +225,9 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
     case 'error':
       if (e.kind === 'missing_key' || e.kind === 'invalid_key') return [...blocks, { kind: 'needKey', invalid: e.kind === 'invalid_key' }];
       return [...blocks, { kind: 'error', errorKind: e.kind, message: e.message }];
+    case 'result':
+      // 交回的结果在 init 的监听里写进主题数据（services/agent/boundResults），对话里只留 submit_result 那条活动行
+      return blocks;
     case 'done': {
       // 没回答的确认/提问随这一轮结束作废；还在转的活动行算没跑完
       const settled = blocks
@@ -280,6 +285,12 @@ export const useAgentStore = create<AgentState>((set, get) => {
       listening = true;
       set({ model: await getAgentModel() });
       await onAgentEvent(e => {
+        if (e.type === 'result') {
+          // 绑定了结果去处的对话交回了结果：写进主题数据（模块跟着变），对话里不另出卡
+          const root = useWikiStore.getState().root;
+          if (root) void writeBoundResult(root, e.binding, e.value, e.session).catch(err => console.warn('[submit_result] write failed:', err));
+          return;
+        }
         set(s => {
           const next: Partial<AgentState> = { blocks: applyEvent(s.blocks, e) };
           if (e.type === 'done') {

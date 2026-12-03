@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import type { AgentAttachment, AgentHostMessage, AgentHostRequest, AgentModelId, AgentQuote } from '@reading/core/agent';
+import { isResultBinding } from '@reading/core/assessment';
 import { getApiKey } from '@reading/core/keychain';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
@@ -141,6 +142,8 @@ registerCommand('agent_start', a => {
       apiKey: keys.deepseek,
       keys,
       allowBash: Boolean(a.allowBash),
+      // 模块打开的对话：结果去处（只对新对话有效）
+      ...(session === 'new' && isResultBinding(a.bind) ? { bind: a.bind } : {}),
     },
   });
 });
@@ -171,6 +174,7 @@ registerCommand('agent_task', a => {
       ...(a.lang === 'en' || a.lang === 'zh' ? { lang: a.lang as 'zh' | 'en' } : {}),
       apiKey: keys.deepseek,
       keys,
+      ...(isResultBinding(a.bind) ? { bind: a.bind } : {}),
     },
   });
 });

@@ -15,6 +15,7 @@ import { join, resolve } from 'node:path';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { formatAttachmentBlock, formatQuoteBlock, type AgentAttachment, type AgentQuote } from '@reading/core/agent';
+import { isResultBinding, type ResultBinding } from '@reading/core/assessment';
 import { checkWikiFile } from '@reading/core/tools';
 import { getAppDataDir } from '@reading/core/paths';
 import type { DispatchPorts } from '@reading/mcp/dispatch';
@@ -34,6 +35,7 @@ import { createCodeTools } from './tools/codeTools.js';
 import { deepseekPageFallback, fetchUrlTool } from './tools/fetchUrl.js';
 import { createBookTextReader } from './tools/bookTextRead.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
+import { submitResultTool } from './tools/submitResult.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 import { activateTools, loadedFromBranch, toolLoadModeFrom, toolSearchTool, type ToolLoadMode } from './tools/toolSearch.js';
 import { webSearchTool } from './tools/webSearch.js';
@@ -49,6 +51,27 @@ export const COMPACT_AT_TOKENS = 100_000;
 export const KEEP_RECENT_TOKENS = 20_000;
 
 export type ThinkingLevel = 'off' | 'low' | 'high' | 'max';
+
+/** 会话文件里记结果去处的那条自定义记录（不发给模型） */
+export const RESULT_BINDING_ENTRY = 'wenji.result-binding';
+
+/**
+ * 结果去处：会话带它才有 submit_result。新会话给 binding（记进会话文件）；打开老会话可以不给，按会话文件里记的恢复，
+ * 都没有就不加这件工具。submit 收到的是校验、整理过的结果
+ */
+export interface ResultChannel {
+  binding?: ResultBinding;
+  submit(value: unknown, binding: ResultBinding): void;
+}
+
+/** 会话记录里最后记下的结果去处 */
+export function bindingInEntries(entries: readonly unknown[]): ResultBinding | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const e = entries[i] as { type?: unknown; customType?: unknown; data?: unknown } | null;
+    if (e?.type === 'custom' && e.customType === RESULT_BINDING_ENTRY && isResultBinding(e.data)) return e.data;
+  }
+  return null;
+}
 
 export type SessionChoice =
   | 'new'
@@ -77,7 +100,7 @@ export interface WenjiAgentOptions {
   sessionDir?: string;
   /**
    * 只读任务（模块请助手做事）：守门只放行读文件、读订阅、看地图、读网页、搜索，写文件、写库一律拦（见 guard.ts）；
-   * 结果靠最后输出的 JSON 交回。不看 interactive 也给 fetch_url（任务可能要读课程链接）
+   * 结果用 submit_result 交回（见 result）。不看 interactive 也给 fetch_url（任务可能要读课程链接）
    */
   readOnly?: boolean;
   /** 工具分发的依赖；默认直开用户的库（不跑迁移）+ 转发给在跑的 app */
@@ -101,6 +124,8 @@ export interface WenjiAgentOptions {
    * 默认看环境变量 WENJI_TOOL_LOAD_MODE（activate | inline），再默认 activate。见 tools/toolSearch.ts
    */
   toolLoadMode?: ToolLoadMode;
+  /** 结果去处（后台任务、模块打开的对话）；见 ResultChannel */
+  result?: ResultChannel;
 }
 
 export interface WenjiAgent {
@@ -112,6 +137,8 @@ export interface WenjiAgent {
   tools: string[];
   /** 这次用的中途加载接法 */
   toolLoadMode: ToolLoadMode;
+  /** 这段会话的结果去处；没有绑定为 null */
+  binding: ResultBinding | null;
   /** 界面事件（见 events.ts）；返回取消订阅 */
   subscribe(listener: (event: WenjiEvent) => void): () => void;
   /**
@@ -341,6 +368,11 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
           ? pi.SessionManager.create(wikiRoot, sessionDir)
           : pi.SessionManager.open(choice.open, sessionDir);
 
+    // 结果去处：新给的记进会话文件（不发给模型），打开老会话按记录恢复
+    const channel = opts.result;
+    const binding = channel ? channel.binding ?? bindingInEntries(sessionManager.getEntries()) : null;
+    if (channel?.binding) sessionManager.appendCustomEntry(RESULT_BINDING_ENTRY, channel.binding);
+
     // 文件和通用：read / write / edit / bash（没有 bash 时换成 grep / find / ls）/ ask_user / tool_search；
     // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url / web_search。
     // Pi 自带的 tool_search、codemode、MCP 是内置扩展，SDK 会话不加载（noExtensions 也关着），这里的 tool_search 是自己写的
@@ -368,6 +400,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         lang,
       }),
       ...(interactive ? [askUserTool(ask, lang)] : []),
+      ...(binding && channel ? [submitResultTool(binding.kind, lang, value => channel.submit(value, binding))] : []),
       ...createWenjiTools(lang, ports, opts.overrideTool),
       ...(interactive || opts.readOnly ? [fetchUrlTool(lang, undefined, deepseekPageFallback(deepseekKey, lang))] : []),
       webSearchTool(lang, deepseekKey, { override: opts.overrideTool }),
@@ -415,6 +448,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       },
       tools,
       toolLoadMode,
+      binding,
       subscribe(listener) {
         listeners.add(listener);
         return () => listeners.delete(listener);

@@ -1,16 +1,19 @@
 /**
  * moduleAssistantAction — 模块动作 assistant.run：请助手在后台做一件事，结果写进主题共享数据（学习路线 · 批 2）。
  *
- * 调用 `{ task, input?, writeTo: { data, key } }`：
+ * 调用 `{ task, input?, writeTo: { data, key }, result? }`：
  *   · 立即把 `writeTo.data` 这份数据的 `writeTo.key` 写成 `{ status: 'running', taskId, startedAt }`，返回 `{ taskId }`；
  *   · 后台请助手做（只读会话，见 services/agent/assistantTask.ts），结束后重新读盘再合并，写成
  *     `{ status: 'done', taskId, result, startedAt, finishedAt }` 或 `{ status: 'failed', taskId, error, startedAt, finishedAt }`。
  *     这个键已经被同一模块更新的任务占了（taskId 不同）就不写，免得旧结果盖掉新任务。
+ *   · 助手用 submit_result 交回结果，格式按 `result`（quiz / notes-prompts / grade，见 @reading/core/assessment；
+ *     不给 = json，任意 JSON）。写之前按同一份校验再查一遍，不合格记失败。
  * 任务挂在这一层（不挂在 iframe 上），用户切走页面不丢；app 关掉就丢了（组件按 startedAt 判断超时）。
  * 时间都是毫秒时间戳。限流：同一模块 1 分钟最多 ASSISTANT_RATE_LIMIT 个任务。
  */
 import i18n from '@/i18n';
 import { runAssistantTask } from '@/services/agent/assistantTask';
+import { isResultKind, validateResult, type ResultKind } from '@reading/core/assessment';
 import { isModuleJsonObject, MODULE_ID_RE } from '@reading/core/wikiModuleSpec';
 import { ModuleCallError } from './moduleCallError';
 import type { ModuleAction, ModuleActionParams } from './moduleActions';
@@ -51,7 +54,7 @@ export function waitAssistantTask(taskId: string): Promise<void> {
   return pending.get(taskId) ?? Promise.resolve();
 }
 
-type ErrorKey = 'badTask' | 'badInput' | 'badWriteTo' | 'notInTopic' | 'rateLimited';
+type ErrorKey = 'badTask' | 'badInput' | 'badWriteTo' | 'badResult' | 'notInTopic' | 'rateLimited';
 
 const fail = (key: ErrorKey, options: Record<string, unknown> = {}): never => {
   throw new ModuleCallError(i18n.t(`editor:module.call.${key}`, options));
@@ -62,6 +65,7 @@ interface AssistantRunParams {
   input: unknown;
   data: string;
   key: string;
+  kind: ResultKind;
 }
 
 /** input 必须是 JSON 值（对象、数组、字符串、数字、布尔、null），序列化后不超上限；没给当 null */
@@ -83,7 +87,9 @@ function parseParams(params: ModuleActionParams): AssistantRunParams {
     || typeof key !== 'string' || !key.trim() || key.length > ASSISTANT_KEY_MAX || key === '__proto__') {
     return fail('badWriteTo');
   }
-  return { task, input: params.input ?? null, data, key };
+  const kind = params.result ?? 'json';
+  if (!isResultKind(kind)) return fail('badResult');
+  return { task, input: params.input ?? null, data, key, kind };
 }
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -114,7 +120,7 @@ export const assistantRunAction: ModuleAction = {
     return i18n.t('editor:module.action.assistantRun', { task: short });
   },
   run: async (ctx, params) => {
-    const { task, input, data, key } = parseParams(params);
+    const { task, input, data, key, kind } = parseParams(params);
     if (!ctx.root || !ctx.topic) return fail('notInTopic');
     const root = ctx.root;
     const topic = ctx.topic;
@@ -141,8 +147,11 @@ export const assistantRunAction: ModuleAction = {
     const finish = async () => {
       let entry: Record<string, unknown>;
       try {
-        const result = await runAssistantTask({ id: taskId, task, input, topic });
-        entry = { status: 'done', taskId, result: result ?? null, startedAt, finishedAt: Date.now() };
+        const result = await runAssistantTask({ id: taskId, task, input, topic, bind: { topic, data, key, kind } });
+        // 助手那边已经校验过；跨进程来的值再查一遍再写
+        const checked = validateResult(kind, result);
+        if (!checked.ok) throw new Error(i18n.t('editor:module.assistant.badValue', { errors: checked.errors.join('; ') }));
+        entry = { status: 'done', taskId, result: checked.value ?? null, startedAt, finishedAt: Date.now() };
       } catch (e) {
         entry = { status: 'failed', taskId, error: errorText(e), startedAt, finishedAt: Date.now() };
       }

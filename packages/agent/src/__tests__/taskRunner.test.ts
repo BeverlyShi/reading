@@ -5,8 +5,8 @@ import type { AgentTaskOptions } from '@reading/core/agent';
 import { createTaskRunner, type TaskAgent } from '../taskRunner.js';
 import { taskErrorText } from '../taskPrompt.js';
 
-/** 假会话：send 挂到 finish（或 stop）才结束，最后一条助手消息由 reply 给 */
-function fakeAgent() {
+/** 假会话：send 挂到 finish（或 stop）才结束；submit 模拟助手调 submit_result，reply 只回一句话 */
+function fakeAgent(onSubmit: (value: unknown) => void = () => {}) {
   let finish: () => void = () => {};
   const agent = {
     session: { messages: [] as unknown[] },
@@ -27,6 +27,10 @@ function fakeAgent() {
       agent.session.messages.push({ role: 'assistant', content: [{ type: 'text', text }] });
       finish();
     },
+    submit(...values: unknown[]) {
+      for (const value of values) onSubmit(value);
+      agent.reply('交好了');
+    },
     error(message: string) {
       agent.session.messages.push({ role: 'assistant', content: [], stopReason: 'error', errorMessage: message });
       finish();
@@ -42,8 +46,8 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
 function runnerWith(extra: { maxConcurrent?: number; timeoutMs?: number } = {}) {
   const agents: Fake[] = [];
-  const create = vi.fn(async () => {
-    const agent = fakeAgent();
+  const create = vi.fn(async (_options: AgentTaskOptions, submit: (value: unknown) => void) => {
+    const agent = fakeAgent(submit);
     agents.push(agent);
     return agent as unknown as TaskAgent;
   });
@@ -51,13 +55,13 @@ function runnerWith(extra: { maxConcurrent?: number; timeoutMs?: number } = {}) 
 }
 
 describe('createTaskRunner', () => {
-  it('跑完取最后一个 json 代码块，会话随即关掉；提示词带任务与主题', async () => {
+  it('结果是 submit_result 交回的那份，会话随即关掉；提示词带任务与主题', async () => {
     const { runner, agents } = runnerWith();
     const done = runner.run(opts('a'));
     await tick();
     expect(agents[0].sent[0]).toContain('出题');
     expect(agents[0].sent[0]).toContain('`AI/`');
-    agents[0].reply('好的\n```json\n{"q":[1]}\n```');
+    agents[0].submit({ q: [1] });
     expect(await done).toEqual({ ok: true, value: { q: [1] } });
     expect(agents[0].disposed).toBe(true);
     expect(runner.running()).toEqual([]);
@@ -69,12 +73,12 @@ describe('createTaskRunner', () => {
     await tick();
     expect(create).toHaveBeenCalledTimes(2);
     expect(runner.running()).toEqual(['a', 'b']);
-    agents[0].reply('1');
+    agents[0].submit(1);
     await tick();
     await tick();
     expect(create).toHaveBeenCalledTimes(3);
-    agents[1].reply('2');
-    agents[2].reply('3');
+    agents[1].submit(2);
+    agents[2].submit(3);
     expect(await Promise.all(results)).toEqual([
       { ok: true, value: 1 }, { ok: true, value: 2 }, { ok: true, value: 3 },
     ]);
@@ -85,7 +89,7 @@ describe('createTaskRunner', () => {
     const first = runner.run(opts('a'));
     expect(await runner.run(opts('a'))).toEqual({ ok: false, error: taskErrorText('duplicate') });
     await tick();
-    agents[0].reply('1');
+    agents[0].submit(1);
     expect(await first).toEqual({ ok: true, value: 1 });
   });
 
@@ -119,7 +123,25 @@ describe('createTaskRunner', () => {
     expect(await runner.cancel('zzz')).toBe(false);
   });
 
-  it('开会话失败、模型出错、结果不是 JSON：都 resolve 失败，不 reject，并接着跑后面的', async () => {
+  it('交多次以最后一次为准；交回后即使收尾出错也算完成', async () => {
+    const { runner, agents } = runnerWith();
+    const a = runner.run(opts('a'));
+    await tick();
+    agents[0].submit({ v: 1 }, { v: 2 });
+    expect(await a).toEqual({ ok: true, value: { v: 2 } });
+
+    const create = vi.fn(async (_o: AgentTaskOptions, submit: (value: unknown) => void) => {
+      const agent = fakeAgent(submit);
+      setTimeout(() => {
+        submit({ v: 3 });
+        agent.error('连接断了');
+      }, 0);
+      return agent as unknown as TaskAgent;
+    });
+    expect(await createTaskRunner({ create }).run(opts('b'))).toEqual({ ok: true, value: { v: 3 } });
+  });
+
+  it('开会话失败、模型出错、没交回结果：都 resolve 失败，不 reject，并接着跑后面的', async () => {
     const create = vi.fn()
       .mockRejectedValueOnce(new Error('还没有设置 wiki 目录'))
       .mockImplementation(async () => {
@@ -132,14 +154,14 @@ describe('createTaskRunner', () => {
     expect(a).toEqual({ ok: false, error: '还没有设置 wiki 目录' });
     expect(b).toEqual({ ok: false, error: '额度用完了' });
 
+    // 只在回复里写了结果、没调 submit_result：算没交回
     const bad = createTaskRunner({
       create: async () => {
         const agent = fakeAgent();
-        setTimeout(() => agent.reply('做不了'), 0);
+        setTimeout(() => agent.reply('```json\n{"q":1}\n```'), 0);
         return agent as unknown as TaskAgent;
       },
     });
-    const c = await bad.run(opts('c'));
-    expect(!c.ok && c.error).toContain('不是 JSON');
+    expect(await bad.run(opts('c'))).toEqual({ ok: false, error: taskErrorText('noResult') });
   });
 });

@@ -155,7 +155,8 @@
       "failed": "Something went wrong: {{message}}",
       "badTask": "The task description must not be empty (up to {{max}} characters)",
       "badInput": "The input for the assistant must be JSON (up to 64 KB)",
-      "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty"
+      "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty",
+      "badResult": "result must be quiz, notes-prompts, grade or json"
     },
     "permission": {
       "files": "This module wants to create pages and folders in this topic",
@@ -192,7 +193,8 @@
     },
     "assistant": {
       "unavailable": "The assistant isn't available here: only the desktop app can ask the assistant to do things",
-      "noResult": "The assistant didn't return a result"
+      "noResult": "The assistant didn't return a result",
+      "badValue": "The result the assistant handed back has the wrong format: {{errors}}"
     },
     "dataChange": {
       "title": "The assistant changed this topic's data \"{{name}}\"",

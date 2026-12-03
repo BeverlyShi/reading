@@ -155,7 +155,8 @@
       "failed": "操作失败：{{message}}",
       "badTask": "任务说明不能为空，最多 {{max}} 字",
       "badInput": "交给助手的输入要是 JSON（最多 64 KB）",
-      "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空"
+      "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空",
+      "badResult": "result 只能是 quiz、notes-prompts、grade 或 json"
     },
     "permission": {
       "files": "这个模块想在本主题里新建页面和文件夹",
@@ -192,7 +193,8 @@
     },
     "assistant": {
       "unavailable": "这里用不了助手：只有桌面版能请助手做事",
-      "noResult": "助手没有交回结果"
+      "noResult": "助手没有交回结果",
+      "badValue": "助手交回的结果格式不对：{{errors}}"
     },
     "dataChange": {
       "title": "助手改了本主题的数据「{{name}}」",

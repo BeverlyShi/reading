@@ -2,14 +2,15 @@
  * taskRunner.ts — 后台任务（模块请助手做事，学习路线批 2）的排队与执行。
  *
  * 每个任务一个独立的只读会话（由 create 开），和聊天的会话互不相干：同时最多跑 TASK_MAX_CONCURRENT 个，多的排队；
- * 到 TASK_TIMEOUT_MS 中止算失败。跑完取最后一条助手消息里的 JSON（见 taskPrompt.ts），会话随即关掉。
+ * 到 TASK_TIMEOUT_MS 中止算失败。结果是助手用 submit_result 交回的最后一份（create 收到的 submit 回调记下它），
+ * 跑完没交回算失败；会话随即关掉。
  * run 的 Promise 一直挂到任务结束，任务失败也 resolve（ok: false），不 reject。
  */
 
 import type { AgentTaskOptions, AgentTaskResult } from '@reading/core/agent';
 
 import type { Lang } from './prompt.js';
-import { buildTaskPrompt, extractTaskJson, finalAssistant, TASK_MAX_CONCURRENT, TASK_TIMEOUT_MS, taskErrorText } from './taskPrompt.js';
+import { buildTaskPrompt, finalAssistant, TASK_MAX_CONCURRENT, TASK_TIMEOUT_MS, taskErrorText } from './taskPrompt.js';
 
 /** 任务要用到的那点会话能力（WenjiAgent 的子集，测试好替） */
 export interface TaskAgent {
@@ -20,7 +21,8 @@ export interface TaskAgent {
 }
 
 export interface TaskRunnerOptions {
-  create: (options: AgentTaskOptions) => Promise<TaskAgent>;
+  /** 开任务会话：会话里的 submit_result 交回结果时调 submit（可以多次，以最后一次为准） */
+  create: (options: AgentTaskOptions, submit: (value: unknown) => void) => Promise<TaskAgent>;
   maxConcurrent?: number;
   timeoutMs?: number;
 }
@@ -52,8 +54,11 @@ export function createTaskRunner(opts: TaskRunnerOptions): TaskRunner {
     let timedOut = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let agent: TaskAgent | null = null;
+    let submitted: { value: unknown } | null = null;
     try {
-      agent = await opts.create(job.options);
+      agent = await opts.create(job.options, value => {
+        submitted = { value };
+      });
       job.agent = agent;
       if (job.cancelled) return { ok: false, error: taskErrorText('cancelled', lang) };
       const current = agent;
@@ -64,11 +69,13 @@ export function createTaskRunner(opts: TaskRunnerOptions): TaskRunner {
       await agent.send(buildTaskPrompt(job.options, lang));
       if (timedOut) return { ok: false, error: taskErrorText('timeout', lang) };
       if (job.cancelled) return { ok: false, error: taskErrorText('cancelled', lang) };
+      // 交回过就算完成（交完之后的收尾出错不影响结果）
+      const result = submitted as { value: unknown } | null;
+      if (result) return { ok: true, value: result.value };
       const last = finalAssistant(agent.session.messages);
-      if (!last) return { ok: false, error: taskErrorText('empty', lang) };
-      if (last.error) return { ok: false, error: last.error };
-      if (last.aborted) return { ok: false, error: taskErrorText('cancelled', lang) };
-      return extractTaskJson(last.text, lang);
+      if (last?.error) return { ok: false, error: last.error };
+      if (last?.aborted) return { ok: false, error: taskErrorText('cancelled', lang) };
+      return { ok: false, error: taskErrorText('noResult', lang) };
     } catch (e) {
       if (timedOut) return { ok: false, error: taskErrorText('timeout', lang) };
       return { ok: false, error: (e as Error)?.message ?? String(e) };
