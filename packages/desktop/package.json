@@ -1,6 +1,6 @@
 {
   "name": "@reading/desktop",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "private": true,
   "description": "深读的 Electron 壳：主进程、预加载脚本（界面在仓库根的 src）。",
   "main": "dist/main.cjs",
