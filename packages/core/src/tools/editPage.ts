@@ -9,7 +9,7 @@
  * （页头只剩所属主题，换主题走 manage_files 的 move，页面关系写正文链接）。
  * 主题这个容器归 manage_topics，主题里的文件与文件夹（含替身、删页面）归 manage_files，读页面归 browse_topics。
  *
- * 能写的对外只有一种：页面（core 里的 output；老的概念页 / 实体页、遗留的 sources/ 页照样能改，对外也都叫页面）。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
+ * 能写的对外只有一种：页面（core 里的 output；遗留的 sources/ 页照样能改，对外也叫页面；概念页 / 实体页已取消）。**摘录只读**（阅读器生成、每段带块 id 与位置角标，
  * 改坏了跨页引用就断），**主题文件没有正文**（状态与改名走 manage_topics）。
  * 第五种是**速递**（工具面 V3 起由原 write_feed_digest 并入）：只支持 create，整篇交给 writeFeedDigest
  * 校验落盘（digests/ 是不进索引的独立分区）；对速递调别的动作一律拒绝。速递这一档两个宿主都能跑
@@ -90,8 +90,8 @@ const LEGACY_ACTIONS: Record<string, 'append' | 'replace' | 'edit_module'> = {
   edit_module: 'edit_module',
 };
 
-/** 能写的四种页面类型 */
-type WritableType = 'output' | 'source' | 'concept' | 'entity';
+/** 能写的两种页面类型 */
+type WritableType = 'output' | 'source';
 
 /**
  * kind 入参 → 页面类型：对外只有「页面」，旧值（总结 / 概念 / 实体及更早的叫法）、磁盘类型 id、
@@ -125,9 +125,9 @@ const KIND_TYPES: Record<string, WritableType> = {
   'entity page': 'output',
 };
 
-/** 页面的四种磁盘类型（output / 遗留的 source / 老的 concept、entity），对外都叫「页面」 */
+/** 页面的两种磁盘类型（output / 遗留的 source），对外都叫「页面」 */
 const isWritableType = (type: McpWikiPageType): type is WritableType =>
-  type === 'output' || type === 'source' || type === 'concept' || type === 'entity';
+  type === 'output' || type === 'source';
 
 /** 页面类型 → 对外说法（同 browse_topics 那张表，全工具按它说话） */
 const PAGE_LABEL: Record<McpUiLanguage, Record<McpWikiPageType, string>> = {
@@ -135,16 +135,12 @@ const PAGE_LABEL: Record<McpUiLanguage, Record<McpWikiPageType, string>> = {
     question: '主题',
     source: '页面',
     excerpt: '摘录',
-    concept: '页面',
-    entity: '页面',
     output: '页面',
   },
   en: {
     question: 'Topic',
     source: 'Page',
     excerpt: 'Excerpt',
-    concept: 'Page',
-    entity: 'Page',
     output: 'Page',
   },
 };
@@ -576,7 +572,7 @@ const MENTION_TITLE_MIN = 4;
 const AUTO_TITLE = /^(未命名页面|未命名总结|未命名文档|untitled page|untitled summary)/i;
 
 /**
- * 写完回给模型的自查提示：正文提到了已有页面（任何主题里的 output / concept / entity）的标题却没加 `[[ ]]`。
+ * 写完回给模型的自查提示：正文提到了已有页面（任何主题里的 output）的标题却没加 `[[ ]]`。
  * 不阻断，照着补一次 edit 就行。
  */
 function bodyWarnings(
@@ -589,7 +585,7 @@ function bodyWarnings(
   const text = stripCode(body);
   const linked = new Set(wikiLinks(body).map(name => name.toLowerCase()));
   const candidates = world.pages.filter(page =>
-    (page.type === 'output' || page.type === 'concept' || page.type === 'entity')
+    page.type === 'output'
     && page.title.toLowerCase() !== selfTitle.toLowerCase()
     && [...page.title.trim()].length >= MENTION_TITLE_MIN
     && !AUTO_TITLE.test(page.title.trim()));

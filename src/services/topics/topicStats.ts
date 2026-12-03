@@ -2,8 +2,8 @@
  * topicStats — 主题首页要的派生数：主题的资料、文档、未归类，以及卡片上的相对时间。
  *
  * 纯函数吃全库索引与书库，不碰盘。单一归属口径（与侧栏、资料列表的主题筛选同一份，见 buildBookTopicIndex）：
- * 主题的资料 = 页头 book_ids；文档（总结）/ 概念 / 实体 = 页头 topic 解析到这个主题的页。
- * 原文、总结、概念、实体都只属于一个主题，正文里的 `[[…]]` / `[[book:…]]` 只是引用，不算归属。
+ * 主题的资料 = 页头 book_ids；文档（总结）= 页头 topic 解析到这个主题的页。
+ * 原文、总结都只属于一个主题，正文里的 `[[…]]` / `[[book:…]]` 只是引用，不算归属。
  */
 
 import { buildNameIndex, resolveName, type WikiNameIndex } from '@/services/wiki/pageView';
@@ -30,7 +30,7 @@ function namesOf(index: WikiIndex): WikiNameIndex {
 
 /**
  * 这一页属于哪个主题：页头 topic 解析到的主题（单一归属，至多一个）。
- * 总结、概念、实体同一口径；别的类型照样按 topic 解析，调用方自己决定认不认
+ * 总结按它；别的类型照样按 topic 解析，调用方自己决定认不认
  */
 export function pageTopicRels(page: WikiPage, index: WikiIndex): string[] {
   if (!page.topic) return [];
@@ -58,16 +58,9 @@ export function topicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
     .sort(byRecentEdit);
 }
 
-/** 页头归属到该主题的概念与实体（两类混排），最近编辑的在前 */
-export function topicKnowledge(index: WikiIndex, topicRel: string): WikiPage[] {
-  return [...index.byType.concept, ...index.byType.entity]
-    .filter(page => pageTopicRels(page, index).includes(topicRel))
-    .sort(byRecentEdit);
-}
-
-/** 删除主题时连带删的页：单一归属下就是这个主题的全部总结、概念、实体（总结在前） */
+/** 删除主题时连带删的页：单一归属下就是这个主题的全部总结 */
 export function exclusiveTopicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
-  return [...topicOutputs(index, topicRel), ...topicKnowledge(index, topicRel)];
+  return topicOutputs(index, topicRel);
 }
 
 /** 主题删掉后会回到未归类的书：单一归属下就是这个主题的全部资料 */

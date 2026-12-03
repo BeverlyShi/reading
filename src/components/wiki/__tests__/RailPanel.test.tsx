@@ -9,7 +9,6 @@ import { render, screen, fireEvent } from '@testing-library/react';
 
 import { PageBrief, RailPanel, type RailTier } from '@/components/wiki/RailPanel';
 import { countOutputCitations } from '@/components/wiki/OutputCitations';
-import { buildNameIndex } from '@/services/wiki/pageView';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
@@ -37,10 +36,7 @@ async function renderRail(tier: RailTier, onResetMap?: () => void) {
       tier={tier}
       page={index.byRel.get(CENTER)!}
       isMain
-      index={index}
-      names={buildNameIndex(index)}
       aside={<div>主页元信息</div>}
-      onOpenPage={vi.fn()}
       onResetMap={onResetMap}
     />,
   );
@@ -116,20 +112,12 @@ describe('RailPanel · 两档', () => {
 });
 
 describe('PageBrief', () => {
-  it('非主栏聚焦时出状态与相关概念（都从索引现算），被引数那行已删', async () => {
+  it('非主栏聚焦时只出主题的研究状态（从索引现算），不再列相关概念', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
-    const onOpenPage = vi.fn();
-    render(
-      <PageBrief
-        page={index.byRel.get(CENTER)!}
-        index={index}
-        onOpenPage={onOpenPage}
-      />,
-    );
+    render(<PageBrief page={index.byRel.get(CENTER)!} />);
     expect(screen.getByText('待研究')).toBeTruthy();
     expect(screen.queryByText(/主题页引用/)).toBeNull();
-    fireEvent.click(screen.getByText('折现率'));
-    expect(onOpenPage).toHaveBeenCalledWith('concepts/折现率.md');
+    expect(screen.queryByText('折现率')).toBeNull();
   });
 });
 
@@ -137,7 +125,7 @@ describe('countOutputCitations', () => {
   it('入链里只数输出页', async () => {
     const index = await buildWikiIndex(memoryPorts(FILES));
     expect(countOutputCitations(index.byRel.get(CENTER)!, index)).toBe(1);
-    // 概念页只被问题页引用，输出一篇都没有
+    // 这一页只被主题页引用，输出一篇都没有
     expect(countOutputCitations(index.byRel.get('concepts/折现率.md')!, index)).toBe(0);
   });
 });

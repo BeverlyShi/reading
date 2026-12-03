@@ -24,7 +24,7 @@ import { setFrontmatterScalar } from './frontmatter';
 import { buildBookTopicIndex } from './topicBookIndex';
 import { EXCERPT_FILE_SUFFIX, excerptRelForSource, INBOX_DIR, topicDirOf } from './wikiLayout';
 import { isWikiLayoutV2 } from './wikiLayoutFlag';
-import { createExcerptPage, excerptPageContent } from '@/services/topics/createKnowledge';
+import { createExcerptPage, excerptPageContent } from '@/services/topics/pageFiles';
 import { citationColor, normalizeNote, NOTE_PREFIX, type HighlightColor } from './highlights';
 import type { WikiIndex } from './wikiIndex';
 

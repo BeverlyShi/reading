@@ -22,7 +22,7 @@ import { OUTPUT_DIR, type WikiIndex } from '@/services/wiki/wikiIndex';
 import { topicDirOf } from '@/services/wiki/wikiLayout';
 import { commitWiki, createFile, deleteFile, readFile, writeFile } from '@/services/wiki/wikiService';
 import { settleRenamedPages } from '@/stores/wikiIndexStore';
-import { cleanPageTitle, isReservedPageName, treeFileTitles } from './createKnowledge';
+import { cleanPageTitle, isReservedPageName, treeFileTitles } from './pageFiles';
 import { isUntitledOutputTitle, nextOutputRel } from './createOutput';
 import { rewriteTopicLinksInText } from './renameTopic';
 import i18n from '@/i18n';

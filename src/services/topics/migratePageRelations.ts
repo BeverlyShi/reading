@@ -2,7 +2,7 @@
  * migratePageRelations — 页头去掉「页面关系」（需求四）的存量迁移。
  *
  * 老页头带一块 `relations`（parent / children / related / depends_on / conflicts_with）。改成：
- *   · 总结 / 概念 / 实体：parent 里指向主题的那个写成页头 `topic: 主题名`（单一归属）；
+ *   · 总结：parent 里指向主题的那个写成页头 `topic: 主题名`（单一归属）；
  *   · 其余所有非空的关系值（parent 里多出来的、另外四种）搬进正文末尾一行「相关：[[A]]、[[B]]」，信息不丢；
  *   · 整块 relations 删掉。只动页头与正文末尾那一行，正文其余内容逐字节保留。
  * 原生主题文件改它 envelope 里的 head，「相关」那一行追加成文档末尾的一个段落。
@@ -29,7 +29,7 @@ import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiInde
 import { readFile, writeFile } from '@/services/wiki/wikiService';
 
 /** 只属于一个主题、页头写 topic 的三类 */
-const TOPIC_OWNED: readonly WikiPageType[] = ['output', 'concept', 'entity'];
+const TOPIC_OWNED: readonly WikiPageType[] = ['output'];
 
 const fold = (name: string) => name.trim().toLowerCase();
 

@@ -6,8 +6,8 @@
  * 模块写作规范已从这里下架，改成「交互模块写作规范」skill。这个 action 用不上的参数传了就忽略，
  * 并在返回里说清忽略了谁——模型偶尔会把上一轮的参数原样带上，静默忽略它只会让它以为答的是另一个问题。
  *
- * kind 四个固定值：主题 / 资料 / 页面 / 摘录。core 里的页面类型不变，对外 output / concept / entity
- * 与遗留的 source 页一律叫「页面」；旧值「原文」当资料、「总结」「概念」「实体」当页面，静默照认。
+ * kind 四个固定值：主题 / 资料 / 页面 / 摘录。对外 output 与遗留的 source 页一律叫「页面」
+ * （概念页 / 实体页已取消，并进页面）；旧值「原文」当资料、「总结」「概念」「实体」当页面，静默照认。
  *
  * 取数分两侧：**主题的真源是 wiki 里的主题文件**（question 页：新布局是主题文件夹里的 `主题.tiptap.json`，老布局在 questions/ 下），一个主题名下的
  * 资料 = 主题页头 book_ids（app 侧算好的 materialBookIds）。单一归属：一份资料只属于一个主题，
@@ -105,13 +105,11 @@ const STATUS_LABEL_EN: Record<string, string> = {
 /** 总览的分组顺序：手头在做的排最前，做完的沉底 */
 const STATUS_ORDER = ['部分回答', '未解答', '已回答'];
 
-/** 页面类型 → 对外说法（术语表那张表，全工具按它说话）：output / concept / entity 与遗留的 source 页都叫「页面」 */
+/** 页面类型 → 对外说法（术语表那张表，全工具按它说话）：output 与遗留的 source 页都叫「页面」 */
 export const PAGE_TYPE_LABEL: Record<McpWikiPageType, string> = {
   question: '主题',
   source: '页面',
   excerpt: '摘录',
-  concept: '页面',
-  entity: '页面',
   output: '页面',
 };
 
@@ -155,14 +153,14 @@ export function canonicalKind(text: string): string {
 /** kind 的四个固定值 */
 const KINDS = ['主题', BOOK_KIND, '页面', '摘录'];
 
-/** 页面那两类 kind → 页面类型；「页面」包含 output / concept / entity 与遗留的 source 页。「主题」「资料」不在这张表里 */
+/** 页面那两类 kind → 页面类型；「页面」包含 output 与遗留的 source 页。「主题」「资料」不在这张表里 */
 const KIND_TYPES: Record<string, McpWikiPageType[]> = {
-  '页面': ['output', 'source', 'concept', 'entity'],
+  '页面': ['output', 'source'],
   '摘录': ['excerpt'],
 };
 
 /** 不传 kind 时搜的全部页面类型（主题没有正文，不在其中） */
-const ALL_PAGE_TYPES: McpWikiPageType[] = ['output', 'source', 'concept', 'entity', 'excerpt'];
+const ALL_PAGE_TYPES: McpWikiPageType[] = ['output', 'source', 'excerpt'];
 
 /** 资料格式 → 对外说法；表外的格式原样透出（core 不枚举 books.format） */
 const BOOK_TYPE_LABEL: Record<string, Bilingual> = {
@@ -224,7 +222,7 @@ export function topicStatusValue(raw: string, lang: McpUiLanguage = 'zh'): strin
   }));
 }
 
-/** 一张页面挂在哪几份资料上：来源页 / 摘录写 book_id，概念页 / 实体页写 book_ids */
+/** 一张页面挂在哪几份资料上：来源页 / 摘录写 book_id，老页面页头的 book_ids 也算 */
 export function pageBookIds(page: McpWikiPage): string[] {
   return [...new Set([...(page.bookId ? [page.bookId] : []), ...(page.bookIds ?? [])])];
 }
@@ -461,7 +459,7 @@ function resolveTopic(name: string, world: TopicWorld, lang: McpUiLanguage): Top
   return scopeOfLegacy(match.hit, world);
 }
 
-/** 一个主题下的 wiki 页面：挂在它名下资料上的摘录 / 遗留 source 页 + 属于它的页面（output / concept / entity） */
+/** 一个主题下的 wiki 页面：挂在它名下资料上的摘录 / 遗留 source 页 + 属于它的页面（output） */
 function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWikiPage[] {
   const bookIds = new Set(scope.books.map(book => book.id));
   return pages.filter(page => {
@@ -474,7 +472,7 @@ function pagesOfTopic(scope: TopicScope, pages: readonly McpWikiPage[]): McpWiki
 // ── 归属与简介 ──────────────────────────────────────────────────────────────
 
 /**
- * 一张页面在哪个主题下：页面（output / concept / entity）读它自己的归属（topicNames），摘录跟着资料走
+ * 一张页面在哪个主题下：页面（output）读它自己的归属（topicNames），摘录跟着资料走
  * （可能不止一个），主题就是它自己。一个都没有就是未归类。
  */
 function pageTopics(page: McpWikiPage, world: TopicWorld): string[] {
@@ -706,7 +704,7 @@ async function sourceView(
 }
 
 /**
- * 主题下的页面：归属于它的 output / concept / entity 页，外加挂在它名下资料上的遗留 source 页。
+ * 主题下的页面：归属于它的 output 页，外加挂在它名下资料上的遗留 source 页。
  * books = 正文里 `[[book:…]]` 指到、书库里还在的资料标题（遗留页读页头 book_id）；读不到正文就不给这一项。
  */
 async function pageViews(

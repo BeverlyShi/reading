@@ -6,8 +6,8 @@
  *   2. 写 / 补 `.gitignore`。
  *   3. 主题：`questions/<题>.md`（磁盘上的 .tiptap.json）→ `<题>/主题.md`；原生信封里 `materials.folders` 建成真子目录（两层）。
  *      文件夹名撞上保留名或已有的非主题文件夹 → 「<题> 2」（记警告）。
- *   4. 总结（`输出/`）、概念 / 实体（`concepts/` `entities/`）按页头 topic 搬进对应主题：概念实体进 `概念与实体/` 并写页头 type；
- *      没有主题（或主题不存在）的进 `待整理/`（概念实体进 `待整理/概念与实体/`）。搬完删掉页头的 topic 行。
+ *   4. 总结（`输出/`）与老的概念 / 实体（`concepts/` `entities/`，概念页、实体页已取消，一律当总结）按页头 topic
+ *      搬进对应主题的根；没有主题（或主题不存在）的进 `待整理/`。搬完删掉页头的 topic 行。
  *   5. 原文：主题页头 book_ids 定主题、`materials.placements` 定子文件夹，placeBookFile 复制原件 / 生成快照、写 rel_path 与指纹；
  *      没有主题的进 `待整理/`。原件不在了的跳过并记警告（书留在库里、rel_path 为空）。已经有 rel_path 的不再落。
  *      照片集落成相册文件夹后，数据目录里的照片搬进去（movePhotos，幂等，已落盘的照片集重跑时也补搬）。
@@ -178,7 +178,7 @@ const CLAUDE_NOTICE_ZH = [
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- 每个主题是根下的一个文件夹，主题本身是文件夹里的 `主题.tiptap.json`；文件夹里的 `.md` 是这个主题的总结（归属由所在文件夹决定，页头不写 `topic`）。",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
-  "- 概念与实体放在主题文件夹里的任意位置，页头必须写 `type: concept` 或 `type: entity`，不写会被当成总结。",
+  "- 页面只有总结一种，没有概念页、实体页：要专门写某个概念、人物或东西，也写成一篇总结，页头不写 `type`。",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- 摘录页是原文旁边的 `<原文名> 摘录.md`，页头 `type: excerpt` 与 `book_id`。",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
@@ -204,7 +204,7 @@ const CLAUDE_NOTICE_EN = [
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- Each topic is a folder directly under the root; the topic itself is `主题.tiptap.json` in that folder. Every `.md` in the folder is a summary of that topic (the folder decides the topic; no `topic` in the header).",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
-  "- Concepts and entities can sit anywhere inside the topic folder; the header must have `type: concept` or `type: entity`, otherwise the page counts as a summary.",
+  "- There is only one kind of page, the summary; there are no concept or entity pages. To write about a concept, a person or a thing on its own, write a summary, with no `type` in the header.",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
   "- Excerpt pages are `<source name> 摘录.md` next to the source file, with `type: excerpt` and `book_id`.",
   // i18n-exception: 写进用户 wiki 的规范文件（落盘数据）
@@ -229,11 +229,10 @@ export function migratedClaudeMd(text: string, lang: 'zh' | 'en'): string | null
   return `${lang === 'en' ? CLAUDE_NOTICE_EN : CLAUDE_NOTICE_ZH}${text}`;
 }
 
-/** 搬家后的页头：去掉 topic；概念 / 实体写 type；摘录写 type: excerpt */
+/** 搬家后的页头：去掉 topic；摘录写 type: excerpt（总结不写 type） */
 export function migratedPageText(text: string, type: WikiPage['type']): string {
-  let next = dropFrontmatterKey(text, 'topic');
-  if (type === 'concept' || type === 'entity' || type === 'excerpt') next = setFrontmatterScalar(next, 'type', type);
-  return next;
+  const next = dropFrontmatterKey(text, 'topic');
+  return type === 'excerpt' ? setFrontmatterScalar(next, 'type', type) : next;
 }
 
 /** 这个老布局还有没有东西要迁：盘上有老目录（含空的骨架目录） */
@@ -324,21 +323,20 @@ export async function migrateWikiLayout(
     }
   }
 
-  // 4. 总结、概念、实体
+  // 4. 总结（老的概念 / 实体目录在索引里也是总结）
   step('pages');
-  const legacyPages = [...index.byType.output, ...index.byType.concept, ...index.byType.entity]
+  const legacyPages = index.byType.output
     .filter(page => LEGACY_PAGE_DIRS.includes(page.rel.split('/')[0]));
   for (const page of legacyPages) {
     const topicDir = page.topic ? topicDirs.get(page.topic) ?? null : null;
     if (page.topic && !topicDir) warnings.push(`no such topic for ${page.rel}: ${page.topic}`);
-    const knowledge = page.type === 'concept' || page.type === 'entity';
-    const dir = join(topicDir ?? INBOX_DIR, knowledge ? KNOWLEDGE_SUBDIR : '');
+    const dir = topicDir ?? INBOX_DIR;
     const base = fileBaseOfRel(page.rel);
     // 主题文件夹根下的「主题.md」是主题本身，总结不能叫这个名字
-    const reserved = knowledge ? [] : [fileBaseOfRel(TOPIC_FILE)];
+    const reserved = [fileBaseOfRel(TOPIC_FILE)];
     const to = freeFileRel(taken, dir, base, '.md', reserved);
     if (fileBaseOfRel(to) !== base) warnings.push(`page renamed: ${page.rel} → ${to}`);
-    await ports.ensureDir(dir, knowledge);
+    await ports.ensureDir(dir);
     await moveOnce(page.rel, to);
     const text = await ports.readFile(to);
     const next = migratedPageText(text, page.type);
@@ -347,8 +345,8 @@ export async function migrateWikiLayout(
   // 上一轮已经挪进来、页头还没改完的（中途失败）：按 journal 补一遍
   for (const move of journal) {
     if (!exists(move.to) || !move.to.endsWith('.md') || isFolderTopicRel(move.to)) continue;
-    const type = move.from.startsWith('concepts/') ? 'concept' : move.from.startsWith('entities/') ? 'entity'
-      : move.from.startsWith('excerpts/') ? 'excerpt' : move.from.startsWith('输出/') ? 'output' : null; // i18n-exception: 老目录名（落盘数据）
+    const type = move.from.startsWith('excerpts/') ? 'excerpt'
+      : ['concepts/', 'entities/', '输出/'].some(dir => move.from.startsWith(dir)) ? 'output' : null; // i18n-exception: 老目录名（落盘数据）
     if (!type) continue;
     const text = await ports.readFile(move.to);
     const next = migratedPageText(text, type);

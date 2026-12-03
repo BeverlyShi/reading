@@ -1,17 +1,16 @@
 /**
  * retireKnowledgeFolders — 退役主题里固定的「概念与实体」文件夹（每个 wiki 根一次性跑一回）。
  *
- * 概念 / 实体现在是普通文件，类型只看页头 `type`，放在哪都一样。存量要理顺三件事：
- *   1. 老文件夹里没写 type 的页（以前「不写按概念算」）补上 `type: concept`，否则会变成总结；
- *   2. 空的老文件夹删掉（只剩 .gitkeep 也算空），有内容的留着，从此就是普通文件夹，里面的东西不搬；
- *   3. CLAUDE.md 里「概念放固定文件夹」那几句换成新规则（用户改过别处不要紧，只换这几句；句子不在就不动）。
+ * 概念页 / 实体页已经取消（页面只有总结一种，见 retireKnowledgePages），老文件夹里的页就是普通总结。存量要理顺两件事：
+ *   1. 空的老文件夹删掉（只剩 .gitkeep 也算空），有内容的留着，从此就是普通文件夹，里面的东西不搬；
+ *   2. CLAUDE.md 里「概念放固定文件夹」那几句换掉，再去掉概念 / 实体的规则（withoutKnowledgeRules；句子不在就不动）。
  *
- * 只能跑一次：跑完之后老文件夹就是普通文件夹，用户可能往里放总结，再跑会把总结改成概念。所以完成标记落 settings。
+ * 只跑一次，完成标记落 settings。
  */
 
 import { getDb } from '@/services/db';
 import { isTauri } from '@/services/env';
-import { parsePage, setFrontmatterScalar } from './frontmatter';
+import { withoutKnowledgeRules } from '@reading/core/wiki/seed';
 import type { WikiLayoutMigrationPorts } from './migrateWikiLayout';
 import { INBOX_DIR, KNOWLEDGE_SUBDIR, topicDirsOfTree } from './wikiLayout';
 
@@ -69,14 +68,8 @@ const CLAUDE_RULE_REWRITES: ReadonlyArray<readonly [string, string]> = [
 export function retiredClaudeMd(text: string): string | null {
   let next = text;
   for (const [from, to] of CLAUDE_RULE_REWRITES) next = next.split(from).join(to);
+  next = withoutKnowledgeRules(next) ?? next;
   return next === text ? null : next;
-}
-
-/** 老文件夹里这一页该补的页头；不用改返回 null。与退役前的判断口径一致：只有 source 不是页面、entity 是实体，其余都算概念 */
-export function retiredPageText(text: string): string | null {
-  const type = parsePage(text).meta.type?.trim().toLowerCase();
-  if (type === 'source' || type === 'entity' || type === 'concept') return null;
-  return setFrontmatterScalar(text, 'type', 'concept');
 }
 
 export type RetireKnowledgeFoldersPorts = Pick<WikiLayoutMigrationPorts, 'listTree' | 'readFile' | 'writeFile' | 'removeEmptyDir' | 'commit'>;
@@ -89,13 +82,6 @@ export async function retireKnowledgeFolders(ports: RetireKnowledgeFoldersPorts)
 
   for (const folder of oldFolders) {
     if (!tree.some(entry => entry.isDir && entry.relPath === folder)) continue;
-    for (const entry of tree) {
-      if (entry.isDir || !entry.relPath.startsWith(`${folder}/`) || !/\.md$/i.test(entry.relPath)) continue;
-      const next = retiredPageText(await ports.readFile(entry.relPath));
-      if (next === null) continue;
-      await ports.writeFile(entry.relPath, next);
-      changed = true;
-    }
     if (await ports.removeEmptyDir(folder)) changed = true;
   }
 

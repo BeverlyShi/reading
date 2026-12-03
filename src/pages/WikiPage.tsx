@@ -11,8 +11,6 @@
  * 主题页是主题工作区（主题书架合并 · 批 4）：头部（总结切换、状态、⋯）与左栏资料树的动作
  * 都在这里——改状态、增删资料要走打开中文档的写入链路（setStatus / setBookIds / setMaterials），
  * 否则会和自动保存打架；开关标签、切左栏借外壳给的 TopicWorkspace。
- * 资料树里在某份资料下自建概念 / 实体（批 7）也在这里：落盘 → 刷新 → 开标签（直接可写、光标进正文）
- * → 左栏切回资料并高亮新行 → toast 撤销。
  * 主题概览下方按文档数分两态（文档列表 / 空状态）由 WikiReadingView 出，这里只给「新建文档」入口。
  * 工作台文档的删除也在这里：确认框 → 作废欠着的保存 → 删文件 → 关标签 → 刷新；这篇文档的新建撤销 toast 还开着就一并关掉。
  * 文档改名的编排也在这里（标题框在 WikiDocCard）：按起名规则判断 → 卡片 flush → 作废欠着的保存 → 建新删旧并改写反链
@@ -103,7 +101,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   onOpenTopicsRoot?: () => void;
   /** 正文里的 wiki 链接、元信息里的关联页都走它跳转 */
   onOpenPage: (rel: string) => void;
-  /** 打开一份资料：页头「回原文」、关系图与概念 / 实体页尾的书籍 chip、主题资料「⋯」都走它。
+  /** 打开一份资料：页头「回原文」、关系图上的书籍 chip、主题资料「⋯」都走它。
    *  App 把它落到书所在主题的专注态（主题页自己的会带上 from = 本主题）；带 position 的（正文里的书角标）由阅读器接着跳到那一处 */
   onOpenBook: OpenBook;
   /** 主题在工作区里改了名：换到新路径 */
@@ -374,12 +372,9 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     });
   };
 
-  /** 「《标题》」：撤销提示里点名用；概念 / 实体用「」 */
-  const quoted = (title: string, kind: 'book' | 'page' | 'knowledge' = 'page') =>
-    kind === 'knowledge'
-      ? t('topic.quoteKnowledge', { title: truncateTitle(title, 16) })
-      // i18n-exception: 去掉标题自带的书名号（匹配用户内容）
-      : t('topic.quoteTitle', { title: truncateTitle(title.replace(/^《|》$/g, ''), 16) });
+  /** 「《标题》」：撤销提示里点名用 */
+  // i18n-exception: 去掉标题自带的书名号（匹配用户内容）
+  const quoted = (title: string) => t('topic.quoteTitle', { title: truncateTitle(title.replace(/^《|》$/g, ''), 16) });
   /** 移到别的主题后的提示：新建了目标主题就点名新主题，否则点名目标 */
   const movedMessage = (item: string, targetTitle: string, created?: string) => (created
     ? t('topic.movedToNewTopic', { topic: truncateTitle(created, 12), item })
@@ -438,7 +433,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       toast.error(e instanceof Error && e.message ? e.message : t('topic.moveIntoTargetFailed'));
       return [];
     });
-    toast(movedMessage(quoted(bookTitle(bookId), 'book'), targetTitle, created), {
+    toast(movedMessage(quoted(bookTitle(bookId)), targetTitle, created), {
       action: {
         label: t('undo'),
         onClick: () => {
@@ -556,11 +551,11 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  /** 删本主题的一篇总结 / 概念 / 实体：不弹确认，删前存一份原文，撤销写回；别处的引用断开几处写在提示里 */
+  /** 删本主题的一篇总结：不弹确认，删前存一份原文，撤销写回；别处的引用断开几处写在提示里 */
   const deletePage = async (pageRel: string, workspace: TopicWorkspace) => {
     const page = displayIndex.byRel.get(pageRel);
     if (!root || !page) return;
-    const name = quoted(page.title, page.type === 'concept' || page.type === 'entity' ? 'knowledge' : 'page');
+    const name = quoted(page.title);
     try {
       await settlePage(pageRel, workspace);
       const [result] = await deleteEntries(root, displayIndex, [{ kind: 'page', rel: pageRel }], {}, { books });
@@ -909,10 +904,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     }
   };
 
-  // ── 在资料下自建概念 / 实体 ──
-
-  /** 起名查重的补充：文件树里有、索引里没有的文件名 */
-
   /** 页头原地改名：不合规 / 重名 / 写盘失败返回原因（调用方弹 toast），成功返回 null */
   const handleRename = async (title: string): Promise<string | null> => {
     if (!root || !displayPage) return null;
@@ -1016,7 +1007,6 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
             content={content}
             onOpenPage={onOpenPage}
             onOpenBook={openReferencedBook}
-            onFlush={flush}
             review={review}
             editor={legacyNote ? editor : undefined}
             onRenameOutput={isTopic && root ? renameOutputTitle : undefined}

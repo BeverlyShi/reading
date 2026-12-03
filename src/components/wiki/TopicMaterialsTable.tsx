@@ -58,7 +58,7 @@ export interface TopicMaterialsTableProps {
   onMovePage?: (rel: string, topicRel: string) => void | Promise<void>;
   /** 「移到其他主题」里输入新名回车：新建主题（同名已有就用它）再移过去 */
   onCreateTopicMove?: (topicTitle: string, item: MoveItem) => void | Promise<void>;
-  /** 删总结 / 概念 / 实体 / 摘录：调用方自带撤销提示 */
+  /** 删总结 / 摘录：调用方自带撤销提示 */
   onDeletePage?: (rel: string) => void | Promise<void>;
   /** 原文删掉之后：本主题这边的 book_ids 由调用方走打开中文档的链路摘 */
   onDetachBook?: (bookId: string) => void;

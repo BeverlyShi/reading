@@ -12,7 +12,7 @@ const { PAGES, BOOKS, ITEMS } = vi.hoisted(() => ({
   PAGES: {
     'questions/AI 编程.md': { title: 'AI 编程', type: 'question' },
     'outputs/一篇总结.md': { title: '一篇总结', type: 'output' },
-    'concepts/上下文工程.md': { title: '上下文工程', type: 'concept' },
+    'concepts/上下文工程.md': { title: '上下文工程', type: 'output' },
   } as Record<string, { title: string; type: string }>,
   BOOKS: { 'abcdef123456': { title: 'The Busy Brain Cure' } } as Record<string, { title: string }>,
   ITEMS: { '12345678-aaaa': { title: '今天的一条' } } as Record<string, { title: string }>,

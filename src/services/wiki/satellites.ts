@@ -54,7 +54,7 @@ export function satellitePositions(graph: RelationMap, positions: GraphPositions
 
 /**
  * 文字按缩放分层：原文始终显示，主题总结 ≥0.5，卫星 ≥1.3；
- * 概念 / 实体 / 摘录默认不出字——悬停、被点亮的邻居、聚焦区域内、未归类软区里由调用处覆盖
+ * 摘录默认不出字——悬停、被点亮的邻居、聚焦区域内、未归类软区里由调用处覆盖
  */
 export function labelVisibleAt(type: RelationMapNodeType, scale: number, satellite: boolean): boolean {
   if (satellite) return scale >= 1.3;

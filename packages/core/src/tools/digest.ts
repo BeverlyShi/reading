@@ -307,8 +307,8 @@ export function digestOutline(body: string): { summary: string; sections: Array<
 // ── 主题总结的归属（无头侧扫 `输出/` 时读页头用）──────────────────────────────
 
 /**
- * 主题即文件夹布局：主题文件夹里一个 `.md` 是不是总结——页头 `type:` 是 source（原文快照）/ excerpt（摘录）/
- * concept / entity 的都不是；没写 type 但有 book_id 且文件名以「 摘录」结尾的也是摘录。归属由所在文件夹推出，不读页头 topic。
+ * 主题即文件夹布局：主题文件夹里一个 `.md` 是不是总结——页头 `type:` 是 source（原文快照）/ excerpt（摘录）
+ * 的不是（退役的 concept / entity 按总结算）；没写 type 但有 book_id 且文件名以「 摘录」结尾的也是摘录。归属由所在文件夹推出，不读页头 topic。
  * 口径同 app 的 wikiIndex.folderTypeOf。
  */
 export function isFolderSummaryPage(fileName: string, text: string): boolean {
@@ -319,7 +319,7 @@ export function isFolderSummaryPage(fileName: string, text: string): boolean {
     if (kv) fields.set(kv[1], unquote(kv[2]));
   }
   const type = fields.get('type')?.toLowerCase();
-  if (type && ['source', 'excerpt', 'concept', 'entity'].includes(type)) return false;
+  if (type && ['source', 'excerpt'].includes(type)) return false;
   // i18n-exception: wiki 里的文件名（落盘数据）
   if (fields.get('book_id') && /\s摘录\.md$/i.test(fileName)) return false;
   return true;

@@ -598,7 +598,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     const point = relationId ? positions[relationId] : undefined;
     if (!relationId || layout.busy || !point || !svgRef.current || outputEmpty) return;
     const viewport = measureViewport();
-    // 以某页为中心的取景不缩到近看门槛以下：再缩概念 / 实体就不画了，装不下的邻居留在屏外出指引签
+    // 以某页为中心的取景不缩到近看门槛以下：再缩小节点就不画了，装不下的邻居留在屏外出指引签
     const next = fitKnowledgeView(positions, knowledgeNeighborhood(graph, relationId), viewport.width, viewport.height, point, COMPACT_MIN_SCALE);
     if (next) { viewRef.current = next; setView(next); }
     setRelationId(null);

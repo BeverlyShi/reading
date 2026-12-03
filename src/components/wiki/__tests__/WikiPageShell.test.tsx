@@ -684,12 +684,12 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(active).toHaveClass('bg-background', 'text-foreground', 'rounded-t-lg', 'h-9', 'basis-[200px]', 'min-w-[100px]');
     expect(active.querySelector('.truncate')).not.toHaveClass('font-semibold');
     expect(active.querySelectorAll('.pointer-events-none.absolute.bottom-0')).toHaveLength(2);
-    // 原文标签是实心圆，概念标签是空心圆
+    // 原文标签是实心圆，页面标签是实心方块
     expect(active.querySelector('.rounded-full.bg-current')).not.toBeNull();
     const idle = pageTabs().getByRole('tab', { name: '某个概念' });
     expect(idle).toHaveClass('text-muted-foreground', 'hover:text-foreground');
     expect(idle).not.toHaveClass('bg-background');
-    expect(idle.querySelector('.rounded-full.border-current')).not.toBeNull();
+    expect(idle.querySelector('.rounded-\\[2px\\].bg-current')).not.toBeNull();
     expect(idle.querySelectorAll('.pointer-events-none.absolute.bottom-0')).toHaveLength(0);
     for (const tab of pageTabs().getAllByRole('tab')) expect(tab.textContent).not.toMatch(/·/);
   });

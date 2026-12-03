@@ -42,7 +42,7 @@ const BOOK_GONE = 'book:bk0009zzzz';
 function node(patch: Partial<McpRelationMapNode> & { id: string }): McpRelationMapNode {
   const isBook = patch.id.startsWith('book:');
   return {
-    type: isBook ? 'book' : 'concept',
+    type: isBook ? 'book' : 'output',
     title: (patch.id.split('/').pop() ?? patch.id).replace(/\.md$/i, ''),
     ...(isBook ? { bookId: patch.id.slice('book:'.length) } : {}),
     available: true,
@@ -68,7 +68,7 @@ const graph: McpRelationMap = {
     node({ id: SOURCE, type: 'source', title: '工具即提示词' }),
     node({ id: CONCEPT, title: '工具描述即提示词' }),
     node({ id: LLM, title: '增强型 LLM' }),
-    node({ id: ANTHROPIC, type: 'entity', title: 'Anthropic' }),
+    node({ id: ANTHROPIC, type: 'output', title: 'Anthropic' }),
     node({ id: OUTPUT, type: 'output', title: '评测方法笔记' }),
     node({ id: LONELY, title: '孤岛' }),
     node({ id: LONELY_WITH_BOOK, title: '挂了原文的孤岛' }),
@@ -108,7 +108,7 @@ const pages = [
   wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
   wikiPage({ rel: 'concepts/工具描述即提示词.md', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   wikiPage({ rel: 'concepts/增强型 LLM.md', bookIds: ['bk0002bbbb'], topicNames: ['Harness'] }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'output', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   wikiPage({ rel: 'outputs/评测方法笔记.md', type: 'output', topicNames: ['Harness'] }),
   wikiPage({ rel: 'concepts/孤岛.md' }),
   wikiPage({ rel: 'concepts/挂了原文的孤岛.md', bookIds: ['bk0009zzzz'] }),

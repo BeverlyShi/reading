@@ -263,9 +263,9 @@ export function topicOwnerText(topics: readonly string[], lang: McpUiLanguage): 
   return topics.length ? `属于 ${topics.join('、')} 主题` : '不属于任何主题';
 }
 
-/** 只属于一个主题、所属看 topicNames 的页面（output / concept / entity，对外都叫「页面」）；遗留 source 页与摘录挂在资料上 */
+/** 只属于一个主题、所属看 topicNames 的页面（output，对外叫「页面」）；遗留 source 页与摘录挂在资料上 */
 export function ownedByTopic(page: Pick<McpWikiPage, 'type'>): boolean {
-  return page.type === 'output' || page.type === 'concept' || page.type === 'entity';
+  return page.type === 'output';
 }
 
 /** 挂在资料上的页面的所属：挂在哪几份资料上 */

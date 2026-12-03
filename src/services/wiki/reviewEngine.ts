@@ -59,10 +59,10 @@ export interface ReviewRow {
 type ReviewInput = { reviewSnapshot: string | null; editedByUser: boolean };
 
 /**
- * 参与审查的四类页面：主题、概念、实体，加上主题总结（用户主要在这里写字，MCP 的 edit_page 会改它）。
+ * 参与审查的两类页面：主题，加上主题总结（用户主要在这里写字，MCP 的 edit_page 会改它）。
  * 摘录是原文划下来的，log 与 CLAUDE.md 不是知识页，都不进审查
  */
-export const REVIEWABLE_PAGE_TYPES: WikiPageType[] = ['question', 'concept', 'entity', 'output'];
+export const REVIEWABLE_PAGE_TYPES: WikiPageType[] = ['question', 'output'];
 
 export function isReviewable(type: WikiPageType): boolean {
   return REVIEWABLE_PAGE_TYPES.includes(type);

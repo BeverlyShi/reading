@@ -57,10 +57,10 @@ const pages = [
   wikiPage({ rel: 'questions/自建主题.md', type: 'question', status: '未解答' }),
   wikiPage({ rel: 'sources/工具即提示词.md', type: 'source', bookId: 'bk0001aaaa' }),
   // 概念 / 实体属于主题（topicNames 由 app 侧按页头 parent 算好）；bookIds 是正文里引用到的书
-  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'concept', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'concepts/工具描述即提示词.md', type: 'output', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   // 一张概念页引用了两份原文：两边都要列，并标「也见于」
-  wikiPage({ rel: 'concepts/增强型 LLM.md', type: 'concept', bookIds: ['bk0002bbbb', 'bk0001aaaa'], topicNames: ['Harness'] }),
-  wikiPage({ rel: 'entities/Anthropic.md', type: 'entity', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'concepts/增强型 LLM.md', type: 'output', bookIds: ['bk0002bbbb', 'bk0001aaaa'], topicNames: ['Harness'] }),
+  wikiPage({ rel: 'entities/Anthropic.md', type: 'output', bookIds: ['bk0001aaaa'], topicNames: ['Harness'] }),
   wikiPage({ rel: 'excerpts/摘录一.md', type: 'excerpt', bookId: 'bk0001aaaa' }),
   wikiPage({
     rel: '输出/harness 设计原则草稿.md',
@@ -98,7 +98,7 @@ const topicIntro = '# 主题介绍\n\n- [[Harness]]：怎么给 agent 搭工具�
 /** 关系图：谁指向「工具描述即提示词」 */
 const relationMap = {
   nodes: [
-    { id: 'page:concepts/工具描述即提示词.md', type: 'concept' as const, title: '工具描述即提示词', available: true },
+    { id: 'page:concepts/工具描述即提示词.md', type: 'output' as const, title: '工具描述即提示词', available: true },
     { id: 'page:输出/harness 设计原则草稿.md', type: 'output' as const, title: 'harness 设计原则草稿', available: true },
     { id: 'page:sources/工具即提示词.md', type: 'source' as const, title: '工具即提示词', available: true },
     { id: 'book:bk0001aaaa', type: 'book' as const, title: 'Writing effective tools for agents', bookId: 'bk0001aaaa', available: true },
@@ -384,7 +384,7 @@ describe('browse_topics · list(topic=X)', () => {
 
   it('页面超过 100 篇 → 截断并注明总数', async () => {
     const concepts = Array.from({ length: 105 }, (_, i) =>
-      wikiPage({ rel: `concepts/概念${i}.md`, type: 'concept', topicNames: ['Harness'] }));
+      wikiPage({ rel: `concepts/概念${i}.md`, type: 'output', topicNames: ['Harness'] }));
     const result = await browseTopics({ action: 'list', topic: 'Harness' }, appDeps({
       listWikiPages: async () => [...pages, ...concepts],
     })) as Contents & { pages_count: number; pages_note: string };
@@ -1056,7 +1056,7 @@ describe('browse_topics · 英文界面', () => {
 describe('browse_topics · read 重名（三件工具共用的规则）', () => {
   const twinPages = [
     ...pages,
-    wikiPage({ rel: 'concepts/Anthropic.md', type: 'concept', bookIds: ['bk0002bbbb'] }),
+    wikiPage({ rel: 'concepts/Anthropic.md', type: 'output', bookIds: ['bk0002bbbb'] }),
     wikiPage({
       rel: '输出/未命名文档.md',
       type: 'output',

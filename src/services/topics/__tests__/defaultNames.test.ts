@@ -6,7 +6,7 @@ vi.mock('@/services/wiki/wikiService', () => ({ createFile: vi.fn(), readFile: v
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: vi.fn() }));
 
 const { isUntitledOutputTitle, nextOutputRel, untitledOutputName } = await import('../createOutput');
-const { bookPageFileName, untitledBookPageName } = await import('../createKnowledge');
+const { bookPageFileName, untitledBookPageName } = await import('../pageFiles');
 const { researchNoteTitle } = await import('../migrateTopicNote');
 
 describe('新建时的默认名按界面语言', () => {

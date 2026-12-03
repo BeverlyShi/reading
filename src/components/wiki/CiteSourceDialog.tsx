@@ -1,7 +1,7 @@
 /**
  * CiteSourceDialog — 斜杠「引用」弹出的来源搜索（照原型 CiteFlow 的弹窗）
  *
- * 只选「从哪里引」：原文、总结、概念、实体，全库都能引，本主题的排在前面（citeSourceGroups）。
+ * 只选「从哪里引」：原文、总结，全库都能引，本主题的排在前面（citeSourceGroups）。
  * 选中后弹窗关掉，来源在右侧那一栏打开并进入选取态（光环 + 底部胶囊），用户在原文里真实拖选、
  * 点工具栏的「引用」插入——不再按「第 N 段」盲选（旧的 CiteParagraphPicker 已退役）。
  * ↑↓ 换选中、回车选、Esc 或点外面取消。
@@ -15,7 +15,7 @@ import type { Book } from '@/types/book';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { citeSourceGroups, type CiteSourceItem, type CiteSourceKind } from './wikiLinkCandidates';
 
-/** 行首的类型小图形：原文实心圆、总结小方块、概念浅色圆点、实体描边菱形 */
+/** 行首的类型小图形：原文实心圆、总结小方块 */
 function KindMark({ kind }: { kind: CiteSourceKind }) {
   return (
     <span aria-hidden="true" className="flex size-2 shrink-0 items-center justify-center">
@@ -23,8 +23,6 @@ function KindMark({ kind }: { kind: CiteSourceKind }) {
         className={cn(
           kind === 'book' && 'size-2 rounded-full bg-foreground/85',
           kind === 'summary' && 'size-2 rounded-[2px] bg-foreground/65',
-          kind === 'concept' && 'size-1.5 rounded-full bg-fg-4',
-          kind === 'entity' && 'size-1.5 rotate-45 border-[1.5px] border-muted-foreground',
         )}
       />
     </span>

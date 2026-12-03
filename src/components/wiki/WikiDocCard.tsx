@@ -4,16 +4,14 @@
  * 卡片头：h1（20px / 700）+ 元信息 chip 行。摘录页写「看原文」；
  * 主题总结不出 chip，一行淡色小字「主题总结 · M月D日更新 · 保存状态」，给了 fromTopic 且挂在它下面时多一枚「来自主题」
  * （只看页头 relations.parent，正文链接不算归属；主题工作区里 fromTopic 就是所在主题，不给）；其余各类带保存状态。
- * 概念 / 实体页多一条共享横幅：默认只读，点「编辑」进暖色警示态，编辑器才可写；
- * 点「完成」先 flush 再退出。编辑态只记在这张卡片里，切到别的标签（active=false）就退回只读。
- * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时共享页直接进编辑态，进了就回调让调用方擦掉；
- * 同时记下「待聚焦」，等编辑器可写并挂好后把光标放到正文末尾，聚焦一次就清掉（平时打开页面不抢焦点）。
+ * 调用方可以带一次性意图 startEditing（新建的页面）：挂上或换到这一页时记下「待聚焦」，进了就回调让调用方擦掉；
+ * 等编辑器可写并挂好后把光标放到正文末尾，聚焦一次就清掉（平时打开页面不抢焦点）。
  * 另一种一次性意图 focusTitle（新建的文档、「⋯ → 重命名」）：聚焦标题框并全选，同一个回调擦掉。
  * 文档的标题是输入框（给了 onRenameOutput 才是）：回车提交并把光标放进正文末尾，失焦提交不挪焦点，Esc 还原；
  * 起名规则与改名编排在调用方，卡片只管输入框交互，并把本卡片的 flush 交出去。改名后 rel 变了，正文编辑器重挂，
  * 「光标进正文」记在新 rel 上，换页的复位不会把它擦掉。改名途中标签已换到新 rel、索引还没刷新时，沿用改名前的页面信息
  * 与框里的草稿，不闪「库中没有这个页面」。标题框可写与正文同一口径：只读标签、加载中、审查锁定时只读，也不提交改名。
- * 页尾：「被 N 篇输出引用」与概念 / 实体的「出现在这些资料里」。
+ * 页尾：「被 N 篇输出引用」。
  * 主题总结给了 outline 时，卡片右边并排一列可收起的目录（读正文里已渲染的标题，开合由调用方记）。
  *
  * 读-改-存-审整套仍在 useWikiDocument：审查横幅、所见即所得、停笔自动保存与 PeekColumn 同一口径。
@@ -21,23 +19,18 @@
 
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { BookOpen, Pin } from '@/components/ui/icons';
-import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { splitFrontmatter } from '@/services/wiki/frontmatter';
 import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageView';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
-import { booksUsingKnowledge, topicsUsingKnowledge } from '@/services/topics/knowledgeUsage';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { isUntitledOutputTitle, untitledOutputName } from '@/services/topics/createOutput';
 import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
-import { flashElement, truncateTitle } from '@/components/topics/topicVisuals';
+import { truncateTitle } from '@/components/topics/topicVisuals';
 import { Input } from '@/components/ui/input';
 import '@/components/topics/topicHome.css';
-import {
-  CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar, KnowledgeBacklinks,
-  SharedKnowledgeBanner,
-} from './DocCard';
+import { CHIP_LINK, DOC_H1, DOC_META, DocCardFrame, docTitle, ExternalWriteBar } from './DocCard';
 import { OutputCitations } from './OutputCitations';
 import { PageReferences } from './PageReferences';
 import type { OpenBook, OpenPeek } from './peekContext';
@@ -66,8 +59,8 @@ export type RenameOutput = (rel: string, input: string, flush: () => Promise<boo
 const EDITOR_FLOW = '[&_[data-slot=wiki-editor]]:h-auto [&_[data-slot=wiki-editor]]:overflow-visible [&_[data-slot=wiki-editor]]:p-0';
 
 export function WikiDocCard({
-  rel, page: indexedPage, index, names, active = true, readOnly = false, onFocusIn,
-  onOpenPeek, onOpenBook, onOpenOriginal, onOpenTopic, onOpenMaterial, fromTopic, topicRel, locate, onLocated, navigationRef, startEditing = false,
+  rel, page: indexedPage, index, names, readOnly = false, onFocusIn,
+  onOpenPeek, onOpenBook, onOpenOriginal, fromTopic, topicRel, locate, onLocated, navigationRef, startEditing = false,
   focusTitle = false, onStartedEditing, onRenameOutput, outline,
 }: {
   rel: string;
@@ -75,9 +68,7 @@ export function WikiDocCard({
   page: WikiPage | undefined;
   index: WikiIndex;
   names: WikiNameIndex;
-  /** 当前是不是屏幕上这一页；切走就退出共享页编辑态 */
-  active?: boolean;
-  /** 非共享页的只读（标签以只读打开）；共享页由编辑态决定 */
+  /** 只读（标签以只读打开） */
   readOnly?: boolean;
   onFocusIn?: () => void;
   /** 正文里的 wiki 链接、「被输出引用」 */
@@ -85,10 +76,6 @@ export function WikiDocCard({
   onOpenBook?: OpenBook;
   /** 摘录页的「看原文」（不带位置，就是打开这份资料的原文） */
   onOpenOriginal?: (bookId: string) => void;
-  /** 共享横幅里的主题 chip */
-  onOpenTopic: (rel: string) => void;
-  /** 页尾「出现在这些资料里」的资料 chip */
-  onOpenMaterial: (bookId: string) => void;
   /** 在主题工作区里：文档页头出「来自主题」chip，点了回主题概览 */
   fromTopic?: { rel: string; title: string; onOpen: () => void };
   /** 所在主题工作区的主题：正文 `[[` 补全据此出「本主题」 */
@@ -96,7 +83,7 @@ export function WikiDocCard({
   locate?: { blockId: string; seq: number };
   onLocated?: () => void;
   navigationRef?: Ref<{ flush: () => Promise<boolean> }>;
-  /** 一次性意图：挂载或换页时直接进共享页编辑态（新建的概念 / 实体页免点「编辑」） */
+  /** 一次性意图：挂载或换页时光标落进正文末尾 */
   startEditing?: boolean;
   /** 一次性意图：挂载或换页时聚焦文档的标题框并全选 */
   focusTitle?: boolean;
@@ -121,9 +108,6 @@ export function WikiDocCard({
   const [annotationsOpen, setAnnotationsOpen] = useState(true);
   useEffect(() => { setAnnotationsOpen(true); }, [rel]);
 
-  const shared = page?.type === 'concept' || page?.type === 'entity';
-  const [editing, setEditing] = useState(false);
-  const bannerRef = useRef<HTMLDivElement>(null);
   /** 按 startEditing 打开的这一页还欠一次聚焦：编辑器挂好后光标落到正文末尾 */
   const [focusPending, setFocusPending] = useState(false);
   /** 标题框：null = 没在改，显示当前标题 */
@@ -145,7 +129,6 @@ export function WikiDocCard({
   /** 回车改名成功、新 rel 还没换上来：换上来那一刻光标进正文 */
   const focusEndOnRel = useRef<string | null>(null);
   useEffect(() => {
-    setEditing(false);
     // 改名途中换上新 rel：框里留着刚提交的名字，等改名回来再复位
     if (!titleInFlight.current) setTitleDraft(null);
     setTitleFocusPending(false);
@@ -163,13 +146,10 @@ export function WikiDocCard({
   // 排在「换页回到只读」之后：同一轮里后写的 true 生效。StrictMode 双调用时两轮结果一样，擦意图是幂等的
   useEffect(() => {
     if ((!startEditing && !focusTitle) || !pageKnown) return;
-    if (startEditing) {
-      if (shared) setEditing(true);
-      setFocusPending(true);
-    }
+    if (startEditing) setFocusPending(true);
     if (focusTitle) setTitleFocusPending(true);
     startedRef.current?.();
-  }, [rel, startEditing, focusTitle, pageKnown, shared]);
+  }, [rel, startEditing, focusTitle, pageKnown]);
   useEffect(() => {
     if (!titleFocusPending) return;
     const input = titleRef.current;
@@ -183,35 +163,7 @@ export function WikiDocCard({
     input.focus();
     input.select();
   }, [titleFocusPending]); // eslint-disable-line react-hooks/exhaustive-deps
-  // 切到别的标签就回到只读：欠着的改动照常落盘
-  useEffect(() => {
-    if (active || !editing) return;
-    setEditing(false);
-    void flush();
-  }, [active, editing, flush]);
-
-  const users = useMemo(() => (shared
-    ? topicsUsingKnowledge(index, rel)
-      .map(topic => index.byRel.get(topic))
-      .filter((topic): topic is WikiPage => topic !== undefined)
-    : []), [index, rel, shared]);
-  const materialIds = useMemo(() => (shared ? booksUsingKnowledge(index, rel) : []), [index, rel, shared]);
-
-  const toggleEditing = async () => {
-    if (!editing) {
-      setEditing(true);
-      flashElement(() => bannerRef.current);
-      return;
-    }
-    if (!await flush()) {
-      toast.error(t('docCard.saveFailedRetryDone'));
-      return;
-    }
-    setEditing(false);
-    toast(users.length > 1 ? t('docCard.savedShared', { count: users.length }) : t('docCard.saved'));
-  };
-
-  const writable = shared ? editing : !readOnly;
+  const writable = !readOnly;
   /** 标题框与正文同一口径，另加读取中 / 读取失败 */
   const titleWritable = writable && !loading && !error;
 
@@ -321,15 +273,6 @@ export function WikiDocCard({
               )}
             </span>
           </div>
-          {shared && (
-            <SharedKnowledgeBanner
-              bannerRef={bannerRef}
-              users={users}
-              editing={editing}
-              onToggle={() => void toggleEditing()}
-              onOpenTopic={onOpenTopic}
-            />
-          )}
           {loading ? (
             <div className="relative min-h-[120px]"><LoadingVeil label={t('loading')} /></div>
           ) : error ? (
@@ -352,8 +295,7 @@ export function WikiDocCard({
               )}
               <div
                 ref={setBodyEl}
-                data-shared-editing={shared && editing ? '' : undefined}
-                className={cn(EDITOR_FLOW, shared && editing && '-mx-3 rounded-lg px-3 py-2.5 outline-[1.5px] outline-offset-0 outline-warning/55 outline-dashed')}
+                className={EDITOR_FLOW}
               >
                 <ReviewBody
                   onOpenBook={onOpenBook}
@@ -401,7 +343,6 @@ export function WikiDocCard({
           <div className="mt-6">
             <OutputCitations page={page} index={index} onOpenPage={target => onOpenPeek(target)} />
           </div>
-          {shared && <KnowledgeBacklinks bookIds={materialIds} onOpen={onOpenMaterial} />}
         </>
       )}
     </DocCardFrame>
