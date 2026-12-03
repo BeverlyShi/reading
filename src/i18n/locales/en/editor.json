@@ -129,10 +129,78 @@
       "texts": "Module text must be a dictionary of strings (up to 64 KB)",
       "layout": "Unsupported interactive module layout",
       "width": "Interactive module width must be between 25 and 100",
-      "component": "Invalid interactive module component reference"
+      "component": "Invalid interactive module component reference",
+      "id": "Module id may only use lowercase letters, digits and - (up to 40 characters)",
+      "permissions": "Module permissions must be a list of strings"
     },
     "askAssistant": "Ask the assistant to change it",
-    "askAssistantDraft": "Change the \"{{title}}\" module on this page to: "
+    "askAssistantDraft": "Change the \"{{title}}\" module on this page to: ",
+    "call": {
+      "unknownAction": "The module called an unknown action: {{action}}",
+      "notDeclared": "This module didn't declare the {{permission}} permission, so it can't call {{action}}",
+      "notInTopic": "This page isn't in a topic, so topic data and files aren't available",
+      "rateLimited": "Too many calls. Try again in a moment",
+      "readOnly": "Changes aren't allowed on a read-only page",
+      "denied": "You declined this module's request",
+      "badPath": "Invalid page path: use a path relative to this topic, without ..",
+      "pageNotFound": "No such page in this topic: {{path}}",
+      "badName": "Data names may only use lowercase letters, digits and - (up to 40 characters)",
+      "badValue": "Data must be a JSON object (up to 256 KB)",
+      "badStored": "Topic data {{name}} is damaged: it is not a JSON object",
+      "badFolderPath": "Invalid folder path: use a path relative to this topic, without ..",
+      "exists": "\"{{path}}\" already exists in this topic (page names must be unique across the wiki)",
+      "badMarkdown": "Page content must be Markdown text",
+      "brokenModule": "The page has a broken module code block (malformed or not closed); nothing was created",
+      "badModule": "Module \"{{title}}\" on the page is invalid: {{reason}}. Nothing was created",
+      "failed": "Something went wrong: {{message}}",
+      "badTask": "The task description must not be empty (up to {{max}} characters)",
+      "badInput": "The input for the assistant must be JSON (up to 64 KB)",
+      "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty"
+    },
+    "permission": {
+      "files": "This module wants to create pages and folders in this topic",
+      "data": "This module wants to read and write this topic's data",
+      "assistant": "This module wants to ask the assistant to do things for it",
+      "detail": "\"{{title}}\" is asking to {{action}}. Once you allow it, this module won't ask again.",
+      "allow": "Allow",
+      "deny": "Don't allow",
+      "allowTopic": "Also allow other modules in this topic without asking",
+      "menu": "Permissions",
+      "menuTitle": "This module's permissions",
+      "name": {
+        "files": "Create pages and folders",
+        "data": "Read and write this topic's data",
+        "assistant": "Ask the assistant"
+      },
+      "status": {
+        "builtin": "Built-in component, allowed automatically",
+        "module": "Allowed",
+        "topic": "Allowed for this topic",
+        "none": "Not allowed"
+      },
+      "revoke": "Revoke",
+      "topicHint": "This revokes it for the whole topic: other modules here will ask again too",
+      "noneHint": "Permissions not allowed yet will be asked for when first used"
+    },
+    "action": {
+      "pageOpen": "open the page {{path}}",
+      "dataRead": "read the topic data {{name}}",
+      "dataWrite": "save the topic data {{name}}",
+      "filesCreateFolder": "create the folder {{path}}",
+      "filesCreatePage": "create the page {{path}}",
+      "assistantRun": "ask the assistant to: {{task}}"
+    },
+    "assistant": {
+      "unavailable": "The assistant isn't available here: only the desktop app can ask the assistant to do things",
+      "noResult": "The assistant didn't return a result"
+    },
+    "dataChange": {
+      "title": "The assistant changed this topic's data \"{{name}}\"",
+      "keys": "changed {{keys}}",
+      "sep": ", ",
+      "keep": "Keep this change",
+      "revert": "Undo this change"
+    }
   },
   "outputCitations": {
     "label": "Referenced by pages"
@@ -389,6 +457,7 @@
     "title": "Module library",
     "components": "Components",
     "builtin": "Built-in",
+    "plan": "Study plan",
     "mine": "Mine",
     "search": "Search",
     "basedOn": "Based on {{base}}",
@@ -398,5 +467,21 @@
     "deleteFailed": "Couldn't delete",
     "askAssistant": "Ask the assistant to make one",
     "askDraft": "Make me a new component: "
+  },
+  "linkImport": {
+    "importToTopic": "Import to this topic",
+    "importing": "Importing",
+    "keepWriting": "Keep writing meanwhile",
+    "linkExisting": "Link to the saved copy",
+    "inOtherTopic": "Already in your library, in the “{{topic}}” topic",
+    "failed": "Couldn't import: {{reason}}. The link is unchanged.",
+    "retry": "Retry",
+    "reasonFallback": "the page couldn't be opened",
+    "imported_one": "Imported “{{title}}”; {{count}} link on this page now points to it",
+    "imported_other": "Imported “{{title}}”; {{count}} links on this page now point to it",
+    "importedNoLinks": "Imported “{{title}}”",
+    "linked_one": "{{count}} link on this page now points to the saved copy",
+    "linked_other": "{{count}} links on this page now point to the saved copy",
+    "undo": "Undo"
   }
 }

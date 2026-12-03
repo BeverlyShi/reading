@@ -72,6 +72,7 @@ export {
   LoaderCircle, //      加载中（配 animate-spin）
   TriangleAlert, //     警告、出错
   Lock, //              只读
+  ShieldCheck, //       模块权限（允许读写数据、请助手做事）
   CircleDot, //         状态筛选、实况照片
   CircleHelp, //        助手在向你提问
   Clock, //             时间、最近
@@ -130,6 +131,7 @@ export {
   SquarePen, //         新对话
   SquareTerminal, //    命令行工具调用
   Wrench, //            工具调用
+  GraduationCap, //     学习计划（助手技能）
 
   // ── 编辑器 ─────────────────────────────────────────────────
   Type, //              正文段落类型

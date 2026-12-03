@@ -38,6 +38,8 @@ const MODULE = {
   state: { n: 1 },
   layout: 'left',
   width: 60,
+  id: 'route',
+  permissions: ['data'],
 };
 
 describe('我的组件', () => {
@@ -61,6 +63,9 @@ describe('我的组件', () => {
     expect(parsed.attrs).not.toHaveProperty('state');
     expect(parsed.attrs).not.toHaveProperty('layout');
     expect(parsed.attrs).not.toHaveProperty('width');
+    // id 是页面里那一处实例的编号，不进存档；permissions 是组件能力，留着
+    expect(parsed.attrs).not.toHaveProperty('id');
+    expect(parsed.attrs.permissions).toEqual(['data']);
 
     const listed = await listComponents(root);
     expect(listed.map(c => c.id)).toEqual([saved.id]);

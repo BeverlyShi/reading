@@ -101,7 +101,7 @@ describe('迁移存量主题', () => {
 
     const doc = markdownToDoc(parsePage(saved('输出/研究笔记.md')).body);
     expect(doc.content?.map(node => node.type)).toEqual(['paragraph', 'interactiveModule']);
-    expect(doc.content?.[1].attrs).toEqual(attrs);
+    expect(doc.content?.[1].attrs).toEqual({ ...attrs, id: null, permissions: [] });
   });
 
   it('「研究笔记」被占用时依次往后取名', async () => {

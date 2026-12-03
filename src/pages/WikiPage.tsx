@@ -74,6 +74,7 @@ import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { addBookRef, refsOfBook } from '@/services/sources/bookRefs';
 import { TopicFileTree } from '@/components/topics/TopicFileTree';
+import { setTreeOrderLevel, useTopicTreeOrder } from '@/services/topics/topicTreeOrder';
 import { buildTopicTree, findTreeNode, treeBaseName, treeParentOf, type TopicTreeNode, type TreeOptimisticOp } from '@/components/topics/topicTreeModel';
 import { useAgentStore } from '@/stores/agentStore';
 import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
@@ -640,9 +641,10 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
 
   const folderLayout = !!root && isWikiLayoutV2(root);
   const topicDir = folderLayout && displayPage?.type === 'question' ? treeParentOf(rel) : '';
+  const treeOrder = useTopicTreeOrder(root, topicDir);
   const treeNodes = useMemo(
-    () => (topicDir ? buildTopicTree(topicDir, wikiTree, displayIndex, books) : []),
-    [topicDir, wikiTree, displayIndex, books],
+    () => (topicDir ? buildTopicTree(topicDir, wikiTree, displayIndex, books, treeOrder) : []),
+    [topicDir, wikiTree, displayIndex, books, treeOrder],
   );
   /** 左栏一行 → 文件操作的一项 */
   const fileEntryOf = (node: TopicTreeNode): FileEntry => (node.kind === 'book'
@@ -1030,6 +1032,8 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
                 activeRel={treeActiveRel(workspace)}
                 homeActive={workspace.homeActive}
                 pendingOps={treePendingOps}
+                order={treeOrder}
+                onOrderChange={root ? (dir, names) => void setTreeOrderLevel(root, dir, names) : undefined}
                 readOnly={!organizable}
                 onGoHome={workspace.openNote}
                 onOpen={(node, pin) => workspace.openPeek(node.kind === 'book' ? bookTabRel(node.bookId) : node.rel, { preview: !pin })}

@@ -31,6 +31,7 @@
 import { normalizeLeadingTitle } from '../wikiMarkup.js';
 import { countModuleFenceOpens, findModuleFences, parseIndentedModuleFence, serializeModuleFence, type ModuleFenceAttrs } from '../wikiModuleFence.js';
 import {
+  MODULE_ACTION_PERMISSIONS,
   MODULE_ATTR_KEYS,
   MODULE_SOURCE_LIMIT,
   MODULE_STATE_LIMIT,
@@ -46,7 +47,7 @@ import { asString, asStringArray, readActionArg, requiredArg, type ReadAction } 
 import { bookLinkIds, bookShortId } from './browseTopics.js';
 import { matchByName } from './fuzzy.js';
 import { pick } from './lang.js';
-import { checkModuleSource, formatModuleIssues } from './moduleCheck.js';
+import { checkModuleAppUse, checkModuleSource, formatModuleIssues } from './moduleCheck.js';
 import { checkModuleStyle, type ModuleStyleKind } from './moduleStyle.js';
 import { collapseModules, expandModules, moduleId, moduleListText, placeholderIds, type FoldedModule } from './moduleFold.js';
 import { pickNamed, stripCode, unmatchedText, wikiLinks, wikiPageFacts, type PickSpec } from './pickNamed.js';
@@ -309,9 +310,9 @@ function checkBlockIds(before: string, after: string, lang: McpUiLanguage): void
 
 /** 新建模块的格式提示：报错时附上，照着改就能过 */
 const MODULE_FORMAT_HINT = {
-  zh: '模块代码块的写法：开围栏一行是 ```reading-module + 一个空格 + 单行 JSON 对象（version / title / format / layout / width，'
+  zh: '模块代码块的写法：开围栏一行是 ```reading-module + 一个空格 + 单行 JSON 对象（version / title / format / layout / width，调用 app 动作的模块再加 id / permissions，'
     + '里面不能有反引号），下面是源码原样，最后一行是不短于开围栏的反引号。完整写法与范例见「交互模块写作规范」skill。',
-  en: 'A module code block: the opening line is ```reading-module + one space + a single-line JSON object (version / title / format / layout / width, '
+  en: 'A module code block: the opening line is ```reading-module + one space + a single-line JSON object (version / title / format / layout / width, plus id / permissions for modules that call app actions, '
     + 'no backticks inside), then the source code as-is, and a closing line of at least as many backticks as the opening fence. '
     + 'See the "interactive-modules" skill for the full rules and examples.',
 };
@@ -341,6 +342,8 @@ const ATTR_RULES: Record<ModuleAttrField, { zh: string; en: string }> = {
   layout: { zh: 'layout 只能是 block / left / right', en: 'layout must be block / left / right' },
   width: { zh: `width 是宽度百分比，要是 ${MODULE_WIDTH_MIN}–${MODULE_WIDTH_MAX} 之间的数字`, en: `width is a percentage and must be a number from ${MODULE_WIDTH_MIN} to ${MODULE_WIDTH_MAX}` },
   component: { zh: 'component 是组件库来源，形如 {"id":"timeline","version":1}（id 只能用字母数字、_ 和 -，version 是正整数），通常不用写', en: 'component is the component-library source, like {"id":"timeline","version":1} (id uses only letters, digits, _ and -; version is a positive integer); usually leave it out' },
+  id: { zh: 'id 是模块编号：小写字母或数字开头，只用小写字母、数字和 -，最多 40 个字符', en: 'id is the module number: starts with a lowercase letter or digit, uses only lowercase letters, digits and -, at most 40 characters' },
+  permissions: { zh: 'permissions 是权限声明，要是字符串数组，只认 files / data / assistant', en: 'permissions declares what the module may do; it must be an array of strings, and only files / data / assistant are recognized' },
 };
 
 /** 模块属性的取值校验（规则在 wikiModuleSpec，与 app 同一套）：多出的键、不合法的字段都拒绝 */
@@ -369,8 +372,12 @@ function checkModuleAttrs(attrs: Record<string, unknown>, label: string, lang: M
  * 只查模型写的那段文字，页面里已有的模块（含占位还原的）不查。
  */
 /** React 模块没用 EditableText：页面上「改文字」改不了任何字。不阻断，回执里提醒模型补上 */
+/** 只引用 app 内置计划组件（@/components/plan）的模块：文字都来自主题数据，没有可改的字，不提醒 EditableText */
+const PLAN_KIT_IMPORT = /from\s+["']@\/components\/plan["']/;
+
 function editableTextWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUiLanguage): string | null {
-  if (attrs.format !== 'react' || /\bEditableText\b/.test(String(attrs.code ?? ''))) return null;
+  const code = String(attrs.code ?? '');
+  if (attrs.format !== 'react' || /\bEditableText\b/.test(code) || PLAN_KIT_IMPORT.test(code)) return null;
   return pick(lang, {
     zh: `模块${label}没有用 EditableText，用户在页面上点「改文字」改不了任何字。除非用户明确说不需要，`
       + '请用 edit（传 module）把给读者看的文字（标题、正文、日期、标签、展开后的说明等）都包上 EditableText，'
@@ -430,6 +437,41 @@ function styleWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUiLanguag
   });
 }
 
+/**
+ * 模块调用 app 动作（callApp / readingModule.call / useTopicData）却没在围栏里声明对应权限、动作名写错、
+ * 用了权限却没有 id：不阻断，回执里提醒模型补围栏属性。
+ */
+function appUseWarning(attrs: ModuleFenceAttrs, label: string, lang: McpUiLanguage): string | null {
+  const source = String((attrs.format === 'react' ? attrs.code : attrs.html) ?? '');
+  const use = checkModuleAppUse(source, attrs);
+  if (!use) return null;
+  const parts: string[] = [];
+  if (use.missing.length > 0) {
+    const declared = JSON.stringify([...new Set([...(Array.isArray(attrs.permissions) ? attrs.permissions : []), ...use.missing])]);
+    parts.push(pick(lang, {
+      zh: `用到的动作要 ${use.missing.join(' / ')} 权限，围栏里没声明，调用会被拒：在围栏属性里写 "permissions": ${declared}。`,
+      en: `the actions it calls need the ${use.missing.join(' / ')} permission, which the fence doesn't declare, so the calls will be refused: add "permissions": ${declared} to the fence attributes. `,
+    }));
+  }
+  if (use.unknown.length > 0) {
+    const valid = Object.keys(MODULE_ACTION_PERMISSIONS).join(' / ');
+    parts.push(pick(lang, {
+      zh: `调用了不存在的动作 ${use.unknown.join('、')}，能用的只有 ${valid}。`,
+      en: `it calls unknown actions ${use.unknown.join(', ')}; the available ones are ${valid}. `,
+    }));
+  }
+  if (use.needsId) {
+    parts.push(pick(lang, {
+      zh: '用到了权限却没有 id（授权按 id 记）：在围栏属性里加 "id"，小写字母数字和 -，比如 "id": "study-plan"。',
+      en: 'it uses permissions but has no id (grants are remembered by id): add an "id" to the fence attributes, lowercase letters, digits and -, e.g. "id": "study-plan". ',
+    }));
+  }
+  return pick(lang, {
+    zh: `模块${label}调用 app 的写法有问题：${parts.join('')}请用 edit（传 module）补上，写法见「交互模块写作规范」skill 的「调用 app 动作与主题数据」。`,
+    en: `Module${label ? ` ${label}` : ''} has problems calling the app: ${parts.join('')}Use edit (with module) to fix it; see "Calling app actions and topic data" in the "interactive-modules" skill.`,
+  });
+}
+
 /** 新写的模块逐个校验（不过就抛错拒写）；返回不阻断的提醒 */
 async function checkNewModules(text: string, lang: McpUiLanguage): Promise<string[]> {
   const fences = findModuleFences(text);
@@ -457,7 +499,8 @@ async function checkNewModules(text: string, lang: McpUiLanguage): Promise<strin
   }
   return parsed.flatMap(({ attrs }) => {
     const label = moduleTitleLabel(attrs!.title, lang);
-    return [editableTextWarning(attrs!, label, lang), styleWarning(attrs!, label, lang)].filter((w): w is string => w !== null);
+    return [editableTextWarning(attrs!, label, lang), styleWarning(attrs!, label, lang), appUseWarning(attrs!, label, lang)]
+      .filter((w): w is string => w !== null);
   });
 }
 
@@ -1126,7 +1169,8 @@ async function editModule(args: Record<string, unknown>, deps: McpToolDeps, lang
         + 'the old values may no longer fit — consider calling again with reset_texts / reset_state. ',
     })
     : '';
-  const moduleWarnings = [editableTextWarning(next, label, lang), styleWarning(next, label, lang)].filter((w): w is string => w !== null);
+  const moduleWarnings = [editableTextWarning(next, label, lang), styleWarning(next, label, lang), appUseWarning(next, label, lang)]
+    .filter((w): w is string => w !== null);
   return receipt('edit', { rel: page.rel, title: page.title, type: page.type as WritableType }, deps, world, lang, {
     ...(moduleWarnings.length ? { warnings: moduleWarnings } : {}),
     note: pick(lang, {

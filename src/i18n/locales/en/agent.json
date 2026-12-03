@@ -14,6 +14,7 @@
   "suggest2": "What is this page about?",
   "suggest3": "Which Topics have I been working on lately?",
   "placeholder": "Ask anything…",
+  "placeholderIdle": "Ask anything… (type / for skills)",
   "placeholderBusy": "Add something; I'll read it after this step",
   "send": "Send",
   "stop": "Stop",
@@ -153,5 +154,14 @@
     "placeholder": "What should the assistant do with this? e.g. explain it, make it shorter",
     "expand": "Click to show the full text",
     "ask": "Ask AI"
+  },
+  "skills": {
+    "menu": "Skills",
+    "learningPlan": {
+      "command": "study-plan",
+      "title": "Study plan",
+      "desc": "Turn it into a plan you can follow",
+      "hint": "What do you want to learn? Paste a roadmap, link or screenshot"
+    }
   }
 }

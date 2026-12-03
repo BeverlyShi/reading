@@ -572,6 +572,8 @@ describe('名字里带方括号的 wiki 链接', () => {
 describe('自定义模块（reading-module 围栏）', () => {
   const ATTRS = {
     version: 1,
+    id: null,
+    permissions: [],
     title: '时间线',
     html: '<p>切换前的 ```html``` 版本</p>',
     format: 'react',

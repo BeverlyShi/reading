@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_QUOTE_MAX, formatAttachmentBlock, formatQuoteBlock, makeQuote, type AgentAttachment } from '@reading/core/agent';
+import { AGENT_QUOTE_MAX, formatAttachmentBlock, formatQuoteBlock, makeQuote, splitSkillBlock, type AgentAttachment } from '@reading/core/agent';
 
 import { historyOf } from '../host.js';
 
@@ -71,5 +71,39 @@ describe('historyOf：老会话回放给界面', () => {
     expect(long.truncated).toBe(true);
     expect(formatQuoteBlock(long)).toContain('只带了前面一部分');
     expect(makeQuote('  \n ', { kind: 'feed_item', title: 'x', short_id: 'abcd1234' })).toBeNull();
+  });
+});
+
+/** 照 Pi 的 _expandSkillCommand：/skill:<名字> 后面的话 trim 后接在技能段后面 */
+function expandSkill(wire: string): string {
+  const space = wire.indexOf(' ');
+  const name = space === -1 ? wire.slice(7) : wire.slice(7, space);
+  const args = space === -1 ? '' : wire.slice(space + 1).trim();
+  const block = `<skill name="${name}" location="/x/.pi/skills/${name}/SKILL.md">\nReferences are relative to /x/.pi/skills/${name}.\n\n# 学习计划\n\n先问三件事。\n</skill>`;
+  return args ? `${block}\n\n${args}` : block;
+}
+
+describe('点名技能的一句', () => {
+  it('splitSkillBlock：拆出技能名和用户的话；不是技能段原样返回', () => {
+    expect(splitSkillBlock(expandSkill('/skill:learning-plan 学 Rust\n每周 5 小时'))).toEqual({ skill: 'learning-plan', text: '学 Rust\n每周 5 小时' });
+    expect(splitSkillBlock(expandSkill('/skill:learning-plan '))).toEqual({ skill: 'learning-plan', text: '' });
+    expect(splitSkillBlock('你好 <skill name="a" location="b">')).toEqual({ skill: null, text: '你好 <skill name="a" location="b">' });
+  });
+
+  it('historyOf：回放只留技能 id + 用户的话，技能全文不显示；带引用、附件时也拆得开', () => {
+    const quote = makeQuote('Rust 所有权', { kind: 'page', title: '笔记', path: 'a.md' })!;
+    const file: AgentAttachment = { id: '44444444-4444-4444-8444-444444444444', kind: 'text', name: '路线.md', size: 1, path: '/a/4/路线.md' };
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: expandSkill('/skill:learning-plan 学 Rust') }] },
+      { role: 'user', content: [{ type: 'text', text: expandSkill(`/skill:learning-plan 照这个排${formatQuoteBlock(quote)}${formatAttachmentBlock([file])}`) }] },
+      { role: 'user', content: [{ type: 'text', text: expandSkill(`/skill:learning-plan ${formatQuoteBlock(quote)}`) }] },
+      { role: 'user', content: [{ type: 'text', text: expandSkill('/skill:learning-plan ') }] },
+    ];
+    expect(historyOf(messages as never)).toEqual([
+      { kind: 'user', text: '学 Rust', skill: 'learning-plan' },
+      { kind: 'user', text: '照这个排', skill: 'learning-plan', files: [file], quote },
+      { kind: 'user', text: '', skill: 'learning-plan', quote },
+      { kind: 'user', text: '', skill: 'learning-plan' },
+    ]);
   });
 });

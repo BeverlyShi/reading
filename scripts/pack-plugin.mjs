@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 打插件包：先在 dist/reading-plugin/ 组装（plugin/ 里的清单与远程连接器 + packages/agent/.pi/skills 的两个 skill，
+ * 打插件包：先在 dist/reading-plugin/ 组装（plugin/ 里的清单与远程连接器 + packages/agent/.pi/skills 里的 skill（app 专用的除外），
  * skill 与 app 内置助手共用这一份），再压成 zip，供上传 claude.ai「Customize › Plugins › Upload plugin」。
  * 本地冒烟用组装好的目录：`claude --plugin-dir dist/reading-plugin`。zip 根目录直接是 .claude-plugin/、.mcp.json、skills/。
  *
@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -22,7 +22,12 @@ rmSync(stageDir, { recursive: true, force: true });
 mkdirSync(stageDir, { recursive: true });
 cpSync(join(pluginDir, '.claude-plugin'), join(stageDir, '.claude-plugin'), { recursive: true });
 cpSync(join(pluginDir, '.mcp.json'), join(stageDir, '.mcp.json'));
-cpSync(skillsDir, join(stageDir, 'skills'), { recursive: true });
+// 只在 app 里的助手能用的 skill（要写主题的 .data/*.json，Claude 桌面版没有文件工具）不进插件
+const APP_ONLY_SKILLS = new Set(['learning-plan']);
+cpSync(skillsDir, join(stageDir, 'skills'), {
+  recursive: true,
+  filter: src => !APP_ONLY_SKILLS.has(relative(skillsDir, src).split(sep)[0]),
+});
 
 rmSync(out, { force: true });
 // -X 不带 macOS 扩展属性；排除 .DS_Store，免得 zip 根目录夹杂多余文件被上传页拒

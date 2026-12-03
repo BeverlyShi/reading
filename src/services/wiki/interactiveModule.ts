@@ -11,6 +11,7 @@ import {
   isModuleTextsObject,
   moduleAttrIssue,
   type ModuleComponentRef,
+  type ModulePermission,
   unknownModuleAttrKeys,
   type ModuleAttrField,
 } from '@reading/core/wikiModuleSpec';
@@ -21,7 +22,7 @@ export { MODULE_STATE_LIMIT };
 export type ModuleState = Record<string, unknown>;
 export type ModuleTexts = Record<string, string>;
 export type ModuleFormat = 'html' | 'react';
-export type { ModuleComponentRef };
+export type { ModuleComponentRef, ModulePermission };
 export interface InteractiveModuleAttrs {
   version: number;
   title: string;
@@ -34,6 +35,10 @@ export interface InteractiveModuleAttrs {
   width: number;
   /** 来自组件库的哪个组件、哪一版；手写的模块为 null */
   component: ModuleComponentRef | null;
+  /** 模块编号（页内稳定，权限授权按它记）；没写为 null */
+  id: string | null;
+  /** 声明要用的权限（调 app 动作时据此放行）；没写为空 */
+  permissions: ModulePermission[];
 }
 
 /** 消息与磁盘都只接受有限大小的 JSON 对象，不接受循环结构或非 JSON 值（规则在 core）。 */
@@ -57,6 +62,8 @@ const ATTR_ISSUE_TEXT = {
   layout: 'editor:module.invalid.layout',
   width: 'editor:module.invalid.width',
   component: 'editor:module.invalid.component',
+  id: 'editor:module.invalid.id',
+  permissions: 'editor:module.invalid.permissions',
 } as const satisfies Record<ModuleAttrField, string>;
 
 export function validateModuleAttrs(attrs: Record<string, unknown>): void {
@@ -83,6 +90,8 @@ export const InteractiveModule = Node.create({
       layout: { default: 'block', rendered: false },
       width: { default: 100, rendered: false },
       component: { default: null, rendered: false },
+      id: { default: null, rendered: false },
+      permissions: { default: [], rendered: false },
     };
   },
   parseHTML() {
@@ -135,7 +144,7 @@ function parseModuleAttrs(block: string): Record<string, unknown> | null {
     return null;
   }
   // 序列化时省掉的空值补回来，解析结果与编辑器里的节点属性同形
-  return { html: '', code: '', state: {}, texts: {}, ...parsed.attrs };
+  return { html: '', code: '', state: {}, texts: {}, id: null, permissions: [], ...parsed.attrs };
 }
 
 // 示例模块代码：填入后写进用户文档，属用户内容

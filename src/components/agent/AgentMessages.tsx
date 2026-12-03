@@ -12,6 +12,7 @@ import remarkGfm from 'remark-gfm';
 import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
+import { slashSkillById, skillText } from '@/services/agent/slashSkills';
 import { openAttachment } from '@/services/agentAttachments';
 import { openUrl } from '@/platform';
 import { saveApiKey } from '@/services/translationService';
@@ -545,11 +546,17 @@ function SentQuote({ text }: { text: string }) {
   );
 }
 
+/** 技能词：蓝字，斜杠浅一档（输入框里和发出去的消息里同一个样子） */
+export function SkillWord({ command }: { command: string }) {
+  return <span className="ag-tok"><span className="ag-tok-sl">/</span>{command}</span>;
+}
+
 function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }) {
   const { t } = useTranslation('agent');
   const setPreview = useAgentStore(s => s.setPreview);
   const images = block.images ?? [];
   const files: AgentAttachment[] = block.files ?? [];
+  const skill = slashSkillById(block.skill);
   return (
     <div className="ag-msg end ag-msg-in">
       {block.quote && <SentQuote text={block.quote.text} />}
@@ -576,7 +583,12 @@ function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }
           ))}
         </div>
       )}
-      {block.text && <div className="ag-bub">{block.text}</div>}
+      {skill ? (
+        <div className="ag-bub">
+          <SkillWord command={skillText(skill).command} />
+          {block.text ? ` ${block.text}` : null}
+        </div>
+      ) : block.text && <div className="ag-bub">{block.text}</div>}
     </div>
   );
 }

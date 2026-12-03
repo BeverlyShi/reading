@@ -47,8 +47,11 @@ export interface SaveComponentInput {
   attrs: ModuleFenceAttrs;
 }
 
-/** 组件存档里不留的属性：state 是某一页的交互状态，layout / width 是某一页的排版 */
-const STAMP_DROP_KEYS = ['state', 'layout', 'width', 'component'];
+/**
+ * 组件存档里不留的属性：state 是某一页的交互状态，layout / width 是某一页的排版，
+ * id 是某一处实例的编号（插进页面的每一份各起各的，权限授权按它记）；permissions 留着，它是组件能力的一部分
+ */
+const STAMP_DROP_KEYS = ['state', 'layout', 'width', 'component', 'id'];
 
 function errText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useMemo, useState } from 'react';
+import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 vi.mock('@/platform', () => ({ convertFileSrc: (path: string) => path, pathForFile: (file: File) => `/d/${file.name}` }));
 vi.mock('@/services/sources/fileAccess', () => ({ imageThumb: vi.fn(async () => '') }));
@@ -15,7 +16,7 @@ vi.mock('@/stores/treeImportStore', () => ({
 }));
 
 import { TopicFileTree, type TopicFileTreeProps } from '../TopicFileTree';
-import type { TopicTreeNode } from '../topicTreeModel';
+import { sortTopicTree, type TopicTreeNode, type TreeOrder } from '../topicTreeModel';
 
 const page = (name: string, dir = 't'): TopicTreeNode => ({ kind: 'page', rel: `${dir}/${name}.md`, name, pageType: 'output' });
 const NODES: TopicTreeNode[] = [
@@ -306,5 +307,156 @@ describe('TopicFileTree 名字悬停提示', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('TopicFileTree 混排与拖动排序', () => {
+  const dataTransfer = { types: ['text/plain'], setData: vi.fn(), setDragImage: vi.fn(), effectAllowed: '', dropEffect: '' };
+  const folderNode = (rel: string, children: TopicTreeNode[] = []): TopicTreeNode => ({ kind: 'folder', rel, name: rel.split('/').pop()!, children });
+  const clone = (nodes: readonly TopicTreeNode[]): TopicTreeNode[] => nodes.map(node => (node.kind === 'folder' ? { ...node, children: clone(node.children) } : node));
+  const BASE: TopicTreeNode[] = [
+    folderNode('t/01 a', [page('x1', 't/01 a'), page('x2', 't/01 a')]),
+    page('02 c'),
+    folderNode('t/10 b'),
+    page('学习指南'),
+  ];
+
+  /** 外层：记着顺序、按它把树排好（WikiPage 的样子） */
+  function Harness(props: Partial<TopicFileTreeProps> & { onOrder?: (dir: string, names: string[]) => void }) {
+    const [order, setOrder] = useState<TreeOrder>(new Map());
+    const nodes = useMemo(() => sortTopicTree('t', clone(props.nodes ?? BASE), order), [order, props.nodes]);
+    return (
+      <TopicFileTree
+        topicDir="t" title="主题" status={'未解答'} activeRel={null} // i18n-exception: 页头 status 的落盘值
+        onGoHome={vi.fn()} onOpen={vi.fn()} onMove={vi.fn()} onRename={vi.fn()} onDelete={vi.fn()} onAsk={vi.fn()} onNewSummary={vi.fn()}
+        onNewFolder={vi.fn(async () => null)} onImport={vi.fn()}
+        {...props}
+        nodes={nodes}
+        order={order}
+        onOrderChange={(dir, names) => { props.onOrder?.(dir, names); setOrder(prev => new Map(prev).set(dir, names)); }}
+      />
+    );
+  }
+
+  const visible = () => screen.getAllByRole('treeitem').map(row => row.querySelector('[data-tree-name]')?.textContent);
+  /** jsdom 量不出行高：给行一个 28px 高的框，好按停的高度分落点 */
+  const sized = (row: HTMLElement) => {
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 28, left: 0, width: 200, bottom: 28, right: 200, x: 0, y: 0, toJSON: () => ({}) });
+    return row;
+  };
+  const dragAt = (kind: 'dragOver' | 'drop', row: HTMLElement, clientY: number) => {
+    const event = createEvent[kind](row, { dataTransfer });
+    Object.defineProperty(event, 'clientY', { value: clientY });
+    fireEvent(row, event);
+  };
+
+  it('文件夹和页面混在一起按名字自然排序', () => {
+    render(<Harness />);
+    expect(visible()).toEqual(['01 a', '02 c', '10 b', '学习指南']);
+  });
+
+  it('拖到两项之间：插入处出横线，松手后顺序被记住', async () => {
+    const onOrder = vi.fn();
+    const onMove = vi.fn();
+    render(<Harness onOrder={onOrder} onMove={onMove} />);
+    fireEvent.dragStart(rowOf('学习指南'), { dataTransfer });
+    // 停在「01 a」的上沿：插到它前面
+    dragAt('dragOver', sized(rowOf('01 a')), 3);
+    expect(screen.getByTestId('tree-insert-line')).toBeInTheDocument();
+    await act(async () => { dragAt('drop', rowOf('01 a'), 3); });
+    expect(screen.queryByTestId('tree-insert-line')).toBeNull();
+    expect(onOrder).toHaveBeenLastCalledWith('t', ['学习指南.md', '01 a', '02 c.md', '10 b']);
+    expect(visible()).toEqual(['学习指南', '01 a', '02 c', '10 b']);
+    // 同一层换位置不挪盘
+    await new Promise(resolve => setTimeout(resolve, 400));
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it('文件行下半 = 插到它后面；多选一起拖保持原来的相对顺序', async () => {
+    const onOrder = vi.fn();
+    render(<Harness onOrder={onOrder} />);
+    fireEvent.click(screen.getByRole('button', { name: '学习指南' }), { metaKey: true });
+    fireEvent.click(screen.getByRole('button', { name: '01 a' }), { metaKey: true });
+    fireEvent.dragStart(rowOf('学习指南'), { dataTransfer });
+    await act(async () => { dragAt('drop', sized(rowOf('02 c')), 20); });
+    expect(onOrder).toHaveBeenLastCalledWith('t', ['02 c.md', '01 a', '学习指南.md', '10 b']);
+  });
+
+  it('落在文件夹行中间算挪进去（放到最后），上下边缘算插到前后', async () => {
+    const onMove = vi.fn(async () => null);
+    const onOrder = vi.fn();
+    render(<Harness onMove={onMove} onOrder={onOrder} />);
+    fireEvent.dragStart(rowOf('学习指南'), { dataTransfer });
+    dragAt('dragOver', sized(rowOf('10 b')), 14);
+    // 中间：文件夹垫蓝底，不画横线
+    expect(screen.queryByTestId('tree-insert-line')).toBeNull();
+    expect(rowOf('10 b').className).toContain('bg-link/10');
+    await act(async () => { dragAt('drop', rowOf('10 b'), 14); });
+    expect(onOrder).toHaveBeenLastCalledWith('t/10 b', ['学习指南.md']);
+    await waitFor(() => expect(onMove).toHaveBeenCalledTimes(1));
+    expect(onMove.mock.calls[0]).toEqual([[expect.objectContaining({ rel: 't/学习指南.md' })], 't/10 b']);
+  });
+
+  it('跨层插到别的文件夹里的某个位置：按插入处理，名字按落盘后的算', async () => {
+    const onMove = vi.fn(async () => null);
+    const onOrder = vi.fn();
+    localStorage.setItem('wenji.topicTreeOpen:t', JSON.stringify(['t/01 a']));
+    render(<Harness onMove={onMove} onOrder={onOrder} />);
+    fireEvent.dragStart(rowOf('学习指南'), { dataTransfer });
+    // 「x2」的上半：插到「x1」「x2」之间
+    await act(async () => { dragAt('drop', sized(rowOf('x2')), 5); });
+    expect(onOrder).toHaveBeenLastCalledWith('t/01 a', ['x1.md', '学习指南.md', 'x2.md']);
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith([expect.objectContaining({ rel: 't/学习指南.md' })], 't/01 a'));
+  });
+
+  it('文件夹不能插进自己里面', () => {
+    const onOrder = vi.fn();
+    localStorage.setItem('wenji.topicTreeOpen:t', JSON.stringify(['t/01 a']));
+    render(<Harness onOrder={onOrder} />);
+    fireEvent.dragStart(rowOf('01 a'), { dataTransfer });
+    dragAt('dragOver', sized(rowOf('x2')), 5);
+    expect(screen.queryByTestId('tree-insert-line')).toBeNull();
+    dragAt('drop', rowOf('x2'), 5);
+    expect(onOrder).not.toHaveBeenCalled();
+  });
+
+  it('改名前先把这一层现在的顺序记下，改名后位置不变', () => {
+    const onOrder = vi.fn();
+    const onRename = vi.fn();
+    render(<Harness onOrder={onOrder} onRename={onRename} canRename={() => true} />);
+    fireEvent.contextMenu(screen.getByRole('button', { name: '学习指南' }));
+    return screen.findByRole('menuitem', { name: '重命名' }).then(item => {
+      fireEvent.click(item);
+      const input = screen.getByRole('textbox', { name: '学习指南' });
+      fireEvent.change(input, { target: { value: '总览' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(onOrder).toHaveBeenCalledWith('t', ['01 a', '02 c.md', '10 b', '学习指南.md']);
+      expect(onRename).toHaveBeenCalledWith(expect.objectContaining({ rel: 't/学习指南.md' }), '总览');
+      expect(onOrder.mock.invocationCallOrder[0]).toBeLessThan(onRename.mock.invocationCallOrder[0]);
+    });
+  });
+
+  it('新建页面、新建文件夹记在落点文件夹的最后，起名那一行也在最后', async () => {
+    const onOrder = vi.fn();
+    const onNewSummary = vi.fn((dir: string, onPlanned?: (rel: string) => void) => { onPlanned?.(`${dir}/未命名页面.md`); });
+    // 落盘一直没回来：树里先挂着的那一行就是新文件夹
+    const onNewFolder = vi.fn(() => new Promise<string | null>(() => {}));
+    render(<Harness onOrder={onOrder} onNewSummary={onNewSummary} onNewFolder={onNewFolder} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '新建' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '新建页面' }));
+    expect(onOrder).toHaveBeenLastCalledWith('t', ['01 a', '02 c.md', '10 b', '学习指南.md', '未命名页面.md']);
+
+    fireEvent.click(screen.getByRole('button', { name: '新建' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: '新建文件夹' }));
+    const input = await screen.findByRole('textbox', { name: '新建文件夹' });
+    const rows = [...document.querySelectorAll('[data-tree-rel]')].map(el => el.getAttribute('data-tree-rel'));
+    expect(rows[rows.length - 1]).toMatch(/new-folder$/);
+    fireEvent.change(input, { target: { value: '00 先读' } });
+    await act(async () => { fireEvent.keyDown(input, { key: 'Enter' }); });
+    // 这里的外层没把新页面挂进树，所以这一层只有原来四项 + 新文件夹
+    expect(onOrder).toHaveBeenLastCalledWith('t', ['01 a', '02 c.md', '10 b', '学习指南.md', '00 先读']);
+    // 名字排在最前也不被自动排过去
+    await waitFor(() => expect(visible().slice(-1)).toEqual(['00 先读']));
   });
 });

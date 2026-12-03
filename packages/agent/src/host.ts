@@ -1,13 +1,14 @@
 /**
  * host.ts — 桌面 app 里的助手子进程：收主进程的请求（开会话、发话、停止、回答…），把界面事件推回去。
  *
- * 一个子进程只开一个会话：换会话就把旧的关掉再开新的（Pi 一进程只加载一次，配置目录全程不变）。
+ * 一个子进程只开一个聊天会话：换会话就把旧的关掉再开新的（Pi 一进程只加载一次，配置目录全程不变）。
+ * 后台任务（模块请助手做事）另开只读会话，单独排队（见 taskRunner.ts），关掉、切换聊天不影响它们。
  * 写工具照旧经本机 17872 交给 app 执行，和命令行、Claude 桌面版走同一条路。
  * 消息约定见 @reading/core/agent。
  */
 
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { splitAttachmentBlock, splitQuoteBlock } from '@reading/core/agent';
+import { splitAttachmentBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
 import { setHandedKeys } from '@reading/core/keychain';
 import type {
   AgentAttachment,
@@ -21,8 +22,10 @@ import type {
 
 import { createWenjiAgent, type WenjiAgent } from './agent.js';
 import { MissingApiKeyError } from './models.js';
+import { taskSessionsDir } from './paths.js';
 import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
 import { deleteSession, listSessions, renameSession } from './sessions.js';
+import { createTaskRunner } from './taskRunner.js';
 
 export interface HostPort {
   post(message: AgentHostMessage): void;
@@ -53,15 +56,18 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
   for (const raw of messages as unknown as Array<Record<string, unknown>>) {
     const role = raw.role;
     if (role === 'user') {
-      const split = splitAttachmentBlock(textParts(raw.content).trim());
+      // 点名技能的一句：Pi 存的是展开后的技能全文，回放只显示技能词 + 用户的话。
+      // 先拆技能段（锚定开头），免得技能正文里出现的 <quote> / <attachments> 被误拆
+      const { skill, text: afterSkill } = splitSkillBlock(textParts(raw.content).trim());
+      const split = splitAttachmentBlock(afterSkill);
       const { attachments } = split;
       const { text, quote } = splitQuoteBlock(split.text);
       const images = Array.isArray(raw.content)
         ? (raw.content as ContentPart[]).filter(p => p.type === 'image' && p.data).map(p => `data:${p.mimeType ?? 'image/png'};base64,${p.data}`)
         : [];
       const files = attachments.filter((a): a is AgentAttachment => a.kind !== 'image' && typeof a.path === 'string');
-      if (text || images.length || files.length || quote) {
-        items.push({ kind: 'user', text, ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
+      if (text || skill || images.length || files.length || quote) {
+        items.push({ kind: 'user', text, ...(skill ? { skill } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
       }
     } else if (role === 'assistant') {
       const parts = (raw.content ?? []) as ContentPart[];
@@ -125,6 +131,21 @@ export function runHost(port: HostPort): void {
     return { sessionPath: next.session.sessionFile ?? null, model: next.model, history: historyOf(next.session.messages) };
   };
 
+  // 后台任务：每个任务一个只读会话（不能写、不能问人、不附位置行），会话文件放 sessions/tasks
+  const tasks = createTaskRunner({
+    create: options => createWenjiAgent({
+      mode: 'background',
+      readOnly: true,
+      interactive: false,
+      userContext: false,
+      session: 'new',
+      sessionDir: taskSessionsDir(),
+      model: options.model,
+      apiKey: options.apiKey,
+      ...(options.lang ? { lang: options.lang } : {}),
+    }),
+  });
+
   const need = (): WenjiAgent => {
     if (!agent) throw new Error('助手还没开始');
     return agent;
@@ -168,6 +189,14 @@ export function runHost(port: HostPort): void {
         if (agent && agent.session.sessionFile === request.path) close();
         await deleteSession(request.path);
         return null;
+      case 'task': {
+        // 只更新 Key，不碰聊天的会话（Key 与开聊天时交的是同一份）
+        const { keys, ...options } = request.options;
+        if (keys && Object.keys(keys).length > 0) setHandedKeys(keys);
+        return tasks.run(options);
+      }
+      case 'cancelTask':
+        return tasks.cancel(request.id);
     }
   };
 
