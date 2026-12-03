@@ -9,9 +9,10 @@
  * 主题共享数据（都在 <主题>/.data/ 下）：
  * - plans：计划登记表 { plans: [{ id, folder }] }，folder 相对主题目录。组件从所在页面往上找，第一个登记过的计划文件夹
  *   就是自己的计划；一个都不在、主题里还有老结构（计划直接建在主题根）时读老的 plan / progress。
- * - plan-<id>：助手按「学习计划制定」技能写的计划（开始日期、每周小时、单元与目标）。用户在日历里改开始日期 / 每周小时也写这里。
- * - progress-<id>：学习进度，平铺的键：manual-<单元> 自己标完成、quiz-<单元> 出题任务、grade-<单元> 批改任务。
- *   quiz- / grade- 由 assistant.run 写入 { status: 'running' | 'done' | 'failed', result?, error?, startedAt?, finishedAt? }。
+ * - plan-<id>：助手按「学习计划制定」技能写的计划（开始日期、每周小时、单元的目标与材料）。用户在日历里改开始日期 / 每周小时也写这里。
+ *   单元「展开」= 写了目标和材料；没展开的只有标题和小时，点「展开」让助手补。
+ * - progress-<id>：学习进度，只由 app 写，平铺的键：page-<单元> 单元页建在哪（点「去学习」时 app 按计划数据建）、
+ *   manual-<单元> 自己标完成、quiz-<单元> 出题、grade-<单元> 批改（{ status: 'running' | 'done' | 'failed', result?, error?, … }）。
  *
  * 单元按周对齐：每个单元从新的一周开始，占 ceil(预计小时 / 每周小时) 周。
  */
@@ -20,9 +21,12 @@ import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Load
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
+import { buildUnitPageMarkdown, unitPageName, type PlanMaterial } from '@reading/core/planUnitPage';
 import {
   LEGACY_PLAN_DATA, LEGACY_PROGRESS_DATA, PLAN_REGISTRY_DATA, parsePlanRegistry, planDataNames, planOfPage,
 } from '@reading/core/wikiModuleSpec';
+
+export type { PlanMaterial };
 
 // ── 数据形状 ─────────────────────────────────────────────
 
@@ -42,9 +46,12 @@ export interface PlanUnit {
   stage?: string;
   /** 预计学习小时 */
   hours: number;
-  /** 单元页，相对计划文件夹（如「01 基础/01 基础.md」；老结构相对主题目录）；还没拆出来的单元不写 */
+  /** 老数据：单元页，相对计划文件夹（如「01 基础/01 基础.md」；老结构相对主题目录）。新计划不写，单元页记在进度的 page-<单元> */
   page?: string;
   goals?: PlanGoal[];
+  /** 学习材料（2–4 条一手来源）；单元页建好后以页面为准 */
+  materials?: PlanMaterial[];
+  /** 老数据：交付方式。新计划不写，进单元后由用户选 */
   deliverable?: { kind: DeliverableKind; text?: string };
 }
 
@@ -89,8 +96,15 @@ const TEXTS = {
     allDone: '全部学完了', // i18n-exception: 同上
     now: '现在学', // i18n-exception: 同上
     study: '去学习', // i18n-exception: 同上
-    notSplit: '快学到时让助手拆这一单元', // i18n-exception: 同上
-    toSplit: '待拆', // i18n-exception: 同上
+    expand: '展开', // i18n-exception: 同上
+    expandStage: '展开这一阶段', // i18n-exception: 同上
+    expandText: (label: string) => (label.startsWith('阶段') ? `展开${label}` : `展开「${label}」`), // i18n-exception: 同上
+    notExpanded: '这一单元还没展开：让助手补上目标和材料', // i18n-exception: 同上
+    nextNotExpanded: '下一阶段还没展开', // i18n-exception: 同上
+    goalsTitle: '学习目标', // i18n-exception: 同上
+    materialsTitle: '学习材料', // i18n-exception: 同上
+    minutes: (n: number) => `约 ${n} 分钟`, // i18n-exception: 同上
+    preview: (title: string) => `看看「${title}」学什么`, // i18n-exception: 同上
     weeks: (a: number, b: number) => (a === b ? `第 ${a} 周` : `第 ${a}–${b} 周`), // i18n-exception: 同上
     monthTitle: (y: number, m: number) => `${y} 年 ${m + 1} 月`, // i18n-exception: 同上
     prevMonth: '上个月', // i18n-exception: 同上
@@ -145,8 +159,15 @@ const TEXTS = {
     allDone: 'All done',
     now: 'Now',
     study: 'Study',
-    notSplit: 'Ask the assistant to plan this unit when you get close',
-    toSplit: 'To plan',
+    expand: 'Expand',
+    expandStage: 'Expand this stage',
+    expandText: (label: string) => `Expand "${label}"`,
+    notExpanded: 'Not expanded yet: ask the assistant to add goals and materials',
+    nextNotExpanded: 'The next stage isn\'t expanded yet',
+    goalsTitle: 'Learning goals',
+    materialsTitle: 'Study materials',
+    minutes: (n: number) => `about ${n} min`,
+    preview: (title: string) => `What "${title}" covers`,
     weeks: (a: number, b: number) => (a === b ? `Week ${a}` : `Weeks ${a}–${b}`),
     monthTitle: (y: number, m: number) => new Date(y, m, 1).toLocaleDateString('en', { year: 'numeric', month: 'long' }),
     prevMonth: 'Previous month',
@@ -191,9 +212,13 @@ const TEXTS = {
 
 type Texts = typeof TEXTS.zh;
 
-function texts(): Texts {
+function lang(): 'zh' | 'en' {
   const boot = document.querySelector<HTMLScriptElement>('script[data-token]');
-  return (boot?.dataset.lang === 'en' ? TEXTS.en : TEXTS.zh) as Texts;
+  return boot?.dataset.lang === 'en' ? 'en' : 'zh';
+}
+
+function texts(): Texts {
+  return TEXTS[lang()] as Texts;
 }
 
 // ── 共享数据 ─────────────────────────────────────────────
@@ -227,15 +252,32 @@ export function pathInTopic(folder: string, path: string): string {
   return folder ? `${folder}/${clean}` : clean;
 }
 
+/** 单元页建在哪（相对计划文件夹）：进度里的 page-<单元>（app 建的），老数据看 unit.page；还没建为 null */
+export function unitPagePath(unit: PlanUnit, progress: Progress): string | null {
+  const entry = progress[`page-${unit.id}`];
+  const page = entry && typeof entry === 'object' ? (entry as { page?: unknown }).page : null;
+  if (typeof page === 'string' && page.trim()) return page;
+  return unit.page?.trim() ? unit.page : null;
+}
+
+/** 单元展开了没有：写了目标和材料（老数据建过单元页的也算） */
+export function isExpanded(unit: PlanUnit, progress: Progress): boolean {
+  if (unitPagePath(unit, progress)) return true;
+  return !!unit.goals?.length && !!unit.materials?.length;
+}
+
 /**
  * 当前页面是计划里哪个单元的单元页。上下文里的 page 相对 wiki 根（「主题/计划/01 基础/01 基础.md」），
- * 单元的 page 相对计划文件夹（「01 基础/01 基础.md」；老结构 folder 为空、相对主题目录）：补上主题与计划文件夹再比，
+ * 单元页路径相对计划文件夹（「01 基础/01 基础.md」；老结构 folder 为空、相对主题目录）：补上主题与计划文件夹再比，
  * 不分大小写、没写 .md 的补上。
  */
-export function unitOfPage(plan: Plan, page: string, topic: string | null, folder = ''): PlanUnit | null {
+export function unitOfPage(plan: Plan, page: string, topic: string | null, folder = '', progress: Progress = {}): PlanUnit | null {
   if (!topic || !page) return null;
   const here = pageKey(page);
-  return plan.units?.find(unit => !!unit.page && pageKey(`${topic}/${pathInTopic(folder, unit.page)}`) === here) ?? null;
+  return plan.units?.find(unit => {
+    const path = unitPagePath(unit, progress);
+    return !!path && pageKey(`${topic}/${pathInTopic(folder, path)}`) === here;
+  }) ?? null;
 }
 
 const reportError = (error: unknown) =>
@@ -289,8 +331,34 @@ function useData<T extends object>(name: string | null, initial: T) {
       reportError(error);
     }
   }, [name]);
+  /** 只改几个顶层键（null = 删掉）：app 在盘上最新那份上合并，不会盖掉别处同时写进来的键 */
+  const patch = React.useCallback(async (values: Record<string, unknown>) => {
+    if (!name) return;
+    const merged: Record<string, unknown> = { ...(latest.current as Record<string, unknown>) };
+    for (const [key, value] of Object.entries(values)) {
+      if (value === null) delete merged[key];
+      else merged[key] = value;
+    }
+    latest.current = merged as T;
+    setState({ name, value: merged as T, loaded: true });
+    try {
+      const next = await app().call('data.patch', { name, values });
+      if (next && typeof next === 'object' && !Array.isArray(next)) {
+        latest.current = next as T;
+        setState({ name, value: next as T, loaded: true });
+      }
+    } catch (error) {
+      // 没写成：按盘上的重读一次
+      app().call('data.read', { name }).then(value => {
+        const fresh = (value && typeof value === 'object' && !Array.isArray(value) ? value : initialRef.current) as T;
+        latest.current = fresh;
+        setState({ name, value: fresh, loaded: true });
+      }, () => {});
+      throw error;
+    }
+  }, [name]);
   const current = state.name === name ? state : { value: initialRef.current, loaded: false };
-  return [current.value, update, current.loaded] as const;
+  return [current.value, update, current.loaded, patch] as const;
 }
 
 /** 这一页用哪份计划：计划文件夹（相对主题目录，老结构为空）与两份数据名 */
@@ -319,10 +387,10 @@ export function usePlanLocation(): PlanLocation | null {
 export function usePlan() {
   const location = usePlanLocation();
   const [plan, setPlan, planLoaded] = useData<Plan>(location?.plan ?? null, {});
-  const [progress, setProgress, progressLoaded] = useData<Progress>(location?.progress ?? null, {});
+  const [progress, setProgress, progressLoaded, patchProgress] = useData<Progress>(location?.progress ?? null, {});
   const schedule = React.useMemo(() => planSchedule(plan), [plan]);
   return {
-    plan, setPlan, progress, setProgress, schedule,
+    plan, setPlan, progress, setProgress, patchProgress, schedule,
     folder: location?.folder ?? '',
     progressName: location?.progress ?? LEGACY_PROGRESS_DATA,
     loaded: !!location && planLoaded && progressLoaded,
@@ -440,8 +508,8 @@ function Dot({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn('size-1.5 shrink-0 rounded-full', className)} />;
 }
 
-/** 单元行的状态图标：完成绿勾、批改中转圈、进行中描边圈 + 呼吸点、没拆虚线圈、未开始小灰点 */
-function StatusIcon({ status, current, split }: { status: UnitStatus; current: boolean; split: boolean }) {
+/** 单元行的状态图标：完成绿勾、批改中转圈、进行中描边圈 + 呼吸点、没展开虚线圈、未开始小灰点 */
+function StatusIcon({ status, current, expanded }: { status: UnitStatus; current: boolean; expanded: boolean }) {
   if (isDone(status)) return <Check className="size-3.5 shrink-0 text-success" />;
   if (status === 'grading') return <LoaderCircle className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
   if (current) {
@@ -453,10 +521,10 @@ function StatusIcon({ status, current, split }: { status: UnitStatus; current: b
       </svg>
     );
   }
-  if (!split) {
+  if (!expanded) {
     return (
       <svg aria-hidden="true" viewBox="0 0 14 14" className="size-3.5 shrink-0 text-fg-5">
-        {/* design-token-exception: 自绘状态圈（还没拆的单元画虚线圈），线宽 1.5 与 lucide 一致 */}
+        {/* design-token-exception: 自绘状态圈（还没展开的单元画虚线圈），线宽 1.5 与 lucide 一致 */}
         <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 2.2" />
       </svg>
     );
@@ -482,12 +550,14 @@ function Empty() {
 
 export function PlanOverview() {
   const t = texts();
-  const { plan, setPlan, progress, schedule, folder, loaded } = usePlan();
+  const { plan, setPlan, progress, schedule, loaded } = usePlan();
+  const { study, expand, opening } = useUnitActions();
   const [open, setOpen] = React.useState(false);
   if (!loaded) return <div className="h-16" />;
   if (!schedule.units.length) return <Empty />;
 
   const statuses = schedule.units.map(s => unitStatus(s.unit.id, progress));
+  const expanded = schedule.units.map(s => isExpanded(s.unit, progress));
   const done = statuses.filter(isDone).length;
   const total = schedule.units.length;
   const currentIndex = statuses.findIndex(s => !isDone(s));
@@ -495,8 +565,10 @@ export function PlanOverview() {
   const week = weekOfToday(schedule);
   const end = schedule.monday ? addDays(schedule.monday, schedule.totalWeeks * 7 - 1) : null;
   const chip = 'inline-flex h-6 items-center gap-1 rounded-full bg-muted px-2.5 text-xs text-fg-2 outline-none transition-colors duration-150 hover:text-foreground aria-expanded:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50';
-  const deliverable = current?.unit.deliverable;
-  const deliverKind = deliverable ? t.kind[deliverable.kind] ?? deliverable.kind : '';
+  const currentExpanded = currentIndex >= 0 && expanded[currentIndex];
+  // 学到已展开部分的最后一个单元：提示下一阶段还没展开
+  const next = currentIndex >= 0 ? schedule.units[currentIndex + 1] : undefined;
+  const nextUnexpanded = currentExpanded && !!next && !expanded[currentIndex + 1] ? next.unit : null;
 
   return (
     <div className="flex flex-col gap-3.5 py-2">
@@ -549,7 +621,7 @@ export function PlanOverview() {
                 }} />
             </label>
           </div>
-          <PlanCalendarView schedule={schedule} statuses={statuses} currentIndex={currentIndex} />
+          <PlanCalendarView schedule={schedule} statuses={statuses} expanded={expanded} currentIndex={currentIndex} />
         </div>
       )}
 
@@ -559,35 +631,138 @@ export function PlanOverview() {
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-meta text-muted-foreground tabular-nums">{`${t.now} · ${t.weeks(current.startWeek, current.endWeek)}`}</span>
               <span className="truncate text-ui font-semibold">{current.unit.title}</span>
-              {deliverable && (
-                <span className="truncate text-xs text-fg-2">{deliverable.text ? t.deliverLine(deliverKind, deliverable.text) : deliverKind}</span>
-              )}
+              {!currentExpanded && <span className="truncate text-xs text-fg-2">{t.notExpanded}</span>}
             </div>
-            {current.unit.page
+            {currentExpanded
               ? (
-                <Button className="rounded-md" onClick={() => openPage(pathInTopic(folder, current.unit.page!))}>
+                <Button className="rounded-md" disabled={opening === current.unit.id} onClick={() => void study(current.unit)}>
+                  {opening === current.unit.id ? <LoaderCircle data-icon="inline-start" className="size-3 animate-spin" /> : null}
                   {t.study}
                   <ArrowRight data-icon="inline-end" className="size-3" />
                 </Button>
               )
-              : <span className="shrink-0 text-meta text-muted-foreground">{t.notSplit}</span>}
+              : <Button className="rounded-md" onClick={() => expand(expandLabel(current.unit))}>{t.expand}</Button>}
           </>
         ) : (
           <span className="flex items-center gap-1.5 text-ui"><Check className="size-3.5 text-success" />{t.allDone}</span>
         )}
       </div>
+
+      {nextUnexpanded && (
+        <div className="-mt-1.5 flex items-center justify-between gap-2 px-1">
+          <span className="flex min-w-0 items-center gap-1.5 text-meta text-muted-foreground">
+            <Dot className="bg-fg-5" /><span className="truncate">{t.nextNotExpanded}</span>
+          </span>
+          <Button variant="ghost" size="xs" className="rounded-sm text-fg-2" onClick={() => expand(expandLabel(nextUnexpanded))}>{t.expand}</Button>
+        </div>
+      )}
     </div>
   );
 }
 
+// ── 「去学习」「展开」 ─────────────────────────────────────
+
+/** 展开时发给助手的那句用哪个名字：阶段名，没有阶段用单元标题 */
+const expandLabel = (unit: PlanUnit) => unit.stage?.trim() || unit.title;
+
+/**
+ * 单元的两个动作：
+ * - 去学习：单元页建过就打开；没建过由 app 按计划数据建单元文件夹和单元页（确定性，不用模型），记进进度 page-<单元>，再打开。
+ * - 展开：打开助手、新开一段对话发出「/学习计划 展开…」，由技能先给草案、确认后补上目标和材料。
+ */
+function useUnitActions() {
+  const { plan, progress, patchProgress, folder } = usePlan();
+  const [opening, setOpening] = React.useState<string | null>(null);
+
+  const study = async (unit: PlanUnit) => {
+    const existing = unitPagePath(unit, progress);
+    if (existing) {
+      openPage(pathInTopic(folder, existing));
+      return;
+    }
+    if (opening) return;
+    setOpening(unit.id);
+    try {
+      const index = Math.max(0, (plan.units ?? []).findIndex(u => u.id === unit.id));
+      const name = unitPageName(index, unit.title);
+      const dir = pathInTopic(folder, name);
+      await app().call('files.createFolder', { path: dir, reuse: true });
+      const created = await app().call('files.createPage', {
+        path: `${dir}/${name}.md`,
+        markdown: buildUnitPageMarkdown(unit, lang()),
+        unique: true,
+      }) as { path: string };
+      const page = folder && created.path.startsWith(`${folder}/`) ? created.path.slice(folder.length + 1) : created.path;
+      await patchProgress({ [`page-${unit.id}`]: { page, at: Date.now() } });
+      openPage(created.path);
+    } catch (error) {
+      reportError(error);
+    } finally {
+      setOpening(null);
+    }
+  };
+
+  const expand = (label: string) => {
+    app().call('assistant.chat', { skill: 'learning-plan', text: texts().expandText(label) }).catch(reportError);
+  };
+
+  return { study, expand, opening };
+}
+
 // ── 单元列表 ─────────────────────────────────────────────
+
+/** 点一行展开的预览：学习目标与学习材料 */
+function UnitPreview({ unit }: { unit: PlanUnit }) {
+  const t = texts();
+  const goals = unit.goals ?? [];
+  const materials = (unit.materials ?? []).filter(m => m && typeof m.url === 'string');
+  return (
+    <div className="module-rise flex flex-col gap-2.5 pt-1 pr-2 pb-2.5 pl-9.5">
+      {goals.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-meta text-muted-foreground">{t.goalsTitle}</span>
+          <ol className="flex flex-col gap-0.5">
+            {goals.map((goal, i) => (
+              <li key={goal.id} className="flex gap-1.5 text-ui text-fg-2">
+                <span className="w-3.5 shrink-0 text-meta text-muted-foreground tabular-nums">{i + 1}</span>
+                <span className="min-w-0">{goal.text}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+      {materials.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <span className="text-meta text-muted-foreground">{t.materialsTitle}</span>
+          <ul className="flex flex-col gap-0.5">
+            {materials.map((m, i) => (
+              <li key={i} className="flex min-w-0 items-baseline gap-1.5 text-ui">
+                <a href={m.url} target="_blank" rel="noreferrer" className="min-w-0 truncate text-foreground underline decoration-border underline-offset-2 transition-colors duration-150 hover:decoration-foreground">
+                  {m.title || m.url}
+                </a>
+                {(m.note || m.minutes) && (
+                  <span className="min-w-0 truncate text-meta text-muted-foreground">
+                    {[m.note, m.minutes ? t.minutes(m.minutes) : ''].filter(Boolean).join(' · ')}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function PlanUnits() {
   const t = texts();
-  const { progress, schedule, folder, loaded } = usePlan();
+  const { progress, schedule, loaded } = usePlan();
+  const { study, expand, opening } = useUnitActions();
+  const [previewId, setPreviewId] = React.useState<string | null>(null);
   if (!loaded) return <div className="h-16" />;
   if (!schedule.units.length) return <Empty />;
   const statuses = schedule.units.map(s => unitStatus(s.unit.id, progress));
+  const expanded = schedule.units.map(s => isExpanded(s.unit, progress));
   const currentIndex = statuses.findIndex(s => !isDone(s));
 
   const groups: { stage: string; items: number[] }[] = [];
@@ -598,43 +773,78 @@ export function PlanUnits() {
     else groups.push({ stage, items: [i] });
   });
 
+  const hoverButton = 'rounded-sm text-fg-2 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100';
+  const currentButton = 'rounded-sm bg-primary/10 text-primary hover:bg-primary/15';
+
   return (
     <div className="flex flex-col gap-2.5 py-2">
-      {groups.map((group, gi) => (
-        <div key={gi} className="flex flex-col">
-          {group.stage && <p className="flex h-6 items-center px-2 text-meta text-muted-foreground">{group.stage}</p>}
-          {group.items.map(i => {
-            const { unit, startWeek, endWeek } = schedule.units[i];
-            const status = statuses[i];
-            const current = i === currentIndex;
-            const split = !!unit.page;
-            return (
-              <div key={unit.id} className="group grid h-8 grid-cols-[14px_repeat(3,minmax(0,1fr))_64px] items-center gap-x-4 rounded-md px-2 transition-colors duration-150 hover:bg-muted">
-                <StatusIcon status={status} current={current} split={split} />
-                <span className={cn(
-                  'min-w-0 truncate text-ui',
-                  current && 'font-semibold',
-                  !split ? 'text-muted-foreground' : isDone(status) ? 'text-fg-2' : 'text-foreground',
-                )}>{unit.title}</span>
-                <span className="truncate text-meta text-muted-foreground tabular-nums">{t.weeks(startWeek, endWeek)}</span>
-                <span className="truncate text-meta text-muted-foreground">
-                  {!split ? t.toSplit : unit.deliverable ? t.kind[unit.deliverable.kind] ?? unit.deliverable.kind : ''}
-                </span>
-                <span className="flex justify-end">
-                  {split && (current
-                    ? <Button size="sm" className="rounded-sm bg-primary/10 text-primary hover:bg-primary/15" onClick={() => openPage(pathInTopic(folder, unit.page!))}>{t.study}</Button>
-                    : (
-                      <Button variant="ghost" size="sm" onClick={() => openPage(pathInTopic(folder, unit.page!))}
-                        className="rounded-sm text-fg-2 opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100">
-                        {t.study}
-                      </Button>
-                    ))}
-                </span>
+      {groups.map((group, gi) => {
+        const stageUnexpanded = group.items.filter(i => !expanded[i]);
+        return (
+          <div key={gi} className="flex flex-col">
+            {(group.stage || stageUnexpanded.length > 0) && (
+              <div className="flex h-6 items-center justify-between gap-2 px-2">
+                <span className="truncate text-meta text-muted-foreground">{group.stage}</span>
+                {group.stage && stageUnexpanded.length > 0 && (
+                  <Button variant="ghost" size="xs" className="rounded-sm text-fg-2" onClick={() => expand(group.stage)}>{t.expandStage}</Button>
+                )}
               </div>
-            );
-          })}
-        </div>
-      ))}
+            )}
+            {group.items.map(i => {
+              const { unit, startWeek, endWeek } = schedule.units[i];
+              const status = statuses[i];
+              const current = i === currentIndex;
+              const open = expanded[i];
+              const previewing = open && previewId === unit.id;
+              const busy = opening === unit.id;
+              return (
+                <div key={unit.id} className="flex flex-col">
+                  <div
+                    role={open ? 'button' : undefined}
+                    tabIndex={open ? 0 : undefined}
+                    aria-expanded={open ? previewing : undefined}
+                    aria-label={open ? t.preview(unit.title) : undefined}
+                    title={open ? undefined : t.notExpanded}
+                    onClick={open ? () => setPreviewId(previewing ? null : unit.id) : undefined}
+                    onKeyDown={open ? e => {
+                      if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                      e.preventDefault();
+                      setPreviewId(previewing ? null : unit.id);
+                    } : undefined}
+                    className={cn(
+                      'group grid h-8 grid-cols-[14px_minmax(0,2fr)_minmax(0,1fr)_64px] items-center gap-x-4 rounded-md px-2 outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50',
+                      open && 'cursor-pointer',
+                      previewing && 'bg-muted',
+                    )}
+                  >
+                    <StatusIcon status={status} current={current} expanded={open} />
+                    <span className={cn(
+                      'min-w-0 truncate text-ui',
+                      current && 'font-semibold',
+                      !open ? 'text-muted-foreground' : isDone(status) ? 'text-fg-2' : 'text-foreground',
+                    )}>{unit.title}</span>
+                    <span className="truncate text-meta text-muted-foreground tabular-nums">{t.weeks(startWeek, endWeek)}</span>
+                    <span className="flex justify-end" onClick={e => e.stopPropagation()}>
+                      {open ? (
+                        <Button variant={current ? 'default' : 'ghost'} size="sm" disabled={busy}
+                          className={current ? currentButton : hoverButton} onClick={() => void study(unit)}>
+                          {busy ? <LoaderCircle className="size-3 animate-spin" /> : t.study}
+                        </Button>
+                      ) : (
+                        <Button variant={current ? 'default' : 'ghost'} size="sm"
+                          className={current ? currentButton : hoverButton} onClick={() => expand(expandLabel(unit))}>
+                          {t.expand}
+                        </Button>
+                      )}
+                    </span>
+                  </div>
+                  {previewing && <UnitPreview unit={unit} />}
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -646,19 +856,22 @@ export function PlanCalendar() {
   if (!loaded) return <div className="h-16" />;
   if (!schedule.units.length || !schedule.monday) return <Empty />;
   const statuses = schedule.units.map(s => unitStatus(s.unit.id, progress));
-  return <div className="py-2"><PlanCalendarView schedule={schedule} statuses={statuses} currentIndex={statuses.findIndex(s => !isDone(s))} /></div>;
+  const expanded = schedule.units.map(s => isExpanded(s.unit, progress));
+  return <div className="py-2"><PlanCalendarView schedule={schedule} statuses={statuses} expanded={expanded} currentIndex={statuses.findIndex(s => !isDone(s))} /></div>;
 }
 
-type BarKind = 'done' | 'current' | 'todo' | 'unsplit';
+type BarKind = 'done' | 'current' | 'todo' | 'unexpanded';
 
 const BAR_CLASS: Record<BarKind, string> = {
   done: 'border-transparent bg-muted text-muted-foreground',
   current: 'border-primary bg-primary text-primary-foreground',
   todo: 'border-border bg-background text-fg-2',
-  unsplit: 'border-dashed border-fg-5 bg-background text-muted-foreground',
+  unexpanded: 'border-dashed border-fg-5 bg-background text-muted-foreground',
 };
 
-function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Schedule; statuses: UnitStatus[]; currentIndex: number }) {
+function PlanCalendarView({ schedule, statuses, expanded, currentIndex }: {
+  schedule: Schedule; statuses: UnitStatus[]; expanded: boolean[]; currentIndex: number;
+}) {
   const t = texts();
   const first = schedule.monday ?? mondayOf(new Date());
   const today = new Date();
@@ -682,7 +895,7 @@ function PlanCalendarView({ schedule, statuses, currentIndex }: { schedule: Sche
   const barKind = (index: number): BarKind => {
     if (isDone(statuses[index])) return 'done';
     if (index === currentIndex) return 'current';
-    return schedule.units[index].unit.page ? 'todo' : 'unsplit';
+    return expanded[index] ? 'todo' : 'unexpanded';
   };
 
   return (
@@ -740,7 +953,7 @@ function usePageUnit(unitId: string | undefined) {
   const { page, topic } = useModuleLocation();
   if (!data.loaded) return { ...data, unit: null, notice: null };
   if (!data.plan.units?.length) return { ...data, unit: null, notice: <Empty /> };
-  const unit = unitId ? data.plan.units.find(u => u.id === unitId) ?? null : unitOfPage(data.plan, page, topic, data.folder);
+  const unit = unitId ? data.plan.units.find(u => u.id === unitId) ?? null : unitOfPage(data.plan, page, topic, data.folder, data.progress);
   const notice = unit ? null : <p className="py-2 text-ui text-muted-foreground">{unitId ? t.noUnit(unitId) : t.notUnitPage}</p>;
   return { ...data, unit, notice };
 }
@@ -818,7 +1031,8 @@ export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
 
   const kind = unit.deliverable?.kind ?? 'quiz';
   // 给助手的单元页路径一律相对主题目录（提示词里这么说）
-  const page = unit.page ? pathInTopic(folder, unit.page) : pageInTopic(app().getContext());
+  const unitPage = unitPagePath(unit, progress);
+  const page = unitPage ? pathInTopic(folder, unitPage) : pageInTopic(app().getContext());
   const quiz = slot(progress, `quiz-${unitId}`);
   const grade = slot(progress, `grade-${unitId}`);
   const result = gradeOf(grade);

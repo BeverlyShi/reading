@@ -15,6 +15,8 @@ vi.mock('../topicData', () => ({
   isTopicDataValue: (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value),
   readTopicData: vi.fn(async () => ({ n: 1 })),
   writeTopicData: vi.fn(async () => {}),
+  updateTopicData: vi.fn(async (_root: string, _topic: string, _name: string, update: (cur: Record<string, unknown> | null) => Record<string, unknown>) =>
+    update({ keep: 1, 'grade-u1': { status: 'done' }, gone: 2 })),
 }));
 
 const { createModuleCaller, MODULE_ACTIONS, MODULE_CALL_LIMIT, MODULE_CALL_WINDOW_MS, topicPageRel } = await import('../moduleActions');
@@ -82,6 +84,17 @@ describe('拒绝规则', () => {
     await expect(call(ctx(), 'data.read', { name: '../x' })).rejects.toThrow();
     await expect(call(ctx(), 'data.write', { name: 'plan', value: [1] })).rejects.toThrow();
     expect(writeTopicData).not.toHaveBeenCalled();
+  });
+});
+
+describe('data.patch', () => {
+  it('只改给出的顶层键：在盘上那份上合并，null 删键，回合并后的整份', async () => {
+    const call = createModuleCaller({ ask: async () => true });
+    await expect(call(ctx(), 'data.patch', { name: 'progress-a', values: { 'page-u1': { page: 'x.md' }, gone: null } }))
+      .resolves.toEqual({ keep: 1, 'grade-u1': { status: 'done' }, 'page-u1': { page: 'x.md' } });
+    await expect(call(ctx(), 'data.patch', { name: 'progress-a', values: [1] })).rejects.toThrow();
+    await expect(call(ctx(), 'data.patch', { name: 'Bad Name', values: {} })).rejects.toThrow();
+    await expect(call(ctx({ readOnly: true }), 'data.patch', { name: 'progress-a', values: {} })).rejects.toThrow();
   });
 });
 
@@ -167,13 +180,15 @@ export default function Deliverable() {
 }`;
 
 describe('自带学习组件与主题授权', () => {
-  it('只引用自带学习组件的模块：声明了的权限直接放行，不问、不记授权；没声明的照样拒绝', async () => {
+  it('只引用自带学习组件的模块：直接放行，不问、不记授权，声明不全也放行（老学习指南）', async () => {
     const ask = vi.fn(async () => true);
     const call = createModuleCaller({ ask });
     await expect(call(ctx({ format: 'react', code: PLAN_CODE }), 'data.read', { name: 'plan' })).resolves.toEqual({ n: 1 });
     expect(ask).not.toHaveBeenCalled();
     expect(hasModuleGrant(moduleGrantKey('AI/路线.md', 'route', '学习路线'), 'data')).toBe(false);
-    await expect(call(ctx({ format: 'react', code: PLAN_CODE, permissions: [] }), 'data.read', { name: 'plan' })).rejects.toThrow(/data/);
+    await expect(call(ctx({ format: 'react', code: PLAN_CODE, permissions: [] }), 'data.read', { name: 'plan' })).resolves.toEqual({ n: 1 });
+    // 不是自带学习组件的模块：没声明照样拒绝
+    await expect(call(ctx({ permissions: [] }), 'data.read', { name: 'plan' })).rejects.toThrow(/data/);
     // 加了自己调 app 的写法就照常问
     await call(ctx({ format: 'react', code: `${PLAN_CODE}\nconst x = callApp` }), 'data.read', { name: 'plan' });
     expect(ask).toHaveBeenCalledTimes(1);

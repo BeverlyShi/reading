@@ -102,6 +102,7 @@ export const MODULE_ACTION_PERMISSIONS: Readonly<Record<string, ModulePermission
   'page.open': null,
   'data.read': 'data',
   'data.write': 'data',
+  'data.patch': 'data',
   'files.createFolder': 'files',
   'files.createPage': 'files',
   'assistant.run': 'assistant',

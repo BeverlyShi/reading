@@ -23,12 +23,18 @@ beforeEach(() => {
     },
     progress: {},
   };
-  call = vi.fn(async (action: string, params: { name?: string; value?: unknown }) => {
+  call = vi.fn(async (action: string, params: { name?: string; value?: unknown; values?: Record<string, unknown>; path?: string }) => {
     if (action === 'data.read') return data[params.name!] ?? null;
     if (action === 'data.write') {
       data[params.name!] = params.value;
       return null;
     }
+    if (action === 'data.patch') {
+      data[params.name!] = { ...(data[params.name!] as object ?? {}), ...params.values };
+      return data[params.name!];
+    }
+    if (action === 'files.createFolder') return { path: params.path };
+    if (action === 'files.createPage') return { path: params.path };
     return action === 'assistant.run' ? { taskId: 't1' } : null;
   });
   vi.stubGlobal('readingModule', { call, getContext: () => ({ page: '01 Python/01 Python.md', topic: 'AI', id: 'x' }) });
@@ -48,10 +54,15 @@ describe('@/components/plan', () => {
     fireEvent.click(screen.getByRole('button', { name: '去学习' }));
     expect(call).toHaveBeenCalledWith('page.open', { path: '01 Python/01 Python.md' });
 
-    // 批改通过后，下一单元顶上来；它还没拆，提示让助手拆
+    // 学到已展开部分的最后一个单元：提示下一阶段还没展开
+    expect(screen.getByText('下一阶段还没展开')).toBeInTheDocument();
+
+    // 批改通过后，下一单元顶上来；它还没展开，按钮是「展开」，点了打开助手发「/学习计划 展开阶段一」
     broadcast('progress', { 'grade-u1': { status: 'done', result: { verdict: 'pass' } } });
     expect(screen.getByText('已完成 1 / 2 个单元')).toBeInTheDocument();
-    expect(screen.getByText('快学到时让助手拆这一单元')).toBeInTheDocument();
+    expect(screen.getByText('这一单元还没展开：让助手补上目标和材料')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '展开' }));
+    expect(call).toHaveBeenCalledWith('assistant.chat', { skill: 'learning-plan', text: '展开阶段一' });
   });
 
   it('总览：点开日历改每周小时，写回 plan', async () => {
@@ -63,13 +74,50 @@ describe('@/components/plan', () => {
     expect((data.plan as { hoursPerWeek: number }).hoursPerWeek).toBe(4);
   });
 
-  it('单元列表按阶段分组，没页面的单元没有「去学习」', async () => {
+  it('单元列表按阶段分组：展开了的「去学习」，没展开的「展开」，阶段旁「展开这一阶段」；没有交付方式列', async () => {
     render(<kit.PlanUnits />);
     await waitFor(() => expect(screen.getByText('阶段一')).toBeInTheDocument());
     expect(screen.getAllByRole('button', { name: '去学习' })).toHaveLength(1);
     expect(screen.getByText('第 2–3 周')).toBeInTheDocument();
-    // 没拆的单元交付方式那列写「待拆」
-    expect(screen.getByText('待拆')).toBeInTheDocument();
+    expect(screen.queryByText('待拆')).toBeNull();
+    expect(screen.queryByText('自测')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '展开' }));
+    expect(call).toHaveBeenLastCalledWith('assistant.chat', { skill: 'learning-plan', text: '展开阶段一' });
+    fireEvent.click(screen.getByRole('button', { name: '展开这一阶段' }));
+    expect(call).toHaveBeenLastCalledWith('assistant.chat', { skill: 'learning-plan', text: '展开阶段一' });
+  });
+
+  it('新计划：点一行预览目标和材料；「去学习」由 app 建单元文件夹和单元页、记进度、再打开', async () => {
+    data.plan = {
+      hoursPerWeek: 6,
+      units: [{ id: 'u3', title: 'Context Engineering', hours: 6, stage: '阶段二 · 上下文',
+        goals: [{ id: 'g1', text: '能按任务裁剪上下文' }],
+        materials: [{ title: 'Effective context engineering', url: 'https://example.com/ce', note: '看前三节', minutes: 40 }] }],
+    };
+    data.plans = { plans: [{ id: 'agent', folder: 'Agent 学习' }] };
+    data['plan-agent'] = data.plan;
+    data['progress-agent'] = {};
+    vi.stubGlobal('readingModule', { call, getContext: () => ({ page: 'AI/Agent 学习/学习指南.md', topic: 'AI', id: 'units' }) });
+    render(<kit.PlanUnits />);
+    await waitFor(() => expect(screen.getByText('Context Engineering')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: '看看「Context Engineering」学什么' }));
+    expect(screen.getByText('能按任务裁剪上下文')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Effective context engineering' })).toHaveAttribute('href', 'https://example.com/ce');
+    expect(screen.getByText('看前三节 · 约 40 分钟')).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去学习' })); });
+    expect(call).toHaveBeenCalledWith('files.createFolder', { path: 'Agent 学习/01 Context Engineering', reuse: true });
+    const create = call.mock.calls.find(([action]) => action === 'files.createPage')!;
+    expect(create[1]).toMatchObject({ path: 'Agent 学习/01 Context Engineering/01 Context Engineering.md', unique: true });
+    expect(create[1].markdown).toContain('<UnitGoals unit="u3" />');
+    expect(create[1].markdown).toContain('[Effective context engineering](https://example.com/ce)');
+    expect(call).toHaveBeenCalledWith('data.patch', { name: 'progress-agent', values: { 'page-u3': { page: '01 Context Engineering/01 Context Engineering.md', at: expect.any(Number) } } });
+    expect(call).toHaveBeenLastCalledWith('page.open', { path: 'Agent 学习/01 Context Engineering/01 Context Engineering.md' });
+
+    // 建过了：再点直接打开，不再建
+    call.mockClear();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去学习' })); });
+    expect(call.mock.calls.map(([action]) => action)).toEqual(['page.open']);
   });
 
   it('没有计划时显示引导', async () => {

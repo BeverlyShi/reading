@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+
+import { findModuleFences, parseIndentedModuleFence } from '../wikiModuleFence.js';
+import { isPlanOnlyModule } from '../wikiModuleSpec.js';
+import { buildUnitPageMarkdown, unitPageName } from '../planUnitPage.js';
+
+const unit = {
+  id: 'u3',
+  title: 'Context Engineering',
+  hours: 6,
+  materials: [
+    { title: 'Effective context engineering [blog]', url: 'https://example.com/a b(1)', note: '看前三节', minutes: 40 },
+    { title: '', url: 'https://example.com/paper' },
+    { title: '坏的', url: '' },
+  ],
+};
+
+describe('buildUnitPageMarkdown', () => {
+  it('学习目标模块 → 学习材料 → 交付模块；模块按单元 id 指定、只用自带学习组件', () => {
+    const md = buildUnitPageMarkdown(unit);
+    const order = ['预计 6 小时。', '## 学习目标', '<UnitGoals unit="u3" />', '## 学习材料', '## 交付', '<UnitDeliverable unit="u3" />'];
+    const at = order.map(part => md.indexOf(part));
+    expect(at.every(i => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+
+    const fences = findModuleFences(md);
+    expect(fences).toHaveLength(2);
+    const attrs = fences.map(f => parseIndentedModuleFence(f.raw)!.attrs);
+    expect(attrs.map(a => a.id)).toEqual(['goals-u3', 'deliverable-u3']);
+    expect(attrs[1].permissions).toEqual(['files', 'data', 'assistant']);
+    for (const a of attrs) expect(isPlanOnlyModule(a.format, a.code)).toBe(true);
+  });
+
+  it('材料：链接转义、备注与分钟、没标题用链接、没链接的跳过', () => {
+    const md = buildUnitPageMarkdown(unit);
+    expect(md).toContain('- [Effective context engineering \\[blog\\]](https://example.com/a%20b%281%29)：看前三节，约 40 分钟。');
+    expect(md).toContain('- [https://example.com/paper](https://example.com/paper)\n');
+    expect(md).not.toContain('坏的');
+  });
+
+  it('没有材料写一句说明；英文版', () => {
+    expect(buildUnitPageMarkdown({ id: 'u1', title: 'x' })).toContain('计划里没有列材料');
+    const en = buildUnitPageMarkdown({ id: 'U 1', title: 'x', materials: [{ title: 'Doc', url: 'https://d', minutes: 10 }] }, 'en');
+    expect(en).toContain('## Study materials');
+    expect(en).toContain('- [Doc](https://d): about 10 min.');
+    expect(en).toContain('"id":"goals-u-1"');
+    expect(en).not.toMatch(/[一-鿿]/);
+  });
+});
+
+describe('unitPageName', () => {
+  it('两位序号 + 标题，去掉文件名里不能有的字符', () => {
+    expect(unitPageName(2, 'Context Engineering')).toBe('03 Context Engineering');
+    expect(unitPageName(10, 'A/B: 测试?')).toBe('11 A B 测试');
+    expect(unitPageName(0, '  ')).toBe('01 Unit');
+  });
+});
