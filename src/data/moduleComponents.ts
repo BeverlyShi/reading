@@ -469,7 +469,7 @@ export const PLAN_COMPONENTS: readonly PlanComponent[] = [
   { component: 'PlanUnits', fn: 'Units', id: 'units', thumb: 'plan-units', name: { zh: '单元列表', en: 'Units' }, permissions: ['data'] },
   { component: 'PlanCalendar', fn: 'Calendar', id: 'calendar', thumb: 'plan-calendar', name: { zh: '学习月历', en: 'Study calendar' }, permissions: ['data'] },
   { component: 'UnitGoals', fn: 'Goals', id: 'goals', thumb: 'plan-goals', name: { zh: '学习目标', en: 'Learning goals' }, permissions: ['data'] },
-  { component: 'UnitDeliverable', fn: 'Deliverable', id: 'deliverable', thumb: 'plan-deliverable', name: { zh: '交付', en: 'Deliverable' }, permissions: ['data', 'assistant'] },
+  { component: 'UnitDeliverable', fn: 'Deliverable', id: 'deliverable', thumb: 'plan-deliverable', name: { zh: '交付', en: 'Deliverable' }, permissions: ['files', 'data', 'assistant'] },
 ];
 
 /** 引用代码：只 import 这一个组件、原样渲染。单元页的两个组件不写 unit，按所在页面找单元 */

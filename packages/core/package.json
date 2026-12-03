@@ -22,6 +22,8 @@
     "./paths": "./src/paths.ts",
     "./uiLang": "./src/uiLang.ts",
     "./agent": "./src/agent.ts",
+    "./assessment": "./src/assessment.ts",
+    "./planUnitPage": "./src/planUnitPage.ts",
     "./wiki": "./src/wiki/index.ts",
     "./refs": "./src/refs.ts",
     "./transcribe": "./src/transcribe/index.ts",

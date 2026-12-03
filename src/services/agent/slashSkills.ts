@@ -6,14 +6,14 @@
  * 换了界面语言后老消息照样认得出。只有开头、完整、后面跟空白（或结尾）的技能词才算。
  */
 
-import { GraduationCap, type LucideIcon } from '@/components/ui/icons';
+import { ClipboardCheck, GraduationCap, type LucideIcon } from '@/components/ui/icons';
 import i18n from '@/i18n';
 
 export interface SlashSkill {
   /** Pi 里的技能名（packages/agent/.pi/skills/<id>） */
   id: string;
   /** 文案在 agent namespace 的 skills.<key> 下：command / title / desc / hint */
-  key: 'learningPlan';
+  key: 'learningPlan' | 'unitAssessment';
   icon: LucideIcon;
   /** 菜单筛选额外认的词（拼音、近义词） */
   aliases: string[];
@@ -26,6 +26,14 @@ export const SLASH_SKILLS: SlashSkill[] = [
     icon: GraduationCap,
     // i18n-exception: 菜单筛选匹配用户打的中文 / 拼音，不是界面文案
     aliases: ['学习', '计划', '路线', '研究', 'xuexi', 'jihua', 'xxjh', 'xx', 'learn', 'plan'],
+  },
+  {
+    // 在学习计划的单元页、作答页里用：自动绑定到这个单元（见 services/agent/assessmentBinding）
+    id: 'unit-assessment',
+    key: 'unitAssessment',
+    icon: ClipboardCheck,
+    // i18n-exception: 菜单筛选匹配用户打的中文 / 拼音，不是界面文案
+    aliases: ['测评', '出题', '批改', '测试', '自测', 'ceping', 'chuti', 'pigai', 'dycp', 'quiz', 'grade', 'test'],
   },
 ];
 

@@ -8,7 +8,9 @@
 
 import path from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
-import type { AgentAttachment, AgentHostMessage, AgentHostRequest, AgentModelId, AgentQuote } from '@reading/core/agent';
+import { isAgentTaskSkill } from '@reading/core/agent';
+import type { AgentAttachment, AgentContext, AgentHostMessage, AgentHostRequest, AgentModelId, AgentQuote } from '@reading/core/agent';
+import { isResultBinding } from '@reading/core/assessment';
 import { getApiKey } from '@reading/core/keychain';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
@@ -141,6 +143,8 @@ registerCommand('agent_start', a => {
       apiKey: keys.deepseek,
       keys,
       allowBash: Boolean(a.allowBash),
+      // 模块打开的对话：结果去处（只对新对话有效）
+      ...(session === 'new' && isResultBinding(a.bind) ? { bind: a.bind } : {}),
     },
   });
 });
@@ -149,6 +153,7 @@ registerCommand('agent_send', a => call({
   text: String(a.text ?? ''),
   attachments: Array.isArray(a.attachments) ? (a.attachments as AgentAttachment[]) : [],
   ...(a.quote && typeof a.quote === 'object' ? { quote: a.quote as AgentQuote } : {}),
+  ...(a.context && typeof a.context === 'object' && typeof (a.context as AgentContext).label === 'string' ? { context: a.context as AgentContext } : {}),
 }));
 registerCommand('agent_stop', () => (child ? call({ op: 'stop' }) : null));
 registerCommand('agent_answer', a => call({ op: 'answer', id: String(a.id), value: a.value ?? null }));
@@ -171,6 +176,8 @@ registerCommand('agent_task', a => {
       ...(a.lang === 'en' || a.lang === 'zh' ? { lang: a.lang as 'zh' | 'en' } : {}),
       apiKey: keys.deepseek,
       keys,
+      ...(isResultBinding(a.bind) ? { bind: a.bind } : {}),
+      ...(isAgentTaskSkill(a.skill) ? { skill: a.skill } : {}),
     },
   });
 });

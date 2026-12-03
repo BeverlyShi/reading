@@ -74,6 +74,7 @@ describe('参数校验', () => {
       params({ writeTo: { data: 'Bad Name', key: 'k' } }),
       params({ writeTo: { data: 'route', key: '' } }),
       params({ writeTo: 'route' }),
+      params({ result: 'essay' }),
     ];
     for (const p of bad) await expect(assistantRunAction.run(ctx(), p)).rejects.toThrow();
     await expect(assistantRunAction.run(ctx({ topic: null }), params())).rejects.toThrow();
@@ -99,7 +100,10 @@ describe('执行', () => {
     const { taskId } = await assistantRunAction.run(ctx(), params()) as { taskId: string };
     expect(typeof taskId).toBe('string');
     expect(stored()).toEqual({ goals: ['a'], 'quiz-1': { status: 'running', taskId, startedAt: expect.any(Number) } });
-    expect(task.run).toHaveBeenCalledWith({ id: taskId, task: '给第一周出 3 道题', input: { week: 1 }, topic: 'AI' });
+    expect(task.run).toHaveBeenCalledWith({
+      id: taskId, task: '给第一周出 3 道题', input: { week: 1 }, topic: 'AI',
+      bind: { topic: 'AI', data: 'route', key: 'quiz-1', kind: 'json' },
+    });
     expect(pendingAssistantTasks()).toEqual([taskId]);
 
     // 任务跑着的时候别的模块改了数据：结果合并进去，不丢别人的改动
@@ -127,6 +131,19 @@ describe('执行', () => {
     const { taskId } = await assistantRunAction.run(ctx(), params()) as { taskId: string };
     await waitAssistantTask(taskId);
     expect(stored()?.['quiz-1']).toMatchObject({ status: 'failed', taskId });
+  });
+
+  it('带结果格式：去处与格式交给助手；交回的值写之前再校验，整理过再写，不合格记失败', async () => {
+    const quiz = { questions: [{ id: 'q1', type: 'short', q: ' 说说看 ', extra: 1 }] };
+    task.run.mockResolvedValueOnce(quiz).mockResolvedValueOnce({ questions: [] });
+    const a = await assistantRunAction.run(ctx(), params({ result: 'quiz' })) as { taskId: string };
+    expect(task.run.mock.calls[0][0].bind).toEqual({ topic: 'AI', data: 'route', key: 'quiz-1', kind: 'quiz' });
+    await waitAssistantTask(a.taskId);
+    expect(stored()?.['quiz-1']).toMatchObject({ status: 'done', result: { questions: [{ id: 'q1', type: 'short', q: '说说看' }] } });
+
+    const b = await assistantRunAction.run(ctx(), params({ result: 'quiz' })) as { taskId: string };
+    await waitAssistantTask(b.taskId);
+    expect(stored()?.['quiz-1']).toMatchObject({ status: 'failed', taskId: b.taskId, error: expect.stringContaining('questions') });
   });
 
   it('同一个键上开了新任务：旧任务的结果不盖掉新任务', async () => {

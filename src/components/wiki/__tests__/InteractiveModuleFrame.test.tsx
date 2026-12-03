@@ -166,7 +166,7 @@ describe('模块消息与生命周期', () => {
     message({ type: 'call', callId: 2, action: 'page.open', params: { path: '第一周' } });
     await waitFor(() => expect(result(2)).toMatchObject({ ok: true, value: null, token }));
     expect(result(1)).toBeUndefined();
-    expect(onOpenPage).toHaveBeenCalledWith('AI/第一周.md');
+    expect(onOpenPage).toHaveBeenCalledWith('AI/第一周.md', undefined);
 
     message({ type: 'call', callId: 3, action: 'data.read', params: { name: 'demo' } });
     const allow = await screen.findByRole('button', { name: '允许' });

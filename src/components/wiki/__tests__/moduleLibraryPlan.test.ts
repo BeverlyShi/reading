@@ -30,10 +30,10 @@ describe('模块库 · 学习计划', () => {
     ].join('\n'));
   });
 
-  it('交付要 data + assistant；单元页组件不写 unit；id 撞了加序号', () => {
+  it('交付要 files + data + assistant（建作答页）；单元页组件不写 unit；id 撞了加序号', () => {
     const text = fence(planModuleAttrs(byName('UnitDeliverable'), 'en', ['deliverable', 'deliverable-2']));
     expect(text.split('\n')[0]).toBe(
-      '```reading-module {"version":1,"title":"Deliverable","format":"react","layout":"block","width":100,"id":"deliverable-3","permissions":["data","assistant"]}',
+      '```reading-module {"version":1,"title":"Deliverable","format":"react","layout":"block","width":100,"id":"deliverable-3","permissions":["files","data","assistant"]}',
     );
     expect(text).toContain('return <UnitDeliverable />');
     expect(text).not.toContain('unit=');

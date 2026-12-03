@@ -72,6 +72,12 @@ describe('files.createFolder', () => {
     expect(topicFolderRel('AI', 'x/../y')).toBeNull();
   });
 
+  it('reuse：已有同名文件夹就直接用，不报错也不重建', async () => {
+    const call = createModuleCaller({ ask: async () => true });
+    await expect(call(ctx(), 'files.createFolder', { path: '单元', reuse: true })).resolves.toEqual({ path: '单元', existed: true });
+    expect(mocks.makeFolder).not.toHaveBeenCalled();
+  });
+
   it('要声明 files 权限，只读页面里拒绝', async () => {
     const call = createModuleCaller({ ask: async () => true });
     await expect(call(ctx({ permissions: ['data'] }), 'files.createFolder', { path: 'x' })).rejects.toThrow(/files/);
@@ -96,6 +102,21 @@ describe('files.createPage', () => {
     await expect(call(ctx(), 'files.createPage', { path: '第一周.md', markdown: '' })).rejects.toThrow('第一周.md');
     await expect(call(ctx(), 'files.createPage', { path: '重名', markdown: '' })).rejects.toThrow('重名.md');
     expect(mocks.createFile).not.toHaveBeenCalled();
+  });
+
+  it('「去学习」建的单元页（core 的 buildUnitPageMarkdown）过得了模块检查', async () => {
+    const { buildUnitPageMarkdown } = await import('@reading/core/planUnitPage');
+    const md = buildUnitPageMarkdown({ id: 'u3', title: 'x', hours: 2, materials: [{ title: 'Doc', url: 'https://d' }] });
+    expect(await moduleMarkdownProblem(md)).toBeNull();
+    expect(await moduleMarkdownProblem(buildUnitPageMarkdown({ id: 'u3', title: 'x' }, 'en'))).toBeNull();
+  });
+
+  it('unique：名字被占（同路径或别处同名页）就在后面加「 2」「 3」，回实际的路径', async () => {
+    const call = createModuleCaller({ ask: async () => true });
+    state.pages.set('别的/重名 2.md', { title: '重名 2' });
+    await expect(call(ctx(), 'files.createPage', { path: '单元/重名', markdown: '', unique: true })).resolves.toEqual({ path: '单元/重名 3.md' });
+    await expect(call(ctx(), 'files.createPage', { path: '第一周', markdown: '', unique: true })).resolves.toEqual({ path: '第一周 2.md' });
+    expect(mocks.createFile).toHaveBeenCalledWith('/r', 'AI/单元/重名 3.md', expect.any(String));
   });
 
   it('路径不对、内容不是文字、模块代码块坏了都拒绝', async () => {

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import type { McpToolDeps } from '@reading/core/tools';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { createWenjiAgent, type WenjiAgent } from '../agent.js';
+import { bindingInEntries, createWenjiAgent, RESULT_BINDING_ENTRY, type WenjiAgent } from '../agent.js';
 
 const base = mkdtempSync(join(tmpdir(), 'wenji-agent-'));
 const dataDir = join(base, 'data');
@@ -107,5 +107,64 @@ describe('createWenjiAgent', () => {
   it('import_file 换成 manage_files import 交给 app，app 没开如实报错', async () => {
     await expect(tool('import_file').execute('t5', { items: ['https://a.test'], to: 'topics' }))
       .rejects.toThrow(/app 没开/);
+  });
+});
+
+describe('结果去处：绑定了才有 submit_result', () => {
+  const binding = { topic: 'AI', data: 'progress-p1', key: 'grade-u1', kind: 'grade' as const };
+
+  it('平时的会话没有 submit_result', () => {
+    expect(agent.binding).toBeNull();
+    expect(agent.tools).not.toContain('submit_result');
+  });
+
+  it('带绑定：有 submit_result，参数不对报错、不交；对了交回整理过的结果；绑定记进会话', async () => {
+    const got: unknown[] = [];
+    const bound = await createWenjiAgent({
+      dataDir,
+      wikiRoot: wiki,
+      apiKey: 'test-key',
+      session: 'memory',
+      ports,
+      skillsDir: skills,
+      result: { binding, submit: (value, b) => got.push({ value, b }) },
+    });
+    try {
+      expect(bound.binding).toEqual(binding);
+      expect(bound.tools).toContain('submit_result');
+      const submit = bound.session.agent.state.tools.find(t => t.name === 'submit_result')!;
+      await expect(submit.execute('s1', { verdict: 'ok', summary: '', comments: [] })).rejects.toThrow(/verdict[\s\S]*summary/);
+      expect(got).toEqual([]);
+      const res = await submit.execute('s2', { verdict: 'pass', summary: ' 都对了 ', comments: [{ ref: 'q1', text: '好', extra: 1 }] });
+      expect(JSON.stringify(res.content)).toContain('已记录');
+      expect(got).toEqual([{ value: { verdict: 'pass', summary: '都对了', comments: [{ ref: 'q1', text: '好' }] }, b: binding }]);
+      expect(bindingInEntries(bound.session.sessionManager.getEntries())).toEqual(binding);
+    } finally {
+      bound.dispose();
+    }
+  });
+
+  it('只给 submit、会话里也没记绑定：不加 submit_result', async () => {
+    const plain = await createWenjiAgent({
+      dataDir, wikiRoot: wiki, apiKey: 'test-key', session: 'memory', ports, skillsDir: skills,
+      result: { submit: () => {} },
+    });
+    try {
+      expect(plain.binding).toBeNull();
+      expect(plain.tools).not.toContain('submit_result');
+    } finally {
+      plain.dispose();
+    }
+  });
+
+  it('bindingInEntries 取最后一条合法的绑定记录', () => {
+    const later = { ...binding, key: 'grade-u2' };
+    expect(bindingInEntries([
+      { type: 'custom', customType: RESULT_BINDING_ENTRY, data: binding },
+      { type: 'custom', customType: 'other', data: later },
+      { type: 'custom', customType: RESULT_BINDING_ENTRY, data: { ...later, kind: 'nope' } },
+    ])).toEqual(binding);
+    expect(bindingInEntries([{ type: 'custom', customType: RESULT_BINDING_ENTRY, data: later }])).toEqual(later);
+    expect(bindingInEntries([])).toBeNull();
   });
 });
