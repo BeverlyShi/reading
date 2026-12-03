@@ -230,6 +230,46 @@ export function splitQuoteBlock(text: string): { text: string; quote?: AgentQuot
   return { text: rest };
 }
 
+// ── 附带上下文（模块打开的对话）──────────────────────────────────────────────
+//
+// 模块打开助手对话时（assistant.chat）可以附一份 JSON：比如第 2 单元的题目和用户的回答。整份跟着这一句发给模型，
+// 界面上只显示一行「附带：<label>」。回放、起标题时拆掉。
+
+export interface AgentContext {
+  /** 给人看的一行说明，如「第 2 单元的题目和回答」 */
+  label: string;
+  /** 任意 JSON */
+  data: unknown;
+}
+
+/** 附带上下文序列化后最多这么多字节 */
+export const AGENT_CONTEXT_MAX_BYTES = 64 * 1024;
+export const AGENT_CONTEXT_LABEL_MAX = 80;
+
+const CONTEXT_RE = /\n*<context>\n([\s\S]*?)\n<\/context>/;
+
+export function formatContextBlock(context: AgentContext | null | undefined, lang: 'zh' | 'en' = 'zh'): string {
+  if (!context) return '';
+  const note = lang === 'en'
+    ? 'The page the user is on attached this data to the message (JSON below, in "data"). Use it directly instead of looking it up again.'
+    : '用户所在的页面给这句话附带了下面这份数据（JSON 里的 data），直接用，不用再去查。';
+  return `\n\n<context>\n${note}\n${JSON.stringify({ label: context.label, data: context.data })}\n</context>`;
+}
+
+/** 从发给模型的那句话里拿出附带上下文的说明行；没有就原样返回 */
+export function splitContextBlock(text: string): { text: string; context?: { label: string } } {
+  const m = CONTEXT_RE.exec(text);
+  if (!m) return { text };
+  const rest = (text.slice(0, m.index) + text.slice(m.index + m[0].length)).trimEnd();
+  try {
+    const parsed = JSON.parse(m[1].split('\n').pop() ?? '') as { label?: unknown };
+    if (typeof parsed.label === 'string') return { text: rest, context: { label: parsed.label } };
+  } catch {
+    // 说明段被改坏了：只把它从正文里拿掉
+  }
+  return { text: rest };
+}
+
 // ── 技能（输入框开头 /技能词）──────────────────────────────────────────────────
 //
 // 界面把开头的技能词换成 `/skill:<名字>` 发出去，Pi 展开成整段技能说明 + 用户那句（见 Pi 的 parseSkillBlock）。
@@ -249,7 +289,8 @@ export function splitSkillBlock(text: string): { skill: string | null; text: str
 export type AgentHistoryItem =
   /** images：data: 地址（会话里存的是缩小后的图）；files：图片以外的附件 */
   /** skill：这句点名用了哪个技能（技能 id），text 只是用户自己写的话 */
-  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
+  /** context：模块附带的上下文，回放只有说明行 */
+  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote; context?: { label: string } }
   | { kind: 'assistant'; text: string; thinking?: string }
   | { kind: 'tool'; id: string; tool: string; args: Record<string, unknown>; ok: boolean; error?: string }
   | { kind: 'page'; change: PageChange }
@@ -310,7 +351,7 @@ export type AgentTaskResult = { ok: true; value: unknown } | { ok: false; error:
 
 export type AgentHostRequest =
   | { op: 'start'; options: AgentStartOptions }
-  | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote }
+  | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote; context?: AgentContext }
   | { op: 'stop' }
   | { op: 'answer'; id: string; value: boolean | 'session' | AskAnswer[] | null }
   | { op: 'setModel'; model: AgentModelId }

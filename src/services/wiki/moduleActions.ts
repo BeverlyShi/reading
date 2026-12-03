@@ -30,6 +30,7 @@ import {
 } from './modulePermissions';
 import { ModuleCallError } from './moduleCallError';
 import { assistantRunAction } from './moduleAssistantAction';
+import { assistantChatAction, assistantOpenAction } from './moduleChatAction';
 import { isTopicDataValue, readTopicData, writeTopicData } from './topicData';
 
 /** 一次调用时模块所在的位置与声明 */
@@ -259,6 +260,8 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
     },
   },
   assistantRunAction,
+  assistantChatAction,
+  assistantOpenAction,
 ];
 
 export function findModuleAction(name: string): ModuleAction | undefined {

@@ -8,7 +8,7 @@
  */
 
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { splitAttachmentBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
+import { splitAttachmentBlock, splitContextBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
 import { setHandedKeys } from '@reading/core/keychain';
 import type {
   AgentAttachment,
@@ -61,13 +61,14 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
       const { skill, text: afterSkill } = splitSkillBlock(textParts(raw.content).trim());
       const split = splitAttachmentBlock(afterSkill);
       const { attachments } = split;
-      const { text, quote } = splitQuoteBlock(split.text);
+      const { text: afterQuote, quote } = splitQuoteBlock(split.text);
+      const { text, context } = splitContextBlock(afterQuote);
       const images = Array.isArray(raw.content)
         ? (raw.content as ContentPart[]).filter(p => p.type === 'image' && p.data).map(p => `data:${p.mimeType ?? 'image/png'};base64,${p.data}`)
         : [];
       const files = attachments.filter((a): a is AgentAttachment => a.kind !== 'image' && typeof a.path === 'string');
-      if (text || skill || images.length || files.length || quote) {
-        items.push({ kind: 'user', text, ...(skill ? { skill } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}) });
+      if (text || skill || images.length || files.length || quote || context) {
+        items.push({ kind: 'user', text, ...(skill ? { skill } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}), ...(context ? { context } : {}) });
       }
     } else if (role === 'assistant') {
       const parts = (raw.content ?? []) as ContentPart[];
@@ -171,7 +172,7 @@ export function runHost(port: HostPort): void {
         const current = need();
         tracer?.begin(request.text);
         // 一轮跑完才 resolve：不等它，结果都走事件
-        current.send(request.text, request.attachments ?? [], request.quote).catch((e: unknown) => {
+        current.send(request.text, request.attachments ?? [], request.quote, request.context).catch((e: unknown) => {
           port.post({ type: 'event', event: { type: 'error', kind: 'other', message: (e as Error).message ?? String(e) } });
           port.post({ type: 'event', event: { type: 'done', aborted: true, tokens: 0, cost: 0 } });
         });

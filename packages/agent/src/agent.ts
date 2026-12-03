@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
-import { formatAttachmentBlock, formatQuoteBlock, type AgentAttachment, type AgentQuote } from '@reading/core/agent';
+import { formatAttachmentBlock, formatContextBlock, formatQuoteBlock, type AgentAttachment, type AgentContext, type AgentQuote } from '@reading/core/agent';
 import { isResultBinding, type ResultBinding } from '@reading/core/assessment';
 import { checkWikiFile } from '@reading/core/tools';
 import { getAppDataDir } from '@reading/core/paths';
@@ -145,8 +145,8 @@ export interface WenjiAgent {
    * 发一句话。空闲时开始新的一轮，跑完才 resolve；生成中再发，按「做完当前这步再插进来」处理。
    * 附件：图片直接给模型看，其他的在这句话末尾附一段说明（路径），助手自己用 read 读。
    */
-  /** quote：「AI 伴读」带过来的那段原文与出处 */
-  send(text: string, attachments?: AgentAttachment[], quote?: AgentQuote): Promise<void>;
+  /** quote：「AI 伴读」带过来的那段原文与出处；context：模块打开对话时附带的数据 */
+  send(text: string, attachments?: AgentAttachment[], quote?: AgentQuote, context?: AgentContext): Promise<void>;
   /** 停止：没回答的确认当作拒绝、提问当作跳过，然后中止 */
   stop(): Promise<void>;
   /** 回答确认（true / false / 'session' = 本次对话都允许）或提问（每题一个答案，null = 跳过） */
@@ -453,15 +453,15 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
-      async send(text, attachments = [], quote) {
+      async send(text, attachments = [], quote, context) {
         const atts = attachments.filter(a => isInside(realOr(a.path), attachRoot));
         const images = await Promise.all(atts.filter(a => a.kind === 'image').map(async a => ({
           type: 'image' as const,
           data: (await readFile(a.path)).toString('base64'),
           mimeType: a.mime ?? 'image/png',
         })));
-        // 顺序：用户那句 → 引用段 → 附件段（回放时附件段连同其后 Pi 追加的图片说明一起拆掉，引用段再单独拆）
-        const full = text + formatQuoteBlock(quote, lang) + formatAttachmentBlock(atts, lang);
+        // 顺序：用户那句 → 引用段 → 附带上下文 → 附件段（回放时附件段连同其后 Pi 追加的图片说明一起拆掉，引用段、上下文再单独拆）
+        const full = text + formatQuoteBlock(quote, lang) + formatContextBlock(context, lang) + formatAttachmentBlock(atts, lang);
         const opts = images.length > 0 ? { images } : {};
         if (session.isStreaming) await session.prompt(full, { ...opts, streamingBehavior: 'steer' });
         else await session.prompt(full, opts);

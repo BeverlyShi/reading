@@ -5,7 +5,8 @@
  * 两个偏好（上次选的模型、「执行命令」开关）存在 settings 表。
  */
 
-import type { AgentAttachment, AgentModelId, AgentQuote, AgentSessionInfo, AgentStarted, AskAnswer, WenjiEvent } from '@reading/core/agent';
+import type { AgentAttachment, AgentContext, AgentModelId, AgentQuote, AgentSessionInfo, AgentStarted, AskAnswer, WenjiEvent } from '@reading/core/agent';
+import type { ResultBinding } from '@reading/core/assessment';
 import { AGENT_MODEL_IDS } from '@reading/core/agent';
 import { invoke, listen } from '@/platform';
 import { getDb } from './db';
@@ -40,11 +41,12 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> 
 }
 
 /** 对话里默认就能写代码、执行命令（macOS 上关在沙箱里，命令直接执行不逐条问），不设开关 */
-export function startAgent(opts: { open?: string; model: AgentModelId }): Promise<AgentStarted> {
+/** bind：新对话的结果去处（模块打开的对话，见 @reading/core/assessment 的 ResultBinding） */
+export function startAgent(opts: { open?: string; model: AgentModelId; bind?: ResultBinding }): Promise<AgentStarted> {
   return call<AgentStarted>('agent_start', { ...opts, allowBash: true });
 }
-export const sendToAgent = (text: string, attachments: AgentAttachment[] = [], quote?: AgentQuote | null) =>
-  call<void>('agent_send', { text, attachments, ...(quote ? { quote } : {}) });
+export const sendToAgent = (text: string, attachments: AgentAttachment[] = [], quote?: AgentQuote | null, context?: AgentContext | null) =>
+  call<void>('agent_send', { text, attachments, ...(quote ? { quote } : {}), ...(context ? { context } : {}) });
 export const stopAgent = () => call<void>('agent_stop');
 export const answerAgent = (id: string, value: boolean | 'session' | AskAnswer[] | null) => call<void>('agent_answer', { id, value });
 export const setAgentModel = (model: AgentModelId) => call<void>('agent_set_model', { model });

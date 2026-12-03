@@ -92,6 +92,8 @@ description: 在 Reading 的页面里做交互模块时用。用户要在页面�
 | files.createFolder | files | {path} | {path}，已存在就报错 |
 | files.createPage | files | {path, markdown} | {path}，没写 .md 自动补，已存在（页面名全库唯一）就报错；markdown 里可以带模块代码块，写坏了拒绝 |
 | assistant.run | assistant | {task, input, writeTo:{data, key}} | 立刻返回 {taskId}；结果写进共享数据 writeTo.data 的 writeTo.key，值是 {status:"running"\|"done"\|"failed", result?, error?} |
+| assistant.chat | assistant | {text, skill?, context?:{label, data}, bind?:{data, key, kind}} | 新开一段助手对话并发出 text（skill 是技能 id，会换成技能词）；context.data 跟着发给助手，气泡上只显示「附带：label」；bind 时助手用 submit_result 交回的结果写进共享数据 bind.data 的 bind.key（kind：quiz / notes-prompts / grade / json），值是 {status, result?, session}。返回 {session}；助手正在回答时报错 |
+| assistant.open | assistant | {session} | null，打开助手面板回到那段对话（session 取自 assistant.chat 的返回或共享数据里的 session） |
 
 19. 共享数据：存在 <主题>/.data/<name>.json，name 小写字母数字和 -；值必须是 JSON 对象，不超过 256KB，每次整体写入；同一主题里所有用到它的模块（跨页面）都会实时看到更新。你自己也可以用 read / write 直接读写这个文件来初始化或调整数据，模块会跟着变。
 20. 第一次用某类权限时 app 会问用户「允许 / 不允许」。模块要能体面地失败：页面不在主题里、用户不允许、参数不对时调用会 reject，错误信息是给人看的短句，接住它显示在模块里（不要白屏）；useModuleContext().topic 为 null 时直接显示「这一页不在主题里」之类的提示。

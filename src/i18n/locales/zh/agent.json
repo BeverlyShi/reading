@@ -42,6 +42,7 @@
     "fetch_url": "看网页",
     "web_search": "搜网页",
     "ask_user": "问你问题",
+    "submit_result": "交回结果",
     "save_component": "存组件",
     "other": "用工具"
   },
@@ -146,6 +147,10 @@
       "office": "Office 文档",
       "other": "文件"
     }
+  },
+  "context": {
+    "attached": "附带：{{label}}",
+    "hint": "页面附带给助手的数据"
   },
   "quote": {
     "label": "引用的内容",

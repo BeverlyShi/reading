@@ -16,6 +16,7 @@ import {
   modelCanRead,
   type AgentAttachment,
   type AgentAttachmentKind,
+  type AgentContext,
   type AgentHistoryItem,
   type AgentModelId,
   type AgentQuote,
@@ -25,6 +26,7 @@ import {
   type PageChange,
   type WenjiEvent,
 } from '@reading/core/agent';
+import type { ResultBinding } from '@reading/core/assessment';
 import i18n from '@/i18n';
 import { convertFileSrc } from '@/platform';
 import {
@@ -55,7 +57,8 @@ import { skillText, splitSkillText, toWireText, typedSkillText } from '@/service
 
 export type AgentBlock =
   /** images：能直接显示的地址；files：图片以外的附件；skill：开头点名的技能 id（text 是技能词后面的话） */
-  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote }
+  /** context：模块打开对话时附带的数据，消息上只显示说明行 */
+  | { kind: 'user'; text: string; skill?: string; images?: string[]; files?: AgentAttachment[]; quote?: AgentQuote; context?: { label: string } }
   | { kind: 'thinking'; text: string }
   | { kind: 'text'; text: string }
   /** progress：命令跑着时输出的最新一行（下载进度等），跑完清掉 */
@@ -126,6 +129,7 @@ interface AgentState {
   pendingText: string | null;
   pendingAttachments: AgentAttachment[];
   pendingQuote: AgentQuote | null;
+  pendingContext: AgentContext | null;
   /** 「AI 伴读」带过来、还没发出去的那段（一次一段，新的换掉旧的） */
   quote: AgentQuote | null;
   /** 加一次 = 输入框该抢焦点了（点了 AI 伴读） */
@@ -141,8 +145,13 @@ interface AgentState {
   setPinned(pinned: boolean): void;
   setDraft(draft: string): void;
   setView(view: 'chat' | 'history'): void;
-  /** resend：填完 key 重发那句时带上原来的附件（不读输入框里的） */
-  send(text: string, resend?: { attachments: AgentAttachment[]; quote: AgentQuote | null }): Promise<void>;
+  /** resend：填完 key 重发那句、模块打开对话时带上给定的附件、引用、附带数据（不读输入框里的） */
+  send(text: string, resend?: { attachments: AgentAttachment[]; quote: AgentQuote | null; context?: AgentContext | null }): Promise<void>;
+  /**
+   * 模块打开对话（assistant.chat）：新开一段对话、打开面板、发出这句（可带附带数据）；bind 是这段对话的结果去处。
+   * 助手正在回答时抛 AgentBusyError，不排队。返回新会话的会话文件（没开成为 null）
+   */
+  startChat(request: { text: string; context?: AgentContext | null; bind?: ResultBinding | null }): Promise<string | null>;
   /** 「AI 伴读」：带上这段、打开面板、光标进输入框，不发送 */
   askAbout(quote: AgentQuote): void;
   clearQuote(): void;
@@ -163,6 +172,14 @@ interface AgentState {
   setPreview(preview: { src: string; name: string } | null): void;
 }
 
+/** 助手正在回答，模块打开对话时不排队 */
+export class AgentBusyError extends Error {
+  constructor() {
+    super('agent busy');
+    this.name = 'AgentBusyError';
+  }
+}
+
 const ta = (key: string, opts?: Record<string, string | number>): string =>
   (i18n.t as (k: string, o?: Record<string, string | number>) => string)(`agent:${key}`, opts);
 
@@ -179,7 +196,7 @@ let draftSeq = 0;
 function historyToBlocks(items: AgentHistoryItem[]): AgentBlock[] {
   const blocks: AgentBlock[] = [];
   for (const it of items) {
-    if (it.kind === 'user') blocks.push({ kind: 'user', text: it.text, ...(it.skill ? { skill: it.skill } : {}), images: it.images, files: it.files, ...(it.quote ? { quote: it.quote } : {}) });
+    if (it.kind === 'user') blocks.push({ kind: 'user', text: it.text, ...(it.skill ? { skill: it.skill } : {}), images: it.images, files: it.files, ...(it.quote ? { quote: it.quote } : {}), ...(it.context ? { context: it.context } : {}) });
     else if (it.kind === 'assistant') {
       if (it.thinking) blocks.push({ kind: 'thinking', text: it.thinking });
       if (it.text) blocks.push({ kind: 'text', text: it.text });
@@ -251,10 +268,14 @@ function readPinned(): boolean {
 }
 
 export const useAgentStore = create<AgentState>((set, get) => {
+  /** 下一段新对话的结果去处（startChat 设，开会话时交给助手后清掉） */
+  let nextBind: ResultBinding | null = null;
   const ensureSession = async (): Promise<void> => {
     const { sessionPath, sessionReady, model } = get();
     if (sessionPath && sessionReady) return;
-    const started = await startAgent({ open: sessionPath ?? undefined, model });
+    const bind = sessionPath ? null : nextBind;
+    const started = await startAgent({ open: sessionPath ?? undefined, model, ...(bind ? { bind } : {}) });
+    if (bind === nextBind) nextBind = null;
     set({ sessionPath: started.sessionPath, sessionReady: true });
   };
 
@@ -273,6 +294,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     pendingText: null,
     pendingAttachments: [],
     pendingQuote: null,
+    pendingContext: null,
     quote: null,
     focusSeq: 0,
     drafts: [],
@@ -343,12 +365,14 @@ export const useAgentStore = create<AgentState>((set, get) => {
       if (fromDrafts && drafts.some(d => d.status !== 'done' || !modelCanRead(model, d.kind))) return;
       const attachments = resend?.attachments ?? drafts.map(d => d.att!).filter(Boolean);
       const quote = resend ? resend.quote : get().quote;
+      const context = resend?.context ?? null;
       if (!typed && attachments.length === 0 && !quote) return;
       const images = attachments.filter(a => a.kind === 'image').map(a => convertFileSrc(a.path));
       const files = attachments.filter(a => a.kind !== 'image');
       set(s => ({
         blocks: [...s.blocks.filter(b => b.kind !== 'needKey'), {
           kind: 'user', text, ...(skill ? { skill: skill.id } : {}), ...(images.length ? { images } : {}), ...(files.length ? { files } : {}), ...(quote ? { quote } : {}),
+          ...(context ? { context: { label: context.label } } : {}),
         }],
         title: title ?? (text || (skill ? skillText(skill).title : '') || quote?.text || attachments[0]?.name || null),
         busy: true,
@@ -356,24 +380,34 @@ export const useAgentStore = create<AgentState>((set, get) => {
         pendingText: null,
         pendingAttachments: [],
         pendingQuote: null,
+        pendingContext: null,
         ...(fromDrafts ? { drafts: [], rejects: [], quote: null } : {}),
       }));
       if (busy) {
         // 生成中再发：核心按「做完这步再插进来」处理
-        await sendToAgent(wire, attachments, quote).catch(() => {});
+        await sendToAgent(wire, attachments, quote, context).catch(() => {});
         return;
       }
       try {
         await ensureSession();
-        await sendToAgent(wire, attachments, quote);
+        await sendToAgent(wire, attachments, quote, context);
       } catch (e) {
         if (e instanceof AgentMissingKeyError) {
-          set(s => ({ busy: false, pendingText: typed, pendingAttachments: attachments, pendingQuote: quote, blocks: [...s.blocks, { kind: 'needKey', invalid: false }], outcome: s.panelOpen ? null : { kind: 'needKey' } }));
+          set(s => ({ busy: false, pendingText: typed, pendingAttachments: attachments, pendingQuote: quote, pendingContext: context, blocks: [...s.blocks, { kind: 'needKey', invalid: false }], outcome: s.panelOpen ? null : { kind: 'needKey' } }));
         } else {
           const message = e instanceof Error ? e.message : String(e);
           set(s => ({ busy: false, blocks: [...s.blocks, { kind: 'error', errorKind: 'other', message }], outcome: s.panelOpen ? null : { kind: 'error' } }));
         }
       }
+    },
+
+    async startChat({ text, context, bind }) {
+      if (get().busy) throw new AgentBusyError();
+      await get().newChat();
+      nextBind = bind ?? null;
+      set(s => ({ panelOpen: true, outcome: null, view: 'chat', focusSeq: s.focusSeq + 1 }));
+      await get().send(text, { attachments: [], quote: null, context: context ?? null });
+      return get().sessionPath;
     },
 
     async stop() {
@@ -397,6 +431,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     },
 
     async newChat() {
+      nextBind = null;
       if (get().busy) await get().stop();
       await closeAgent().catch(() => {});
       set({ blocks: [], busy: false, outcome: null, sessionPath: null, sessionReady: false, title: null, pendingText: null, view: 'chat' });
@@ -408,6 +443,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     },
 
     async openSession(path) {
+      nextBind = null;
       if (get().busy) await get().stop();
       try {
         const started = await startAgent({ open: path, model: get().model });
@@ -445,7 +481,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     },
 
     async retryAfterKey() {
-      const { pendingText, pendingAttachments, pendingQuote, sessionPath } = get();
+      const { pendingText, pendingAttachments, pendingQuote, pendingContext, sessionPath } = get();
       // key 是开会话时读的：强制重开
       set({ sessionReady: false, sessionPath });
       set(s => ({ blocks: s.blocks.filter(b => b.kind !== 'needKey') }));
@@ -456,7 +492,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
           const idx = s.blocks.map(b => b.kind === 'user' && b.text === sent.text && (b.skill ?? null) === (sent.skill?.id ?? null)).lastIndexOf(true);
           return { blocks: idx >= 0 ? s.blocks.filter((_, i) => i !== idx) : s.blocks };
         });
-        await get().send(pendingText, { attachments: pendingAttachments, quote: pendingQuote });
+        await get().send(pendingText, { attachments: pendingAttachments, quote: pendingQuote, context: pendingContext });
       } else {
         await ensureSession().catch(() => {});
       }

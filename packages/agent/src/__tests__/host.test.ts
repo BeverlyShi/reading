@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { AGENT_QUOTE_MAX, formatAttachmentBlock, formatQuoteBlock, makeQuote, splitSkillBlock, type AgentAttachment } from '@reading/core/agent';
+import { AGENT_QUOTE_MAX, formatAttachmentBlock, formatContextBlock, formatQuoteBlock, makeQuote, splitContextBlock, splitSkillBlock, type AgentAttachment } from '@reading/core/agent';
 
 import { historyOf } from '../host.js';
 
@@ -63,6 +63,24 @@ describe('historyOf：老会话回放给界面', () => {
       { kind: 'user', text: '对照这个', files: [pdf], quote },
     ]);
     expect(quote.text).toBe('生成式分子设计最大的问题不是能不能生成。');
+  });
+
+  it('模块附带的数据：拆出来只留说明行；技能段、引用段、附件段一起时也拆得开', () => {
+    const context = { label: '第 2 单元的题目和回答', data: { answers: { q1: '有 <context> 字样也不怕' } } };
+    const skill = '<skill name="unit-assessment" location="/s/SKILL.md">\n正文\n</skill>\n\n';
+    const pdf: AgentAttachment = { id: '44444444-4444-4444-8444-444444444444', kind: 'text', name: 'b.md', size: 1, path: '/a/4/b.md' };
+    const quote = makeQuote('一段', { kind: 'page', title: 'p', path: 'p.md' })!;
+    const messages = [
+      { role: 'user', content: [{ type: 'text', text: `${skill}批改第 2 单元${formatContextBlock(context)}` }] },
+      { role: 'user', content: [{ type: 'text', text: `看看${formatQuoteBlock(quote)}${formatContextBlock(context, 'en')}${formatAttachmentBlock([pdf])}` }] },
+    ];
+    expect(historyOf(messages as never)).toEqual([
+      { kind: 'user', text: '批改第 2 单元', skill: 'unit-assessment', context: { label: context.label } },
+      { kind: 'user', text: '看看', files: [pdf], quote, context: { label: context.label } },
+    ]);
+    expect(formatContextBlock(context)).toContain('"data":{"answers"');
+    expect(splitContextBlock('没有附带')).toEqual({ text: '没有附带' });
+    expect(formatContextBlock(null)).toBe('');
   });
 
   it('引用最多带 AGENT_QUOTE_MAX 字，超出标 truncated；空的不成引用', () => {
