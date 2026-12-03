@@ -85,12 +85,12 @@ export function useReaderHighlights({ book, isTransient, bubble, closeBubble, no
   const find = useCallback((id: string) => highlights.find(h => h.id === id), [highlights]);
 
   // ── 新建：操作条上的「高亮」「笔记」 ────────────────────────────────────
-  const fromSelection = useCallback(async (withNote: boolean) => {
+  const fromSelection = useCallback((withNote: boolean) => {
     const { selectedText, cfiRange } = bubble;
     if (!selectedText?.trim() || !cfiRange) return;
     closeBubble();
     clearSelection(contentAreaRef.current);
-    const id = await add({ text: selectedText, position: cfiRange, color: lastColor });
+    const id = add({ text: selectedText, position: cfiRange, color: lastColor });
     if (id && withNote) setCard({ id, mode: 'note', fresh: true });
   }, [bubble, closeBubble, contentAreaRef, add, lastColor]);
 
@@ -98,9 +98,26 @@ export function useReaderHighlights({ book, isTransient, bubble, closeBubble, no
   const noteSelection = useCallback(() => fromSelection(true), [fromSelection]);
 
   // ── 卡片 ────────────────────────────────────────────────────────────────
-  const openMenu = useCallback((id: string) => { closeBubble(); setCard({ id, mode: 'menu' }); }, [closeBubble]);
+  /** 最近一次开浮条的时刻：EPUB 点正文的「空白处」判定要让它一拍（见 dismissMenuFromPageClick） */
+  const openedAtRef = useRef(0);
+  /** 再点开着浮条的那处高亮：浮条原地不动，不重开一遍（否则会闪一下、重放一次弹出） */
+  const openMenu = useCallback((id: string) => {
+    openedAtRef.current = performance.now();
+    closeBubble();
+    setCard(current => (current?.id === id && current.mode === 'menu' ? current : { id, mode: 'menu' }));
+  }, [closeBubble]);
   const openNote = useCallback((id: string) => { closeBubble(); setCard({ id, mode: 'note' }); }, [closeBubble]);
   const closeCard = useCallback(() => setCard(null), []);
+  /** 翻页了：浮条跟着收起（笔记卡片里可能写着字，留着） */
+  const dismissMenu = useCallback(() => setCard(current => (current?.mode === 'menu' ? null : current)), []);
+  /**
+   * EPUB 点了正文：点击在 iframe 里，阅读区外面的「点外面就收起」听不到，由阅读器转过来。
+   * 点的正好是一处高亮时，同一下点击还会开它的浮条，两者先后不定：等这一拍过去，期间没开过浮条才收。
+   */
+  const dismissMenuFromPageClick = useCallback(() => {
+    const at = performance.now();
+    setTimeout(() => { if (openedAtRef.current < at) dismissMenu(); }, 0);
+  }, [dismissMenu]);
 
   const setColor = useCallback((id: string, color: HighlightColor) => {
     rememberColor(color);
@@ -136,6 +153,12 @@ export function useReaderHighlights({ book, isTransient, bubble, closeBubble, no
     if (isEpub) void epub.displayToCfi(h.position);
     else nonEpubReaderRef.current?.revealHighlight?.(id);
   }, [find, isEpub, epub, nonEpubReaderRef]);
+
+  /** 视口坐标上压着哪一处文章高亮（EPUB 的高亮点在 iframe 里，阅读区外面的监听碰不到，不用判） */
+  const hitTest = useCallback(
+    (x: number, y: number) => (isEpub ? null : nonEpubReaderRef.current?.highlightAt?.(x, y) ?? null),
+    [isEpub, nonEpubReaderRef],
+  );
 
   /** 弹层锚点（阅读区容器坐标）；这一处不在当前视图里返回 null */
   const anchorOf = useCallback((id: string): HighlightAnchor | null => {
@@ -185,7 +208,7 @@ export function useReaderHighlights({ book, isTransient, bubble, closeBubble, no
     highlights: supported ? highlights : [],
     card, panelOpen, setPanelOpen,
     highlightSelection, noteSelection,
-    openMenu, openNote, closeCard,
+    openMenu, openNote, closeCard, dismissMenu, dismissMenuFromPageClick, hitTest,
     setColor, saveNote, cancelNote, remove, copy, reveal, anchorOf,
   };
 }

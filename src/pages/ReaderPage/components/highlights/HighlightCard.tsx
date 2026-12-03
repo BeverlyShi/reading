@@ -3,7 +3,11 @@
  *
  * 位置交给 useCardPosition（夹在正文列里、跟着滚）。点卡片外面：浮条直接收起；笔记卡片当作保存
  * （写了一半的字不该因为手滑点到正文就没了；刚新建又没写字的，保存空笔记 = 只留高亮）。
+ * 按在另一处（或同一处）高亮上不算点外面：松手时阅读器会开那一处的浮条，先收再开会闪一下。
  * Esc 在这里截住，不让它再往下关别的（退出专注之类）。
+ *
+ * 弹出动效：从高亮那一点长出来（transform-origin 落在锚点上，在下方从上沿、在上方从下沿），淡入 + 微缩放，
+ * 150ms。换了一处高亮、或浮条转成笔记卡片，按新的一张重放一遍。
  */
 
 import { useCallback, useEffect, useRef } from 'react';
@@ -32,13 +36,13 @@ export function HighlightCard({ hl, containerRef }: {
   const anchor = getAnchor();
   const width = anchor ? Math.min(NOTE_CARD_MAX_W, anchor.right - anchor.left) : NOTE_CARD_MAX_W;
 
-  const { closeCard, cancelNote } = hl;
+  const { closeCard, cancelNote, hitTest } = hl;
   useEffect(() => {
     if (!card) return;
     const onDown = (e: MouseEvent) => {
       if (cardRef.current?.contains(e.target as Node)) return;
       if (card.mode === 'note') draftRef.current();
-      else closeCard();
+      else if (!hitTest(e.clientX, e.clientY)) closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
@@ -52,20 +56,30 @@ export function HighlightCard({ hl, containerRef }: {
       document.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('keydown', onKey, true);
     };
-  }, [card, closeCard, cancelNote]);
+  }, [card, closeCard, cancelNote, hitTest]);
 
   if (!card || !highlight) return null;
 
   return (
     <div
+      key={`${card.id}:${card.mode}`}
       ref={cardRef}
       className={cn(
         'absolute z-30 rounded-xl border border-border-soft bg-popover shadow-float',
-        'animate-in fade-in slide-in-from-top-1 duration-150',
-        // 量好位置之前先透明着（不用 invisible：看不见的元素拿不到焦点，笔记卡片要一打开就能写）
-        !position && 'pointer-events-none opacity-0',
+        // 量好位置之前先透明着（不用 invisible：看不见的元素拿不到焦点，笔记卡片要一打开就能写）；量好了再起动画。
+        // 不写 duration-* / ease-*：它们同时给 transition 定了时长，left/top 会从 0,0 滑过来（之前浮条从左上角飞进来就是这个）
+        position
+          ? 'animate-in fade-in-0 zoom-in-95'
+          : 'pointer-events-none opacity-0',
       )}
-      style={{ left: position?.left ?? 0, top: position?.top ?? 0, width: isNote ? width : undefined }}
+      style={{
+        left: position?.left ?? 0,
+        top: position?.top ?? 0,
+        width: isNote ? width : undefined,
+        transformOrigin: position && anchor
+          ? `${(isNote ? anchor.lastLineLeft : anchor.x) - position.left}px ${position.above ? '100%' : '0'}`
+          : undefined,
+      }}
       onMouseDown={e => e.stopPropagation()}
     >
       {isNote ? (

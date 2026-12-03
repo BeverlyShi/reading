@@ -121,6 +121,13 @@ describe('appendExcerpt', () => {
     expect(text.endsWith(`第一条 [[book:b1?pos=para%3A12]] ^${blockId}\n`)).toBe(true);
   });
 
+  it('给了 blockId 就用它当最后一段的块 id（阅读页先画高亮后写盘）', async () => {
+    const index = await indexOf({ 'sources/深度学习.md': '---\nbook_id: b1\n---\n\n' });
+    const { rel, blockId } = await appendExcerpt('/wiki', index, { ...args, text: '先画后存', position: 'para:3', blockId: 'pre123' });
+    expect(blockId).toBe('pre123');
+    expect(state.files.get(rel)!).toContain('先画后存 [[book:b1?pos=para%3A3]] ^pre123');
+  });
+
   it('已有摘录页：第二条追加在末尾，不再建页', async () => {
     const files = { 'excerpts/深度学习.md': '---\nbook_id: b1\n---\n\n已有的一条 ^aaa111\n' };
     state.files.set('excerpts/深度学习.md', files['excerpts/深度学习.md']);

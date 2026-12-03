@@ -9,6 +9,8 @@ export interface ReaderHandle {
   highlightAnchor?(id: string): HighlightAnchor | null;
   /** 滚到这处高亮并闪一下；落不回正文返回 false */
   revealHighlight?(id: string): boolean;
+  /** 视口坐标上压着的是哪一处高亮（没有返回 null） */
+  highlightAt?(x: number, y: number): string | null;
 }
 
 /**

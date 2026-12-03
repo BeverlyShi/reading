@@ -161,8 +161,11 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   }, [setBubble, isTransient]);
 
   // ── epubjs ────────────────────────────────────────────────────────────────
+  /** 点正文空白处顺带收起高亮浮条；高亮在 useEpub 之后才挂上，先经 ref 转一道 */
+  const pageClickRef = useRef<() => void>(() => {});
   const handleBlankClick = useCallback(() => {
     closeBubble();
+    pageClickRef.current();
   }, [closeBubble]);
 
   const {
@@ -272,6 +275,9 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
     book, isTransient, bubble, closeBubble, nonEpubReaderRef, contentAreaRef,
     epub: { ready, addHighlight, removeHighlight, getHighlightRect, displayToCfi },
   });
+  pageClickRef.current = highlights.dismissMenuFromPageClick;
+  const { dismissMenu } = highlights;
+  useEffect(() => { dismissMenu(); }, [location?.cfi, dismissMenu]);
 
   const activeHref   = location && book ? findActiveHref(book.toc ?? [], location.href) : null;
   const chapterLabel = location && book ? findChapterLabel(book.toc ?? [], location.href) : '';

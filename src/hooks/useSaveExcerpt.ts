@@ -30,6 +30,8 @@ export interface SaveExcerptInput {
   /** 阅读页高亮的颜色与笔记（见 services/wiki/highlights） */
   color?: HighlightColor;
   note?: string;
+  /** 事先定好的块 id（最后一段）：阅读页的高亮先画后存，id 要一开始就有 */
+  blockId?: string;
 }
 
 export function useSaveExcerpt() {

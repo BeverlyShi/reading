@@ -343,7 +343,8 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       getCurrentPosition: () => formatParaPosition(currentPara),
       highlightAnchor: marks.anchorOf,
       revealHighlight: marks.reveal,
-    }), [currentPara, totalParas, marks.anchorOf, marks.reveal]);
+      highlightAt: marks.hitTest,
+    }), [currentPara, totalParas, marks.anchorOf, marks.reveal, marks.hitTest]);
 
     useEffect(() => () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);

@@ -114,9 +114,10 @@ async function createFolderExcerptPage(root: string, index: WikiIndex, bookId: s
 
 /**
  * 追加一条摘录：索引里找这份资料的摘录页（没有就现建一页）→ 读全文 → 末尾追加 → 写盘 → 记归属。
- * 返回落到哪一页、每一段的块 id（`blockId` 是最后一段那个，EPUB 拿它当高亮 id，当页立刻有线）。
+ * 返回落到哪一页、每一段的块 id（`blockId` 是最后一段那个，阅读页拿它当高亮 id）。
+ * `blockId` 给了就用它当最后一段的块 id：阅读页先把高亮画上、再在后台写盘，id 得事先定好。
  */
-export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bookTitle, takenTitles, ...entry }: {
+export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bookTitle, takenTitles, blockId, ...entry }: {
   bookId: string;
   bookTitle: string;
   text: string;
@@ -124,6 +125,7 @@ export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bo
   position?: string;
   color?: HighlightColor;
   note?: string;
+  blockId?: string;
   takenTitles: Iterable<string>;
 }): Promise<{ rel: string; blockId: string; blockIds: string[] }> {
   const existing = (index.bookIdToExcerpts.get(bookId) ?? []).find(rel => index.byRel.has(rel));
@@ -132,6 +134,7 @@ export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bo
     : await createExcerptPage(root, { bookId, bookTitle, takenTitles }));
   const paragraphs = splitExcerptParagraphs(entry.text, entry.position);
   const blockIds = (paragraphs.length ? paragraphs : ['']).map(() => newBlockId());
+  if (blockId) blockIds[blockIds.length - 1] = blockId;
   const current = await readFile(root, rel);
   // 追加前确保文件以空行结束：不然新条目会粘到上一段上，变成同一个块
   const head = current.replace(/\s*$/, '');
