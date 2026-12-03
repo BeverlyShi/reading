@@ -1,23 +1,22 @@
 /**
- * NoteMarkers — 文章页边的笔记标记：写过笔记的高亮，在它第一行的右侧页边出一个同色小方块。
+ * NoteMarkers — 文章页边的笔记标记：写过笔记的高亮，在它第一行的右侧页边出一个灰色的空心气泡。
  *
- * 悬停预览笔记，点开编辑（交给阅读器的笔记卡片）。同一行有好几条笔记时并成一个，角上标条数，点开第一条。
+ * 不铺底色：页边只是个提示，色块配小图标缩起来会糊成一团，颜色交给正文里的高亮本身。
+ * 悬停预览笔记，点开编辑（交给阅读器的笔记卡片）。同一行有好几条笔记时并成一个，气泡旁边写条数，点开第一条。
  * 位置跟着 Range 走：高亮重新落位（layoutVersion）或页面尺寸变了都重算。
  */
 
 import { useEffect, useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
-import { MessageSquareText } from '@/components/ui/icons';
+import { MessageSquare } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
-import { HIGHLIGHT_TINT } from '@/lib/highlightStyles';
-import type { Highlight, HighlightColor } from '@/services/wiki/highlights';
+import type { Highlight } from '@/services/wiki/highlights';
 
 /** 同一行的判定：两条高亮第一行的顶差不到这么多 */
 const SAME_ROW_PX = 6;
 
 interface Row {
   top: number;
-  color: HighlightColor;
   ids: string[];
 }
 
@@ -57,7 +56,7 @@ export function NoteMarkers({ highlights, ranges, layoutVersion, containerRef, s
       const y = first.top - top;
       const row = next.find(r => Math.abs(r.top - y) < SAME_ROW_PX);
       if (row) row.ids.push(h.id);
-      else next.push({ top: y, color: h.color, ids: [h.id] });
+      else next.push({ top: y, ids: [h.id] });
     }
     setRows(next);
   }, [highlights, ranges, layoutVersion, resized, containerRef]);
@@ -72,8 +71,9 @@ export function NoteMarkers({ highlights, ranges, layoutVersion, containerRef, s
           type="button"
           aria-label={t('highlight.openNote')}
           className={cn(
-            'absolute right-2 flex size-5 items-center justify-center rounded-sm text-fg-2 transition-[filter] duration-150 hover:saturate-200',
-            HIGHLIGHT_TINT[row.color],
+            'absolute right-2 flex h-5 min-w-5 items-center justify-center gap-0.5 rounded-sm px-1 text-meta text-fg-4 tabular-nums',
+            'transition-colors duration-150 hover:bg-muted hover:text-fg-2',
+            hovered === row && 'bg-muted text-fg-2',
           )}
           style={{ top: row.top }}
           onMouseEnter={() => setHovered(row)}
@@ -81,12 +81,8 @@ export function NoteMarkers({ highlights, ranges, layoutVersion, containerRef, s
           onMouseDown={e => e.stopPropagation()}
           onClick={() => { setHovered(null); onOpen(row.ids[0]); }}
         >
-          <MessageSquareText className="size-3" />
-          {row.ids.length > 1 && (
-            <span className="absolute -top-1.5 -right-1.5 min-w-3.5 rounded-full bg-primary px-0.5 text-center text-tiny text-primary-foreground tabular-nums">
-              {row.ids.length}
-            </span>
-          )}
+          <MessageSquare className="size-3" />
+          {row.ids.length > 1 && row.ids.length}
         </button>
       ))}
       {hovered && !suppressPreview && (

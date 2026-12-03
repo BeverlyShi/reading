@@ -6,7 +6,7 @@
  */
 
 import { useTranslation } from 'react-i18next';
-import { Check, Copy, MessageSquareText, Trash2 } from '@/components/ui/icons';
+import { Check, Copy, MessageSquare, Trash2 } from '@/components/ui/icons';
 import { HIGHLIGHT_TINT } from '@/lib/highlightStyles';
 import { cn } from '@/lib/utils';
 import { HIGHLIGHT_COLORS, type Highlight, type HighlightColor } from '@/services/wiki/highlights';
@@ -40,7 +40,7 @@ export function HighlightMenu({ highlight, onColor, onNote, onCopy, onDelete }: 
       ))}
       <span className="mx-1 h-4 w-px bg-border" />
       <button type="button" className={ACTION} onClick={onNote}>
-        <MessageSquareText className="size-3" />{highlight.note ? t('highlight.editNote') : t('highlight.note')}
+        <MessageSquare className="size-3" />{highlight.note ? t('highlight.editNote') : t('highlight.note')}
       </button>
       <button type="button" className={ACTION} onClick={onCopy}>
         <Copy className="size-3" />{t('actionBar.copy')}

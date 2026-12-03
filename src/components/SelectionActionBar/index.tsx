@@ -15,7 +15,7 @@
  */
 
 import { Fragment, type ReactNode } from 'react';
-import { Copy, Highlighter, Languages, LoaderCircle, MessageSquareText, Quote, TextQuote } from '@/components/ui/icons';
+import { Copy, Highlighter, Languages, LoaderCircle, MessageSquare, Quote, TextQuote } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
@@ -81,7 +81,7 @@ export function SelectionActionBar({
   const candidates: (BarAction | false | undefined)[] = [
     onCite && { key: 'cite', label: t('actionBar.cite'), icon: <TextQuote size={14} />, onClick: onCite, disabled: isTranslating, strong: true },
     onHighlight && { key: 'highlight', label: t('actionBar.highlight'), icon: <Highlighter size={14} />, onClick: onHighlight, disabled: isTranslating },
-    onNote && { key: 'note', label: t('actionBar.note'), icon: <MessageSquareText size={14} />, onClick: onNote, disabled: isTranslating },
+    onNote && { key: 'note', label: t('actionBar.note'), icon: <MessageSquare size={14} />, onClick: onNote, disabled: isTranslating },
     {
       key: 'translate', label: t('actionBar.translate'), onClick: onTranslate, disabled: false,
       icon: isTranslating ? <LoaderCircle size={14} style={{ animation: 'spin 1s linear infinite' }} /> : <Languages size={14} />,

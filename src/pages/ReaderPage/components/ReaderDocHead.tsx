@@ -9,7 +9,7 @@
  */
 
 import type { ReactNode } from 'react';
-import { List, Maximize2, MessageSquareText, SlidersHorizontal } from '@/components/ui/icons';
+import { List, Maximize2, MessageSquare, SlidersHorizontal } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -95,7 +95,7 @@ export function ReaderCornerTools({ notes, toc, onOpenSettings, extra }: {
           className={cn('h-7 gap-1 px-1.5 text-xs tabular-nums', TOOL_TEXT, notes.open && 'bg-muted text-foreground')}
           onClick={notes.onToggle}
         >
-          <MessageSquareText className="size-3" />
+          <MessageSquare className="size-3" />
           {notes.count}
         </Button>
       )}
