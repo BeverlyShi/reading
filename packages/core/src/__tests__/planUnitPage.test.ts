@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { findModuleFences, parseIndentedModuleFence } from '../wikiModuleFence.js';
 import { isPlanOnlyModule } from '../wikiModuleSpec.js';
-import { buildUnitPageMarkdown, pathInTopic, progressPage, unitOfPagePath, unitPageName, unitPagePath } from '../planUnitPage.js';
+import { buildSheetMarkdown, buildUnitPageMarkdown, pathInTopic, sheetPageName, progressPage, unitOfPagePath, unitPageName, unitPagePath } from '../planUnitPage.js';
 
 const unit = {
   id: 'u3',
@@ -77,5 +77,25 @@ describe('unitOfPagePath：页面是哪个单元的单元页或作答页', () =>
     expect(progressPage({ x: { page: '  ' } }, 'x')).toBeNull();
     expect(unitPagePath({ id: 'u1', page: 'old.md' }, { 'page-u1': { page: 'new.md' } })).toBe('new.md');
     expect(unitPagePath({ id: 'u1' }, {})).toBeNull();
+  });
+});
+
+describe('buildSheetMarkdown：笔记作答页', () => {
+  it('页顶作答页组件（只 import 计划组件、带单元），每题一个「## n. 题目」+ 引用块提示；题目里的换行压成一行', () => {
+    const md = buildSheetMarkdown('u3', [{ id: 'p1', q: '讲讲\n上下文', hint: '从哪\n几方面' }, { id: 'p2', q: '对比两种做法' }], 'zh');
+    expect(md).toContain('import { DeliverableSheet } from "@/components/plan"');
+    expect(md).toContain('<DeliverableSheet unit="u3" />');
+    expect(md).toContain('"permissions":["data","assistant"]');
+    expect(md).toContain('## 1. 讲讲 上下文\n\n> 从哪 几方面\n\n## 2. 对比两种做法\n');
+    const fences = findModuleFences(md);
+    expect(fences).toHaveLength(1);
+    const attrs = parseIndentedModuleFence(fences[0].raw)!.attrs;
+    expect(attrs.id).toBe('sheet-u3');
+    expect(isPlanOnlyModule(attrs.format, attrs.code)).toBe(true);
+  });
+
+  it('作答页名字：单元页名加「笔记」', () => {
+    expect(sheetPageName('03 Context Engineering.md')).toBe('03 Context Engineering 笔记');
+    expect(sheetPageName('03 Context', 'en')).toBe('03 Context Notes');
   });
 });

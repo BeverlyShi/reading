@@ -12,17 +12,20 @@
  * - plan-<id>：助手按「学习计划制定」技能写的计划（开始日期、每周小时、单元的目标与材料）。用户在日历里改开始日期 / 每周小时也写这里。
  *   单元「展开」= 写了目标和材料；没展开的只有标题和小时，点「展开」让助手补。
  * - progress-<id>：学习进度，只由 app 写，平铺的键：page-<单元> 单元页建在哪（点「去学习」时 app 按计划数据建）、
- *   manual-<单元> 自己标完成、quiz-<单元> 出题、grade-<单元> 批改（{ status: 'running' | 'done' | 'failed', result?, error?, … }）。
+ *   choice-<单元> 选的交付方式（quiz / notes）、quiz-<单元> 出的题、answers-<单元> 作答、locked-<单元> 重做时锁住的题、
+ *   sheet-<单元> 笔记作答页、grade-<单元> 批改（{ status: 'running' | 'done' | 'failed', result?, error?, session?, by? }）、
+ *   manual-<单元> 自己标完成。
  *
  * 单元按周对齐：每个单元从新的一周开始，占 ceil(预计小时 / 每周小时) 周。
  */
 import * as React from 'react';
-import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, LoaderCircle } from '@/components/ui/icons';
+import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, LoaderCircle, X } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
 import {
-  buildUnitPageMarkdown, pathInTopic, unitOfPagePath, unitPageName, unitPagePath as corePagePath, type PlanMaterial,
+  buildSheetMarkdown, buildUnitPageMarkdown, pathInTopic, progressPage, sheetPageName, unitOfPagePath, unitPageName,
+  unitPagePath as corePagePath, type PlanMaterial,
 } from '@reading/core/planUnitPage';
 import {
   LEGACY_PLAN_DATA, LEGACY_PROGRESS_DATA, PLAN_REGISTRY_DATA, parsePlanRegistry, planDataNames, planOfPage,
@@ -71,6 +74,10 @@ export interface TaskSlot {
   finishedAt?: number;
   result?: unknown;
   error?: string;
+  /** 对话里批改的那段会话（assistant.chat 写）：「和助手讨论」回到它 */
+  session?: string;
+  /** 批改由谁做：local = 交卷时 app 本地判的选择题；不写 = 助手 */
+  by?: 'local' | 'assistant';
 }
 
 export type Progress = Record<string, unknown>;
@@ -116,36 +123,55 @@ const TEXTS = {
     hoursLabel: '每周小时', // i18n-exception: 同上
     date: (d: Date) => `${d.getMonth() + 1} 月 ${d.getDate()} 日`, // i18n-exception: 同上
     status: { todo: '未交付', grading: '批改中', revise: '需要修改', passed: '通过', manual: '手动完成' }, // i18n-exception: 同上
-    kind: { quiz: '自测', homework: '作业', notes: '笔记' }, // i18n-exception: 同上
-    deliverLine: (kind: string, text: string) => `${kind}：${text}`, // i18n-exception: 同上
+    kind: { quiz: '自测', notes: '笔记' }, // i18n-exception: 沙箱读不到 app 的 i18n，自带中英对照表
     checkLine: (check: string) => `怎么算做到：${check}`, // i18n-exception: 同上
     goalMet: '做到了', // i18n-exception: 同上
     deliverable: '交付', // i18n-exception: 同上
-    takeQuiz: '去测试', // i18n-exception: 同上
+    chooseHint: '学完这一单元，选一种方式检验：', // i18n-exception: 同上
+    chooseQuiz: '做自测', // i18n-exception: 同上
+    chooseQuizNote: '4–5 道题，选择题交卷就判', // i18n-exception: 同上
+    chooseNotes: '写笔记', // i18n-exception: 同上
+    chooseNotesNote: '2–3 道问答，在单独的作答页里写', // i18n-exception: 同上
+    generating: (kind: 'quiz' | 'notes') => (kind === 'quiz' ? '助手在出题，题目好了会显示在这里，可以先离开这一页。' : '助手在想笔记题，好了会显示在这里，可以先离开这一页。'), // i18n-exception: 同上
+    generate: (kind: 'quiz' | 'notes') => (kind === 'quiz' ? '出自测题' : '出笔记题'), // i18n-exception: 同上
+    regenerate: '重新出题', // i18n-exception: 同上
+    switchKind: (kind: 'quiz' | 'notes') => (kind === 'quiz' ? '改成写笔记' : '改成做自测'), // i18n-exception: 同上
+    submitQuiz: '交卷', // i18n-exception: 同上
+    unanswered: (n: number) => `还有 ${n} 题没答`, // i18n-exception: 同上
+    answerHint: '写下你的回答', // i18n-exception: 同上
+    rightAnswer: (label: string) => `正确答案 ${label}`, // i18n-exception: 同上
+    yourChoice: (label: string) => `你的选择 ${label}`, // i18n-exception: 同上
+    source: (s: string) => `出处：${s}`, // i18n-exception: 同上
+    lockedNote: '上次答对了', // i18n-exception: 同上
+    localSummary: (right: number, total: number) => (right === total ? `${total} 道选择题全对。` : `选择题答对 ${right} / ${total} 道，看看下面的解析再重做答错的。`), // i18n-exception: 同上
+    wrongChoice: (label: string) => `应选 ${label}`, // i18n-exception: 同上
+    redo: (n: number) => `重做 ${n} 题`, // i18n-exception: 同上
+    startNotes: '开始写笔记', // i18n-exception: 同上
+    openSheet: '打开作答页', // i18n-exception: 同上
+    sheetHint: '每题在标题下面写，写完回来交给助手批改。', // i18n-exception: 同上
+    sheetHere: '每题在下面的标题下写。写完交给助手批改，助手会在对话里逐题讲。', // i18n-exception: 同上
+    sheetTitle: (n: number) => `第 ${n} 单元 · 笔记作答`, // i18n-exception: 同上
+    backToUnit: '回到单元页', // i18n-exception: 同上
+    notSheetPage: '这一页不是学习计划里某个单元的作答页', // i18n-exception: 同上
     submit: '交给助手批改', // i18n-exception: 同上
     resubmit: '改完再交', // i18n-exception: 同上
-    appeal: '我有不同意见', // i18n-exception: 同上
+    gradingNote: '助手在对话里批改，结论会回到这里。', // i18n-exception: 同上
+    openChat: '打开对话', // i18n-exception: 同上
+    regrade: '重新交', // i18n-exception: 同上
+    discuss: '和助手讨论', // i18n-exception: 同上
+    confirmMastered: '我确认已经掌握', // i18n-exception: 同上
     undoManual: '撤销', // i18n-exception: 同上
-    quizRunning: '助手在出题，题目好了会显示在这里，可以先离开这一页。', // i18n-exception: 同上
     stale: '任务没有完成，可能中途关了 app。', // i18n-exception: 同上
-    answerHint: '写下你的回答', // i18n-exception: 同上
-    homeworkHint: '作业或笔记写在单独的页面里，链接到本页后交给助手批改。', // i18n-exception: 同上
-    appealHint: '助手可能判错了。确认自己已经掌握，就直接标完成。', // i18n-exception: 同上
     passedTitle: '通过了，这个单元算完成', // i18n-exception: 同上
     passedNote: '这一单元算完成了。', // i18n-exception: 同上
-    gradedOn: (date: string) => `${date} · 助手批改`, // i18n-exception: 同上
+    gradedOn: (date: string, local: boolean) => `${date} · ${local ? '交卷自动判' : '助手批改'}`, // i18n-exception: 同上
     manualNote: '你自己标了完成。', // i18n-exception: 同上
+    questionRef: (n: number) => `第 ${n} 题`, // i18n-exception: 同上
     noUnit: (id: string) => `计划里没有单元「${id}」`, // i18n-exception: 同上
-    quizTask: (title: string, page: string) => // i18n-exception: 同上
-      `为学习单元「${title}」出 3–5 道自测题。先读单元页「${page}」（相对主题目录），再读页里列出、已经导入主题的学习材料；没导入的只按学习目标出。` + // i18n-exception: 同上
-      '题目考理解和运用，不考死记，以简答为主。最后只输出一个 JSON：{"questions":[{"id":"q1","q":"题目"}]}', // i18n-exception: 同上
-    gradeTask: (title: string, page: string, quiz: boolean) => // i18n-exception: 同上
-      `批改学习单元「${title}」的交付。` + // i18n-exception: 同上
-      (quiz // i18n-exception: 同上
-        ? '题目和回答在 input 里，按学习目标判断每题是否答到点子上。' // i18n-exception: 同上
-        : `只读单元页「${page}」（相对主题目录）和它用链接指向的作业、笔记页面，按学习目标和验收方式判断是否达标；笔记只提意见。` + // i18n-exception: 同上
-          '单元页没有链接任何作业或笔记，就直接判 revise，summary 写「还没有交付：在单元文件夹里新建一页写好，再把链接贴到单元页」，不要去主题或资料库的别处找。') + // i18n-exception: 同上
-      '标准：抓住要点就算对，不抠措辞。最后只输出一个 JSON：{"verdict":"pass" 或 "revise","summary":"一句话结论","comments":["具体哪里要改、怎么改"]}', // i18n-exception: 同上
+    genTask: (kind: 'quiz' | 'notes', n: number, title: string) => // i18n-exception: 同上
+      `为第 ${n} 单元「${title}」${kind === 'quiz' ? '出自测题' : '出笔记题'}，照「单元测评」技能的出题标准。单元、学习目标、材料和单元页在 input 里。`, // i18n-exception: 同上
+    gradeText: (n: number) => `批改第 ${n} 单元`, // i18n-exception: 同上
+    gradeLabel: (n: number, kind: 'quiz' | 'notes') => `第 ${n} 单元的${kind === 'quiz' ? '题目和回答' : '笔记题和作答页'}`, // i18n-exception: 同上
   },
   en: {
     empty: 'This topic doesn\'t have a study plan yet. Type /study-plan in the assistant to start.',
@@ -179,36 +205,55 @@ const TEXTS = {
     hoursLabel: 'Hours per week',
     date: (d: Date) => d.toLocaleDateString('en', { month: 'short', day: 'numeric' }),
     status: { todo: 'Not submitted', grading: 'Grading', revise: 'Needs work', passed: 'Passed', manual: 'Marked done' },
-    kind: { quiz: 'Self-test', homework: 'Homework', notes: 'Notes' },
-    deliverLine: (kind: string, text: string) => `${kind}: ${text}`,
+    kind: { quiz: 'Self-test', notes: 'Notes' },
     checkLine: (check: string) => `Counts as done when: ${check}`,
     goalMet: 'Done',
     deliverable: 'Deliverable',
-    takeQuiz: 'Take the test',
+    chooseHint: 'When you\'ve studied this unit, pick a way to check yourself:',
+    chooseQuiz: 'Take a self-test',
+    chooseQuizNote: '4–5 questions; multiple choice is marked on submit',
+    chooseNotes: 'Write notes',
+    chooseNotesNote: '2–3 questions, answered on their own page',
+    generating: (kind: 'quiz' | 'notes') => (kind === 'quiz' ? 'The assistant is writing questions. They\'ll show up here; you can leave this page.' : 'The assistant is writing note prompts. They\'ll show up here; you can leave this page.'),
+    generate: (kind: 'quiz' | 'notes') => (kind === 'quiz' ? 'Write the self-test' : 'Write note prompts'),
+    regenerate: 'Write new questions',
+    switchKind: (kind: 'quiz' | 'notes') => (kind === 'quiz' ? 'Write notes instead' : 'Take a self-test instead'),
+    submitQuiz: 'Submit',
+    unanswered: (n: number) => `${n} left to answer`,
+    answerHint: 'Your answer',
+    rightAnswer: (label: string) => `Answer ${label}`,
+    yourChoice: (label: string) => `You chose ${label}`,
+    source: (s: string) => `Source: ${s}`,
+    lockedNote: 'Right last time',
+    localSummary: (right: number, total: number) => (right === total ? `All ${total} multiple-choice questions right.` : `${right} of ${total} multiple-choice questions right. Read the explanations, then redo the ones you missed.`),
+    wrongChoice: (label: string) => `The answer is ${label}`,
+    redo: (n: number) => (n === 1 ? 'Redo 1 question' : `Redo ${n} questions`),
+    startNotes: 'Start writing',
+    openSheet: 'Open answer sheet',
+    sheetHint: 'Answer under each heading, then come back and send it for grading.',
+    sheetHere: 'Answer under each heading below. Then send it for grading; the assistant goes through each one in the chat.',
+    sheetTitle: (n: number) => `Unit ${n} · Notes`,
+    backToUnit: 'Back to unit page',
+    notSheetPage: 'This page isn\'t an answer sheet in the study plan',
     submit: 'Send for grading',
     resubmit: 'Revise and resubmit',
-    appeal: 'I disagree',
+    gradingNote: 'The assistant is grading in the chat. The verdict will show up here.',
+    openChat: 'Open chat',
+    regrade: 'Send again',
+    discuss: 'Discuss with the assistant',
+    confirmMastered: 'I\'ve got this',
     undoManual: 'Undo',
-    quizRunning: 'The assistant is writing questions. They\'ll show up here; you can leave this page.',
     stale: 'The task didn\'t finish. The app may have been closed.',
-    answerHint: 'Your answer',
-    homeworkHint: 'Write homework or notes on their own page, link it here, then send it for grading.',
-    appealHint: 'The assistant may be wrong. If you\'re sure you\'ve got it, mark it done.',
     passedTitle: 'Passed. This unit is done',
     passedNote: 'This unit is done.',
-    gradedOn: (date: string) => `${date} · Graded by the assistant`,
+    gradedOn: (date: string, local: boolean) => `${date} · ${local ? 'Marked on submit' : 'Graded by the assistant'}`,
     manualNote: 'You marked this done.',
+    questionRef: (n: number) => `Question ${n}`,
     noUnit: (id: string) => `No unit "${id}" in the plan`,
-    quizTask: (title: string, page: string) =>
-      `Write 3–5 self-test questions for the study unit "${title}". Read the unit page "${page}" (relative to the topic folder) first, then the study materials it lists that are already imported into the topic; for ones not imported, go by the learning goals. `
-      + 'Test understanding and use, not recall; mostly short answers. End with only one JSON: {"questions":[{"id":"q1","q":"question"}]}',
-    gradeTask: (title: string, page: string, quiz: boolean) =>
-      `Grade the deliverable for the study unit "${title}". `
-      + (quiz
-        ? 'The questions and answers are in input; judge each answer against the learning goals. '
-        : `Read only the unit page "${page}" (relative to the topic folder) and the homework or notes pages it links to; judge against the goals and how they're checked. For notes, only give feedback. `
-          + 'If the unit page links no homework or notes, answer verdict "revise" with summary "Nothing submitted yet: write it on a new page in the unit folder and link it from the unit page" — don\'t search elsewhere in the topic or library. ')
-      + 'An answer that gets the key points is right; don\'t nitpick wording. End with only one JSON: {"verdict":"pass" or "revise","summary":"one-line verdict","comments":["what to fix and how"]}',
+    genTask: (kind: 'quiz' | 'notes', n: number, title: string) =>
+      `Write ${kind === 'quiz' ? 'self-test questions' : 'note prompts'} for unit ${n}, "${title}", following the unit-assessment skill. The unit, goals, materials and unit page are in input.`,
+    gradeText: (n: number) => `Grade unit ${n}`,
+    gradeLabel: (n: number, kind: 'quiz' | 'notes') => `Unit ${n}: ${kind === 'quiz' ? 'questions and answers' : 'note prompts and answer sheet'}`,
   },
 };
 
@@ -451,23 +496,28 @@ function slot(progress: Progress, key: string): TaskSlot | null {
   const value = progress[key];
   if (!value || typeof value !== 'object') return null;
   const s = value as TaskSlot;
-  if (s.status === 'running' && s.startedAt && Date.now() - s.startedAt > STALE_TASK_MS) {
+  // 后台任务卡在「进行中」当失败；对话里批改（带会话）不算，用户可能还在和助手说
+  if (s.status === 'running' && !s.session && s.startedAt && Date.now() - s.startedAt > STALE_TASK_MS) {
     return { ...s, status: 'failed', error: texts().stale };
   }
   return s;
 }
 
-interface Grade { verdict: 'pass' | 'revise'; summary?: string; comments?: string[] }
+interface GradeComment { ref?: string; text: string }
+interface Grade { verdict: 'pass' | 'revise'; summary?: string; comments: GradeComment[] }
 
+/** 批改结论；老数据的 comments 是字符串数组，照读（没有题号） */
 function gradeOf(s: TaskSlot | null): Grade | null {
   if (s?.status !== 'done' || !s.result || typeof s.result !== 'object') return null;
-  const r = s.result as Partial<Grade>;
+  const r = s.result as { verdict?: unknown; summary?: unknown; comments?: unknown };
   if (r.verdict !== 'pass' && r.verdict !== 'revise') return null;
-  return {
-    verdict: r.verdict,
-    summary: typeof r.summary === 'string' ? r.summary : undefined,
-    comments: Array.isArray(r.comments) ? r.comments.filter((c): c is string => typeof c === 'string') : [],
-  };
+  const comments = Array.isArray(r.comments) ? r.comments.flatMap((c): GradeComment[] => {
+    if (typeof c === 'string') return c.trim() ? [{ text: c }] : [];
+    if (!c || typeof c !== 'object') return [];
+    const { ref, text } = c as { ref?: unknown; text?: unknown };
+    return typeof text === 'string' && text.trim() ? [{ ...(typeof ref === 'string' && ref ? { ref } : {}), text }] : [];
+  }) : [];
+  return { verdict: r.verdict, summary: typeof r.summary === 'string' && r.summary.trim() ? r.summary : undefined, comments };
 }
 
 export function unitStatus(unitId: string, progress: Progress): UnitStatus {
@@ -519,11 +569,6 @@ function StatusIcon({ status, current, expanded }: { status: UnitStatus; current
     );
   }
   return <span aria-hidden="true" className="flex size-3.5 shrink-0 items-center justify-center"><Dot className="bg-fg-5" /></span>;
-}
-
-/** 上下文里的页面（相对 wiki 根）→ 相对主题目录 */
-function pageInTopic({ page, topic }: ModuleContext): string {
-  return topic && page.toLowerCase().startsWith(`${topic.toLowerCase()}/`) ? page.slice(topic.length + 1) : page;
 }
 
 /** 打开一页：path 相对主题目录 */
@@ -936,15 +981,22 @@ function PlanCalendarView({ schedule, statuses, expanded, currentIndex }: {
 // ── 单元页：学习目标 ─────────────────────────────────────
 
 /** 单元页组件要画哪个单元：传了 unit 按 id 找，没传按当前页面找；没计划、找不到给出要显示的那句话 */
-function usePageUnit(unitId: string | undefined) {
+function usePageUnit(unitId: string | undefined, role: 'unit' | 'sheet' = 'unit') {
   const t = texts();
   const data = usePlan();
   const { page, topic } = useModuleLocation();
-  if (!data.loaded) return { ...data, unit: null, notice: null };
-  if (!data.plan.units?.length) return { ...data, unit: null, notice: <Empty /> };
-  const unit = unitId ? data.plan.units.find(u => u.id === unitId) ?? null : unitOfPage(data.plan, page, topic, data.folder, data.progress);
-  const notice = unit ? null : <p className="py-2 text-ui text-muted-foreground">{unitId ? t.noUnit(unitId) : t.notUnitPage}</p>;
-  return { ...data, unit, notice };
+  if (!data.loaded) return { ...data, unit: null, index: -1, notice: null };
+  if (!data.plan.units?.length) return { ...data, unit: null, index: -1, notice: <Empty /> };
+  let unit: PlanUnit | null;
+  if (unitId) unit = data.plan.units.find(u => u.id === unitId) ?? null;
+  else {
+    const found = unitOfPagePath(data.plan.units, page, topic, data.folder, data.progress);
+    unit = found?.role === role ? found.unit : null;
+  }
+  const index = unit ? data.plan.units.indexOf(unit) : -1;
+  const missing = unitId ? t.noUnit(unitId) : role === 'sheet' ? t.notSheetPage : t.notUnitPage;
+  const notice = unit ? null : <p className="py-2 text-ui text-muted-foreground">{missing}</p>;
+  return { ...data, unit, index, notice };
 }
 
 export function UnitGoals({ unit: unitParam }: { unit?: string }) {
@@ -974,19 +1026,262 @@ export function UnitGoals({ unit: unitParam }: { unit?: string }) {
 }
 
 // ── 单元页：交付 ─────────────────────────────────────────
+//
+// 进单元后选「做自测 / 写笔记」，选了助手才在后台出题（单元测评技能，结果写进 quiz-<单元>）。
+// 自测：单选交卷由 app 本地判，有简答就打开助手对话批改（结论交回 grade-<单元>）；重做只清答错的，答对的锁进 locked-<单元>。
+// 笔记：「开始写笔记」在单元文件夹建作答页（页顶 DeliverableSheet，每题一个二级标题），右边分栏打开；写完交给助手在对话里批改。
+// 单元页的交付模块和作答页的 DeliverableSheet 读同一份进度，跟着同步。
 
-interface Question { id: string; q: string }
+type DeliverKind = 'quiz' | 'notes';
 
-function questionsOf(s: TaskSlot | null): Question[] {
+interface ChoiceQuestion { id: string; type: 'choice'; q: string; options: string[]; answer: number; explain?: string; source?: string }
+interface ShortQuestion { id: string; type: 'short'; q: string; source?: string }
+type Question = ChoiceQuestion | ShortQuestion;
+interface NotePrompt { id: string; q: string; hint?: string; source?: string }
+type Answers = Record<string, number | string>;
+
+const strOf = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+
+/** 结果里某个列表；题号缺了按位置补、重复了加后缀 */
+function itemsOf(s: TaskSlot | null, field: 'questions' | 'prompts', prefix: string): Array<Record<string, unknown> & { id: string; q: string }> {
   if (s?.status !== 'done' || !s.result || typeof s.result !== 'object') return [];
-  const list = (s.result as { questions?: unknown }).questions;
+  const list = (s.result as Record<string, unknown>)[field];
   if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
   return list.flatMap((item, i) => {
     if (!item || typeof item !== 'object') return [];
-    const q = (item as { q?: unknown }).q;
-    const id = (item as { id?: unknown }).id;
-    return typeof q === 'string' && q.trim() ? [{ id: typeof id === 'string' && id ? id : `q${i + 1}`, q }] : [];
+    const r = item as Record<string, unknown>;
+    const q = strOf(r.q);
+    if (!q) return [];
+    let id = strOf(r.id) ?? `${prefix}${i + 1}`;
+    if (seen.has(id)) id = `${id}-${i + 1}`;
+    seen.add(id);
+    return [{ ...r, id, q }];
   });
+}
+
+/** 出的自测题；老数据只有 {id, q}，当简答题 */
+export function questionsOf(s: TaskSlot | null): Question[] {
+  return itemsOf(s, 'questions', 'q').map(r => {
+    const options = Array.isArray(r.options) ? r.options.filter((o): o is string => typeof o === 'string') : [];
+    const answer = r.answer;
+    const source = strOf(r.source);
+    if (r.type === 'choice' && options.length >= 2 && typeof answer === 'number' && Number.isInteger(answer) && answer >= 0 && answer < options.length) {
+      return { id: r.id, type: 'choice', q: r.q, options, answer, explain: strOf(r.explain), source };
+    }
+    return { id: r.id, type: 'short', q: r.q, source };
+  });
+}
+
+/** 出的笔记题 */
+export function promptsOf(s: TaskSlot | null): NotePrompt[] {
+  return itemsOf(s, 'prompts', 'p').map(r => ({ id: r.id, q: r.q, hint: strOf(r.hint), source: strOf(r.source) }));
+}
+
+/** 选项字母 A、B、C… */
+const optionLabel = (i: number) => String.fromCharCode(65 + i);
+
+/** 交付方式：进度里选的；老数据按计划里的 deliverable（作业当笔记）；都没有为 null */
+export function choiceOf(unit: PlanUnit, progress: Progress): DeliverKind | null {
+  const c = progress[`choice-${unit.id}`];
+  const kind = c && typeof c === 'object' ? (c as { kind?: unknown }).kind : null;
+  if (kind === 'quiz' || kind === 'notes') return kind;
+  if (unit.deliverable?.kind) return unit.deliverable.kind === 'quiz' ? 'quiz' : 'notes';
+  return null;
+}
+
+function answersOf(progress: Progress, unitId: string): Answers {
+  const raw = progress[`answers-${unitId}`];
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'number' || typeof v === 'string')) as Answers;
+}
+
+function lockedOf(progress: Progress, unitId: string): string[] {
+  const raw = progress[`locked-${unitId}`];
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string') : [];
+}
+
+const answered = (q: Question, a: number | string | undefined) => (q.type === 'choice' ? typeof a === 'number' : typeof a === 'string' && !!a.trim());
+
+/**
+ * 交付走到哪一步：
+ * manual / passed 完成；grading 助手批改中；choose 还没选方式；generating 出题中；generate 没出成（失败、没起来）；
+ * answering 自测作答；ready 笔记题出好、作答页还没建；writing 在作答页上写；revise 需要修改
+ */
+type Phase = 'manual' | 'passed' | 'grading' | 'choose' | 'generating' | 'generate' | 'answering' | 'ready' | 'writing' | 'revise';
+
+interface DeliverableModel {
+  kind: DeliverKind | null;
+  status: UnitStatus;
+  phase: Phase;
+  quiz: TaskSlot | null;
+  grade: TaskSlot | null;
+  result: Grade | null;
+  questions: Question[];
+  prompts: NotePrompt[];
+  answers: Answers;
+  locked: string[];
+  /** 作答页，相对计划文件夹 */
+  sheet: string | null;
+}
+
+export function deliverableModel(unit: PlanUnit, progress: Progress): DeliverableModel {
+  const kind = choiceOf(unit, progress);
+  const status = unitStatus(unit.id, progress);
+  const quiz = slot(progress, `quiz-${unit.id}`);
+  const grade = slot(progress, `grade-${unit.id}`);
+  const questions = questionsOf(quiz);
+  const prompts = promptsOf(quiz);
+  const sheet = progressPage(progress, `sheet-${unit.id}`);
+  const ready = kind === 'quiz' ? questions.length > 0 : prompts.length > 0;
+  let phase: Phase;
+  if (status === 'manual') phase = 'manual';
+  else if (status === 'passed') phase = 'passed';
+  else if (status === 'grading') phase = 'grading';
+  else if (!kind) phase = 'choose';
+  else if (quiz?.status === 'running') phase = 'generating';
+  else if (!ready) phase = 'generate';
+  else if (status === 'revise') phase = 'revise';
+  else if (kind === 'quiz') phase = 'answering';
+  else phase = sheet ? 'writing' : 'ready';
+  return {
+    kind, status, phase, quiz, grade, result: gradeOf(grade), questions, prompts,
+    answers: answersOf(progress, unit.id), locked: lockedOf(progress, unit.id), sheet,
+  };
+}
+
+/** 本地判选择题：全是选择题时直接出结论（by: local）；答错的每题一条意见 */
+export function localGrade(questions: readonly Question[], answers: Answers, t: Texts = texts()): Grade | null {
+  if (!questions.length || questions.some(q => q.type !== 'choice')) return null;
+  const choices = questions as ChoiceQuestion[];
+  const wrong = choices.filter(q => answers[q.id] !== q.answer);
+  return {
+    verdict: wrong.length ? 'revise' : 'pass',
+    summary: t.localSummary(choices.length - wrong.length, choices.length),
+    comments: wrong.map(q => ({ ref: q.id, text: t.wrongChoice(optionLabel(q.answer)) })),
+  };
+}
+
+type PlanData = ReturnType<typeof usePlan>;
+
+/** 交付的几个动作：都走模块动作，进度只写自己这一单元的几个键（data.patch 合并） */
+function deliverableActions(data: PlanData, unit: PlanUnit, index: number, m: DeliverableModel, onUnitPage: boolean) {
+  const t = texts();
+  const id = unit.id;
+  const n = index + 1;
+  const { folder, progress, progressName, patchProgress } = data;
+  const { topic: ctxTopic, page: here } = app().getContext();
+  const topic = ctxTopic ?? '';
+  // 给助手的页面路径一律相对 wiki 根（助手的读文件工具这么认）
+  const wikiPath = (path: string | null) => (path ? `${topic}/${pathInTopic(folder, path)}` : null);
+  // 单元页：进度里记的；老数据没记、模块就放在单元页上时用所在页面
+  const prefix = `${topic}/${folder ? `${folder}/` : ''}`;
+  const hereInPlan = onUnitPage && here.startsWith(prefix) ? here.slice(prefix.length) : null;
+  const unitPage = unitPagePath(unit, progress) ?? hereInPlan;
+  const unitInfo = { number: n, id, title: unit.title, goals: unit.goals ?? [], materials: unit.materials ?? [] };
+
+  const generate = async (kind: DeliverKind) => {
+    await patchProgress({
+      [`choice-${id}`]: { kind, at: Date.now() },
+      [`answers-${id}`]: null, [`locked-${id}`]: null, [`grade-${id}`]: null, [`sheet-${id}`]: null,
+    });
+    await app().call('assistant.run', {
+      skill: 'unit-assessment',
+      result: kind === 'quiz' ? 'quiz' : 'notes-prompts',
+      task: t.genTask(kind, n, unit.title),
+      input: { unit: unitInfo, unitPage: wikiPath(unitPage), deliverable: kind },
+      writeTo: { data: progressName, key: `quiz-${id}` },
+    });
+  };
+
+  const gradeInChat = async (kind: DeliverKind, answers: Answers = m.answers) => {
+    const context = kind === 'quiz'
+      ? {
+        unit: unitInfo,
+        unitPage: wikiPath(unitPage),
+        questions: m.questions.map(q => ({
+          ...q,
+          yourAnswer: answers[q.id] ?? null,
+          ...(q.type === 'choice' ? { correct: answers[q.id] === q.answer } : {}),
+        })),
+      }
+      : { unit: unitInfo, unitPage: wikiPath(unitPage), sheetPage: wikiPath(m.sheet), prompts: m.prompts };
+    await app().call('assistant.chat', {
+      skill: 'unit-assessment',
+      text: t.gradeText(n),
+      context: { label: t.gradeLabel(n, kind), data: context },
+      bind: { data: progressName, key: `grade-${id}`, kind: 'grade' },
+    });
+  };
+
+  const submitQuiz = async (answers: Answers) => {
+    const local = localGrade(m.questions, answers, t);
+    await patchProgress({
+      [`answers-${id}`]: answers,
+      ...(local ? { [`grade-${id}`]: { status: 'done', by: 'local', result: local, finishedAt: Date.now() } } : {}),
+    });
+    if (!local) await gradeInChat('quiz', answers);
+  };
+
+  /** 重做：答对的选择题锁住，答错的清掉，简答留着改 */
+  const redo = async () => {
+    const keep: Answers = {};
+    const locked = new Set(m.locked);
+    for (const q of m.questions) {
+      const a = m.answers[q.id];
+      if (q.type === 'choice' && a === q.answer) {
+        keep[q.id] = a;
+        locked.add(q.id);
+      } else if (q.type === 'short' && typeof a === 'string') keep[q.id] = a;
+    }
+    await patchProgress({ [`answers-${id}`]: keep, [`locked-${id}`]: [...locked], [`grade-${id}`]: null });
+  };
+
+  const startNotes = async () => {
+    const dir = unitPage && unitPage.includes('/') ? unitPage.slice(0, unitPage.lastIndexOf('/')) : '';
+    // 作答页跟单元页同名加「笔记」：「02 NumPy 笔记」
+    const base = unitPage ? unitPage.slice(unitPage.lastIndexOf('/') + 1) : unitPageName(index, unit.title);
+    const name = `${sheetPageName(base, lang())}.md`;
+    const created = await app().call('files.createPage', {
+      path: pathInTopic(folder, dir ? `${dir}/${name}` : name),
+      markdown: buildSheetMarkdown(id, m.prompts, lang()),
+      unique: true,
+    }) as { path: string };
+    const page = folder && created.path.startsWith(`${folder}/`) ? created.path.slice(folder.length + 1) : created.path;
+    await patchProgress({ [`sheet-${id}`]: { page, at: Date.now() } });
+    await app().call('page.open', { path: created.path, beside: true });
+  };
+
+  return {
+    generate,
+    gradeInChat,
+    submitQuiz,
+    redo,
+    startNotes,
+    openSheet: () => app().call('page.open', { path: pathInTopic(folder, m.sheet ?? ''), beside: true }),
+    openUnit: () => app().call('page.open', { path: pathInTopic(folder, unitPage ?? '') }),
+    discuss: () => app().call('assistant.open', { session: m.grade?.session }),
+    markDone: () => patchProgress({ [`manual-${id}`]: { at: Date.now() } }),
+    undoManual: () => patchProgress({ [`manual-${id}`]: null }),
+  };
+}
+
+/** 按钮点下去：转圈、出错显示在模块里 */
+function useRunner() {
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const run = React.useCallback(async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setError('');
+    try {
+      await fn();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+  return { busy, error, run };
 }
 
 /** 通过 / 手动完成的结果块：绿勾圆 + 标题 + 说明 */
@@ -1008,149 +1303,347 @@ function DoneBlock({ stamp, title, note, meta, action }: {
   );
 }
 
+/** 头部一行：左边交付方式，右边状态 */
+function DeliverableHead({ title, status }: { title: string; status: UnitStatus }) {
+  const t = texts();
+  return (
+    <div className="flex items-start gap-2">
+      <span className="min-w-0 flex-1 text-ui font-semibold">{title}</span>
+      <span className="flex shrink-0 items-center gap-1.5 pt-0.5 text-meta text-muted-foreground">
+        <Dot className={STATUS_DOT[status]} />{t.status[status]}
+      </span>
+    </div>
+  );
+}
+
+function Problem({ text }: { text?: string }) {
+  if (!text) return null;
+  return <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><Dot className="bg-destructive" />{text}</p>;
+}
+
+/** 需要修改时的结论卡：一句结论 + 意见；带题号的意见前面标「第 n 题」，给了 onRef 就能点（打开作答页） */
+function GradeCard({ result, numberOf, onRef }: { result: Grade; numberOf: (ref: string) => number; onRef?: () => void }) {
+  const t = texts();
+  const comments = result.comments;
+  return (
+    <div className="module-swap flex flex-col gap-2 rounded-lg border border-border-soft bg-sidebar px-3.5 py-3">
+      {result.summary && <span className="text-ui leading-prose text-foreground">{result.summary}</span>}
+      {!!comments.length && (
+        <ul className="flex flex-col gap-1.5">
+          {comments.map((c, i) => {
+            const num = c.ref ? numberOf(c.ref) : 0;
+            return (
+              <li key={i} className="flex gap-2 text-ui leading-prose text-fg-2">
+                {num > 0 && (onRef
+                  ? <button type="button" className="shrink-0 text-meta text-primary hover:underline" onClick={onRef}>{t.questionRef(num)}</button>
+                  : <span className="shrink-0 pt-0.5 text-meta text-muted-foreground">{t.questionRef(num)}</span>)}
+                <span>{c.text}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** 一道自测题：作答（可选）、锁住（上次答对）、判完（看对错和解析） */
+function QuizItem({ q, n, value, onChange, mode, comment }: {
+  q: Question;
+  n: number;
+  value: number | string | undefined;
+  onChange?: (value: number | string) => void;
+  mode: 'answer' | 'locked' | 'review';
+  comment?: string;
+}) {
+  const t = texts();
+  const inputId = `deliverable-${q.id}`;
+  return (
+    <li className="grid grid-cols-[18px_1fr] gap-x-1.5 gap-y-1.5">
+      <span className="pt-px text-meta text-muted-foreground tabular-nums">{n}</span>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {q.type === 'short' && mode === 'answer'
+          ? <label htmlFor={inputId} className="text-ui">{q.q}</label>
+          : <span className="text-ui">{q.q}</span>}
+        {q.type === 'choice' ? (
+          <div role="radiogroup" aria-label={q.q} className="flex flex-col">
+            {q.options.map((option, i) => {
+              const chosen = value === i;
+              const right = i === q.answer;
+              const judged = mode !== 'answer';
+              return (
+                <button key={i} type="button" role="radio" aria-checked={chosen} disabled={mode !== 'answer'}
+                  onClick={() => onChange?.(i)}
+                  className={cn(
+                    'flex items-start gap-2 rounded-md px-2 py-1.5 text-left text-ui transition-colors duration-150',
+                    mode === 'answer' && 'hover:bg-muted',
+                    chosen && 'bg-muted',
+                  )}>
+                  <span className="w-3.5 shrink-0 text-muted-foreground">{optionLabel(i)}</span>
+                  <span className="min-w-0 flex-1">{option}</span>
+                  {judged && right && (mode === 'review' || chosen) && <Check aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-success" />}
+                  {judged && chosen && !right && <X aria-hidden="true" className="mt-0.5 size-3.5 shrink-0 text-destructive" />}
+                </button>
+              );
+            })}
+          </div>
+        ) : mode === 'answer' ? (
+          <textarea id={inputId} rows={3} placeholder={t.answerHint} value={typeof value === 'string' ? value : ''}
+            onChange={e => onChange?.(e.target.value)}
+            className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-ui text-foreground outline-none transition-shadow duration-150 placeholder:text-fg-4 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" />
+        ) : (
+          <p className="whitespace-pre-wrap rounded-md bg-muted px-2.5 py-1.5 text-ui text-fg-2">{typeof value === 'string' ? value : ''}</p>
+        )}
+        {mode === 'locked' && <span className="text-meta text-muted-foreground">{t.lockedNote}</span>}
+        {mode === 'review' && q.type === 'choice' && value !== q.answer && (
+          <span className="text-meta text-muted-foreground">
+            {t.rightAnswer(optionLabel(q.answer))}{typeof value === 'number' ? ` · ${t.yourChoice(optionLabel(value))}` : ''}
+          </span>
+        )}
+        {mode === 'review' && q.type === 'choice' && q.explain && <span className="text-ui leading-prose text-fg-2">{q.explain}</span>}
+        {mode === 'review' && comment && <span className="text-ui leading-prose text-fg-2">{comment}</span>}
+        {mode === 'review' && q.source && <span className="text-meta text-muted-foreground">{t.source(q.source)}</span>}
+      </div>
+    </li>
+  );
+}
+
+/** 笔记题列表：题目 + 灰色写作提示 */
+function PromptList({ prompts }: { prompts: readonly NotePrompt[] }) {
+  return (
+    <ol className="flex flex-col gap-2">
+      {prompts.map((p, i) => (
+        <li key={p.id} className="grid grid-cols-[18px_1fr] gap-x-1.5">
+          <span className="pt-px text-meta text-muted-foreground tabular-nums">{i + 1}</span>
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-ui">{p.q}</span>
+            {p.hint && <span className="text-meta text-muted-foreground">{p.hint}</span>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+const refNumber = (items: ReadonlyArray<{ id: string }>) => (ref: string) => items.findIndex(item => item.id === ref) + 1;
+
+/** 完成、批改中这几种两个组件长得一样 */
+function SharedPhase({ m, act, run, busy, kind }: {
+  m: DeliverableModel; act: ReturnType<typeof deliverableActions>; run: (fn: () => Promise<unknown>) => void; busy: boolean; kind: DeliverKind;
+}) {
+  const t = texts();
+  if (m.phase === 'manual') {
+    return (
+      <DoneBlock stamp={false} title={t.manualNote}
+        action={<Button variant="ghost" size="sm" className="rounded-sm text-fg-2" disabled={busy} onClick={() => run(act.undoManual)}>{t.undoManual}</Button>} />
+    );
+  }
+  if (m.phase === 'passed') {
+    return (
+      <DoneBlock stamp title={t.passedTitle} note={m.result?.summary ?? t.passedNote}
+        meta={m.grade?.finishedAt ? t.gradedOn(t.date(new Date(m.grade.finishedAt)), m.grade.by === 'local') : undefined} />
+    );
+  }
+  // grading
+  return (
+    <div className="flex flex-col gap-2">
+      <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{t.gradingNote}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        {m.grade?.session && <Button className="rounded-md" disabled={busy} onClick={() => run(act.discuss)}>{t.openChat}</Button>}
+        <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(() => act.gradeInChat(kind))}>{t.regrade}</Button>
+      </div>
+    </div>
+  );
+}
+
+/** 需要修改时的两个出口：回到批改那段对话、自己确认已经掌握 */
+function ReviseButtons({ m, act, run, busy }: {
+  m: DeliverableModel; act: ReturnType<typeof deliverableActions>; run: (fn: () => Promise<unknown>) => void; busy: boolean;
+}) {
+  const t = texts();
+  return (
+    <>
+      {m.grade?.session && <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(act.discuss)}>{t.discuss}</Button>}
+      <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(act.markDone)}>{t.confirmMastered}</Button>
+    </>
+  );
+}
+
 export function UnitDeliverable({ unit: unitParam }: { unit?: string }) {
   const t = texts();
-  const { progress, setProgress, progressName, folder, loaded, unit, notice } = usePageUnit(unitParam);
-  const [answers, setAnswers] = React.useState<Record<string, string>>({});
-  const [busy, setBusy] = React.useState(false);
-  const [error, setError] = React.useState('');
-  if (!loaded) return <div className="h-16" />;
-  if (!unit) return notice;
-  const unitId = unit.id;
+  const data = usePageUnit(unitParam);
+  const { busy, error, run } = useRunner();
+  const [draft, setDraft] = React.useState<Answers>({});
+  if (!data.loaded) return <div className="h-16" />;
+  const { unit, index } = data;
+  if (!unit) return data.notice;
+  const m = deliverableModel(unit, data.progress);
+  const act = deliverableActions(data, unit, index, m, true);
+  const kind = m.kind ?? 'quiz';
+  const failure = m.quiz?.status === 'failed' ? m.quiz.error : m.grade?.status === 'failed' ? m.grade.error : '';
 
-  const kind = unit.deliverable?.kind ?? 'quiz';
-  // 给助手的单元页路径一律相对主题目录（提示词里这么说）
-  const unitPage = unitPagePath(unit, progress);
-  const page = unitPage ? pathInTopic(folder, unitPage) : pageInTopic(app().getContext());
-  const quiz = slot(progress, `quiz-${unitId}`);
-  const grade = slot(progress, `grade-${unitId}`);
-  const result = gradeOf(grade);
-  const status = unitStatus(unitId, progress);
-  const questions = questionsOf(quiz);
-  const savedAnswers = (progress[`answers-${unitId}`] ?? {}) as Record<string, string>;
-  const answerOf = (id: string) => answers[id] ?? savedAnswers[id] ?? '';
-
-  const run = async (task: string, key: string, input: unknown) => {
-    setBusy(true);
-    setError('');
-    try {
-      await app().call('assistant.run', { task, input, writeTo: { data: progressName, key } });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    } finally {
-      setBusy(false);
+  let body: React.ReactNode;
+  switch (m.phase) {
+    case 'manual':
+    case 'passed':
+    case 'grading':
+      body = <SharedPhase m={m} act={act} run={run} busy={busy} kind={kind} />;
+      break;
+    case 'choose':
+      body = (
+        <div className="flex flex-col gap-2">
+          <p className="text-ui text-fg-2">{t.chooseHint}</p>
+          <div className="grid grid-cols-2 gap-2">
+            {(['quiz', 'notes'] as const).map(k => (
+              <button key={k} type="button" disabled={busy} onClick={() => run(() => act.generate(k))}
+                className="flex flex-col items-start gap-0.5 rounded-lg border border-border-soft px-3.5 py-3 text-left transition-colors duration-150 hover:bg-muted disabled:opacity-50">
+                <span className="text-ui font-medium">{k === 'quiz' ? t.chooseQuiz : t.chooseNotes}</span>
+                <span className="text-meta text-muted-foreground">{k === 'quiz' ? t.chooseQuizNote : t.chooseNotesNote}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      );
+      break;
+    case 'generating':
+      body = <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{t.generating(kind)}</p>;
+      break;
+    case 'generate':
+      body = (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button className="rounded-md" disabled={busy} onClick={() => run(() => act.generate(kind))}>{m.quiz ? t.regenerate : t.generate(kind)}</Button>
+          <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(() => act.generate(kind === 'quiz' ? 'notes' : 'quiz'))}>{t.switchKind(kind)}</Button>
+        </div>
+      );
+      break;
+    case 'answering': {
+      const value = (id: string) => draft[id] ?? m.answers[id];
+      const open = m.questions.filter(q => !m.locked.includes(q.id));
+      const left = open.filter(q => !answered(q, value(q.id))).length;
+      body = (
+        <div className="flex flex-col gap-3.5">
+          <ol className="flex flex-col gap-4">
+            {m.questions.map((q, i) => (
+              <QuizItem key={q.id} q={q} n={i + 1} value={value(q.id)} mode={m.locked.includes(q.id) ? 'locked' : 'answer'}
+                onChange={v => setDraft(prev => ({ ...prev, [q.id]: v }))} />
+            ))}
+          </ol>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button className="rounded-md" disabled={busy || left > 0}
+              onClick={() => run(async () => {
+                await act.submitQuiz({ ...m.answers, ...draft });
+                setDraft({});
+              })}>
+              {busy && <LoaderCircle data-icon="inline-start" className="size-3 animate-spin" />}{t.submitQuiz}
+            </Button>
+            {left > 0 && <span className="text-meta text-muted-foreground">{t.unanswered(left)}</span>}
+          </div>
+        </div>
+      );
+      break;
     }
-  };
-
-  const unitInput = { unit: { id: unit.id, title: unit.title, goals: unit.goals ?? [], deliverable: unit.deliverable ?? null }, page };
-  const takeQuiz = () => run(t.quizTask(unit.title, page), `quiz-${unitId}`, unitInput);
-  const submit = async () => {
-    if (kind === 'quiz' && questions.length) {
-      const filled = Object.fromEntries(questions.map(q => [q.id, answerOf(q.id)]));
-      await setProgress(prev => ({ ...prev, [`answers-${unitId}`]: filled }));
-      await run(t.gradeTask(unit.title, page, true), `grade-${unitId}`, {
-        ...unitInput,
-        answers: questions.map(q => ({ id: q.id, question: q.q, answer: filled[q.id] })),
-      });
-    } else {
-      await run(t.gradeTask(unit.title, page, false), `grade-${unitId}`, unitInput);
-    }
-  };
-  const markDone = () => setProgress(prev => ({ ...prev, [`manual-${unitId}`]: { at: Date.now() } }));
-  const undoManual = () => setProgress(prev => {
-    const next = { ...prev };
-    delete next[`manual-${unitId}`];
-    return next;
-  });
-
-  const grading = grade?.status === 'running';
-  const quizzing = quiz?.status === 'running';
-  const canSubmit = !busy && !grading && !quizzing && (kind !== 'quiz' || (questions.length > 0 && questions.every(q => answerOf(q.id).trim())));
-  const finished = status === 'manual' || status === 'passed';
-  const failure = grade?.status === 'failed' ? grade.error : quiz?.status === 'failed' ? quiz.error : '';
-  // 自测出题前、作业 / 笔记还没交时，显示交付说明
-  const showBrief = status === 'todo' && !grading && (kind !== 'quiz' || (!questions.length && !quizzing));
-  const brief = unit.deliverable?.text ?? (kind !== 'quiz' ? t.homeworkHint : '');
+    case 'ready':
+      body = (
+        <div className="flex flex-col gap-3">
+          <PromptList prompts={m.prompts} />
+          <div><Button className="rounded-md" disabled={busy} onClick={() => run(act.startNotes)}>{t.startNotes}</Button></div>
+        </div>
+      );
+      break;
+    case 'writing':
+      body = (
+        <div className="flex flex-col gap-3">
+          <p className="text-ui text-fg-2">{t.sheetHint}</p>
+          <PromptList prompts={m.prompts} />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button className="rounded-md" disabled={busy} onClick={() => run(act.openSheet)}>{t.openSheet}</Button>
+            <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(() => act.gradeInChat('notes'))}>{t.submit}</Button>
+          </div>
+        </div>
+      );
+      break;
+    case 'revise':
+      if (kind === 'quiz') {
+        const general = m.result ? { ...m.result, comments: m.result.comments.filter(c => !c.ref || !m.questions.some(q => q.id === c.ref)) } : null;
+        const redoCount = m.questions.filter(q => !(q.type === 'choice' && m.answers[q.id] === q.answer)).length;
+        body = (
+          <div className="flex flex-col gap-3.5">
+            {general && <GradeCard result={general} numberOf={refNumber(m.questions)} />}
+            <ol className="flex flex-col gap-4">
+              {m.questions.map((q, i) => (
+                <QuizItem key={q.id} q={q} n={i + 1} value={m.answers[q.id]} mode="review"
+                  comment={m.result?.comments.filter(c => c.ref === q.id && !(q.type === 'choice' && m.grade?.by === 'local')).map(c => c.text).join(' ')} />
+              ))}
+            </ol>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button className="rounded-md" disabled={busy} onClick={() => run(act.redo)}>{t.redo(redoCount)}</Button>
+              <ReviseButtons m={m} act={act} run={run} busy={busy} />
+            </div>
+          </div>
+        );
+      } else {
+        body = (
+          <div className="flex flex-col gap-3">
+            {m.result && <GradeCard result={m.result} numberOf={refNumber(m.prompts)} onRef={m.sheet ? () => run(act.openSheet) : undefined} />}
+            <div className="flex flex-wrap items-center gap-2">
+              {m.sheet
+                ? <Button className="rounded-md" disabled={busy} onClick={() => run(act.openSheet)}>{t.openSheet}</Button>
+                : <Button className="rounded-md" disabled={busy} onClick={() => run(act.startNotes)}>{t.startNotes}</Button>}
+              {m.sheet && <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(() => act.gradeInChat('notes'))}>{t.resubmit}</Button>}
+              <ReviseButtons m={m} act={act} run={run} busy={busy} />
+            </div>
+          </div>
+        );
+      }
+      break;
+  }
 
   return (
     <div className="flex flex-col gap-3 py-2">
-      <div className="flex items-center gap-2">
-        <span className="text-ui font-semibold">{unit.deliverable ? t.kind[kind] ?? kind : t.deliverable}</span>
-        <span className="ml-auto flex items-center gap-1.5 text-meta text-muted-foreground">
-          <Dot className={STATUS_DOT[status]} />{t.status[status]}
-        </span>
-      </div>
+      <DeliverableHead title={m.kind ? t.kind[m.kind] : t.deliverable} status={m.status} />
+      {body}
+      <Problem text={failure || undefined} />
+      <Problem text={error || undefined} />
+    </div>
+  );
+}
 
-      {showBrief && brief && <p className="text-ui leading-prose text-fg-2">{brief}</p>}
+// ── 作答页：页顶的交付组件 ─────────────────────────────────
 
-      {status === 'manual' && (
-        <DoneBlock stamp={false} title={t.manualNote}
-          action={<Button variant="ghost" size="sm" className="rounded-sm text-fg-2" onClick={undoManual}>{t.undoManual}</Button>} />
-      )}
+/** 笔记作答页页顶：说明、状态、交给助手批改；批改意见和单元页的交付模块同步 */
+export function DeliverableSheet({ unit: unitParam }: { unit?: string }) {
+  const t = texts();
+  const data = usePageUnit(unitParam, 'sheet');
+  const { busy, error, run } = useRunner();
+  if (!data.loaded) return <div className="h-12" />;
+  const { unit, index } = data;
+  if (!unit) return data.notice;
+  const m = deliverableModel(unit, data.progress);
+  const act = deliverableActions(data, unit, index, m, false);
+  const failure = m.grade?.status === 'failed' ? m.grade.error : '';
+  const done = m.phase === 'manual' || m.phase === 'passed' || m.phase === 'grading';
 
-      {status === 'passed' && (
-        <DoneBlock stamp title={t.passedTitle} note={result?.summary ?? t.passedNote}
-          meta={grade?.finishedAt ? t.gradedOn(t.date(new Date(grade.finishedAt))) : undefined} />
-      )}
-
-      {status === 'revise' && result && (
-        <div className="module-swap flex flex-col gap-2 rounded-lg border border-border-soft bg-sidebar px-3.5 py-3">
-          {result.summary && <span className="text-ui leading-prose text-foreground">{result.summary}</span>}
-          {!!result.comments?.length && (
-            <ol className="flex flex-col gap-1.5">
-              {result.comments.map((c, i) => (
-                <li key={i} className="flex gap-2 text-ui leading-prose text-fg-2">
-                  <span className="shrink-0 pt-0.5 text-meta text-muted-foreground tabular-nums">{i + 1}</span>
-                  <span>{c}</span>
-                </li>
-              ))}
-            </ol>
-          )}
-        </div>
-      )}
-
-      {kind === 'quiz' && !finished && (
-        quizzing ? (
-          <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin" />{t.quizRunning}</p>
-        ) : questions.length > 0 && (
-          <ol className="flex flex-col gap-3.5">
-            {questions.map((q, i) => (
-              <li key={q.id} className="flex flex-col gap-1.5">
-                <label htmlFor={`${unitId}-${q.id}`} className="text-ui">
-                  <span className="text-muted-foreground tabular-nums">{i + 1}. </span>{q.q}
-                </label>
-                <textarea id={`${unitId}-${q.id}`} rows={2} placeholder={t.answerHint} value={answerOf(q.id)} disabled={grading}
-                  onChange={e => setAnswers(prev => ({ ...prev, [q.id]: e.target.value }))}
-                  className="w-full resize-y rounded-md border border-border bg-background px-2.5 py-1.5 text-ui text-foreground outline-none transition-shadow duration-150 placeholder:text-fg-4 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50" />
-              </li>
-            ))}
-          </ol>
-        )
-      )}
-
-      {failure && <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><Dot className="bg-destructive" />{failure}</p>}
-      {error && <p className="flex items-center gap-1.5 text-ui text-muted-foreground"><Dot className="bg-destructive" />{error}</p>}
-
-      {!finished && (
-        <div className="flex flex-wrap items-center gap-2">
-          {kind === 'quiz' && !questions.length && !grading && (
-            <Button className="rounded-md" disabled={busy || quizzing} onClick={takeQuiz}>{t.takeQuiz}</Button>
-          )}
-          {grading ? (
-            <Button className="rounded-md" disabled>
-              <LoaderCircle data-icon="inline-start" className="size-3 animate-spin" />
-              <span key="grading" className="module-swap">{t.status.grading}</span>
+  return (
+    <div className="flex flex-col gap-3 py-2">
+      <DeliverableHead title={t.sheetTitle(index + 1)} status={m.status} />
+      {done ? <SharedPhase m={m} act={act} run={run} busy={busy} kind="notes" /> : (
+        <>
+          {m.phase === 'revise' && m.result
+            ? <GradeCard result={m.result} numberOf={refNumber(m.prompts)} />
+            : <p className="text-ui text-fg-2">{t.sheetHere}</p>}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button className="rounded-md" disabled={busy} onClick={() => run(() => act.gradeInChat('notes'))}>
+              {m.phase === 'revise' ? t.resubmit : t.submit}
             </Button>
-          ) : (kind !== 'quiz' || questions.length > 0) && (
-            <Button className="rounded-md" disabled={!canSubmit} onClick={submit}>
-              <span key={result ? 'resubmit' : 'submit'} className="module-swap">{result ? t.resubmit : t.submit}</span>
-            </Button>
-          )}
-          {status === 'revise' && (
-            <Button variant="ghost" className="rounded-md text-fg-2" title={t.appealHint} onClick={markDone}>{t.appeal}</Button>
-          )}
-        </div>
+            {m.phase === 'revise' && <ReviseButtons m={m} act={act} run={run} busy={busy} />}
+            {unitPagePath(unit, data.progress) && (
+              <Button variant="ghost" className="rounded-md text-fg-2" disabled={busy} onClick={() => run(act.openUnit)}>{t.backToUnit}</Button>
+            )}
+          </div>
+        </>
       )}
+      <Problem text={failure || undefined} />
+      <Problem text={error || undefined} />
     </div>
   );
 }

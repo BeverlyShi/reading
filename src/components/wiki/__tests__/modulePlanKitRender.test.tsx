@@ -1,7 +1,7 @@
 /**
  * 沙箱 import 路径 `@/components/plan`：总览、单元列表、交付在模块里渲染与调 app（学习路线 · 批 3）
  */
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ComponentType } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { requireModule } from '../reactModuleSandbox';
@@ -17,7 +17,7 @@ beforeEach(() => {
       hoursPerWeek: 6,
       units: [
         { id: 'u1', title: 'Python 补漏', hours: 6, page: '01 Python/01 Python.md', stage: '阶段一',
-          goals: [{ id: 'g1', text: '会写小脚本' }], deliverable: { kind: 'quiz' } },
+          goals: [{ id: 'g1', text: '会写小脚本' }], materials: [{ title: '官方教程', url: 'https://docs.python.org/3/tutorial/' }] },
         { id: 'u2', title: 'NumPy', hours: 8, stage: '阶段一' },
       ],
     },
@@ -35,6 +35,7 @@ beforeEach(() => {
     }
     if (action === 'files.createFolder') return { path: params.path };
     if (action === 'files.createPage') return { path: params.path };
+    if (action === 'assistant.chat') return { session: '/s/grade.jsonl' };
     return action === 'assistant.run' ? { taskId: 't1' } : null;
   });
   vi.stubGlobal('readingModule', { call, getContext: () => ({ page: '01 Python/01 Python.md', topic: 'AI', id: 'x' }) });
@@ -142,7 +143,7 @@ describe('@/components/plan', () => {
     vi.stubGlobal('readingModule', { call, getContext: () => ({ page: 'AI/01 Python/01 Python.md', topic: 'AI', id: 'goals' }) });
     render(<><kit.UnitGoals /><kit.UnitDeliverable /></>);
     await waitFor(() => expect(screen.getByText('会写小脚本')).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: '去测试' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /做自测/ })).toBeInTheDocument();
   });
 
   it('单元页组件不传 unit、这一页不是任何单元的页面：灰字说明', async () => {
@@ -151,52 +152,184 @@ describe('@/components/plan', () => {
     await waitFor(() => expect(screen.getByText('这一页不是学习计划里某个单元的页面')).toBeInTheDocument());
   });
 
-  it('交付：去测试 → 出题任务；题目好了作答 → 交给助手批改带上回答', async () => {
+  it('交付：先选方式；选「做自测」记下选择、后台出题点名单元测评技能，结果写进 quiz-<单元>', async () => {
     render(<kit.UnitDeliverable unit="u1" />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '去测试' })).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去测试' })); });
-    expect(call).toHaveBeenCalledWith('assistant.run', expect.objectContaining({
+    await waitFor(() => expect(screen.getByText('学完这一单元，选一种方式检验：')).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /做自测/ })); });
+    expect((data.progress as Record<string, { kind?: string }>)['choice-u1']?.kind).toBe('quiz');
+    const [, params] = call.mock.calls.find(([action]) => action === 'assistant.run')!;
+    expect(params).toMatchObject({
+      skill: 'unit-assessment',
+      result: 'quiz',
       writeTo: { data: 'progress', key: 'quiz-u1' },
-    }));
+      input: { unit: { number: 1, id: 'u1', title: 'Python 补漏', materials: [{ url: 'https://docs.python.org/3/tutorial/' }] }, unitPage: 'AI/01 Python/01 Python.md', deliverable: 'quiz' },
+    });
+    expect(params.task).toContain('第 1 单元');
 
-    broadcast('progress', { 'quiz-u1': { status: 'running', startedAt: Date.now() } });
+    broadcast('progress', { ...(data.progress as object), 'quiz-u1': { status: 'running', startedAt: Date.now() } });
     expect(screen.getByText(/助手在出题/)).toBeInTheDocument();
-
-    broadcast('progress', { 'quiz-u1': { status: 'done', result: { questions: [{ id: 'q1', q: '列表和元组有什么区别？' }] } } });
-    const submit = screen.getByRole('button', { name: '交给助手批改' });
-    expect(submit).toBeDisabled();
-    // 题目出来后只留「交给助手批改」
-    expect(screen.queryByRole('button', { name: '去测试' })).toBeNull();
-    fireEvent.change(screen.getByLabelText(/列表和元组有什么区别/), { target: { value: '列表可变' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '交给助手批改' })); });
-    const gradeCall = call.mock.calls.find(([action, params]) => action === 'assistant.run' && params.writeTo.key === 'grade-u1');
-    expect(gradeCall?.[1].input.answers).toEqual([{ id: 'q1', question: '列表和元组有什么区别？', answer: '列表可变' }]);
-
-    // 批改中：主按钮禁用并显示「批改中」
-    broadcast('progress', { ...(data.progress as object), 'grade-u1': { status: 'running', startedAt: Date.now() } });
-    expect(screen.getByRole('button', { name: '批改中' })).toBeDisabled();
+    broadcast('progress', { ...(data.progress as object), 'quiz-u1': { status: 'failed', error: '没交回结果' } });
+    expect(screen.getByText('没交回结果')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新出题' })).toBeInTheDocument();
   });
 
-  it('交付：通过后出「通过了」块和批改日期，学习目标标上「做到了」', async () => {
-    data.progress = { 'grade-u1': { status: 'done', finishedAt: new Date(2026, 11, 18).getTime(), result: { verdict: 'pass', summary: '答得清楚' } } };
+  const quiz = {
+    questions: [
+      { id: 'q1', type: 'choice', q: '哪个可变？', options: ['元组', '列表'], answer: 1, explain: '列表可以改', source: '官方教程 5.1' },
+      { id: 'q2', type: 'choice', q: '哪个是不可变序列？', options: ['元组', '字典', '集合'], answer: 0, explain: '元组建好不能改' },
+    ],
+  };
+
+  it('交付：全是选择题，交卷本地判；错了看解析，「重做 1 题」锁住答对的、清掉答错的', async () => {
+    data.progress = { 'choice-u1': { kind: 'quiz' }, 'quiz-u1': { status: 'done', result: quiz } };
+    render(<kit.UnitDeliverable unit="u1" />);
+    await waitFor(() => expect(screen.getByText('哪个可变？')).toBeInTheDocument());
+    const submit = screen.getByRole('button', { name: '交卷' });
+    expect(submit).toBeDisabled();
+    expect(screen.getByText('还有 2 题没答')).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: '哪个可变？' })).getByRole('radio', { name: /列表/ }));
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: '哪个是不可变序列？' })).getByRole('radio', { name: /集合/ }));
+    expect(screen.getByRole('radio', { name: /集合/ })).toHaveAttribute('aria-checked', 'true');
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '交卷' })); });
+
+    let progress = data.progress as Record<string, Record<string, unknown>>;
+    expect(progress['answers-u1']).toEqual({ q1: 1, q2: 2 });
+    expect(progress['grade-u1']).toMatchObject({ status: 'done', by: 'local', result: { verdict: 'revise', comments: [{ ref: 'q2', text: '应选 A' }] } });
+    expect(call).not.toHaveBeenCalledWith('assistant.chat', expect.anything());
+    await waitFor(() => expect(screen.getByText('需要修改')).toBeInTheDocument());
+    expect(screen.getByText('选择题答对 1 / 2 道，看看下面的解析再重做答错的。')).toBeInTheDocument();
+    expect(screen.getByText('正确答案 A · 你的选择 C')).toBeInTheDocument();
+    expect(screen.getByText('元组建好不能改')).toBeInTheDocument();
+    expect(screen.getByText('出处：官方教程 5.1')).toBeInTheDocument();
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '重做 1 题' })); });
+    progress = data.progress as Record<string, Record<string, unknown>>;
+    expect(progress['answers-u1']).toEqual({ q1: 1 });
+    expect(progress['locked-u1']).toEqual(['q1']);
+    expect(progress['grade-u1']).toBeNull();
+    await waitFor(() => expect(screen.getByText('上次答对了')).toBeInTheDocument());
+    expect(screen.getByText('还有 1 题没答')).toBeInTheDocument();
+  });
+
+  it('交付：有简答题，交卷后打开助手对话批改，附带题目、回答和选择题对错，结论绑定 grade-<单元>', async () => {
+    data.progress = {
+      'choice-u1': { kind: 'quiz' },
+      'quiz-u1': { status: 'done', result: { questions: [quiz.questions[0], { id: 'q3', type: 'short', q: '列表和元组怎么选？' }] } },
+    };
+    render(<kit.UnitDeliverable unit="u1" />);
+    await waitFor(() => expect(screen.getByText('哪个可变？')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('radio', { name: /元组/ }));
+    fireEvent.change(screen.getByLabelText('列表和元组怎么选？'), { target: { value: '要改用列表' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '交卷' })); });
+    const [, params] = call.mock.calls.find(([action]) => action === 'assistant.chat')!;
+    expect(params).toMatchObject({
+      skill: 'unit-assessment',
+      text: '批改第 1 单元',
+      bind: { data: 'progress', key: 'grade-u1', kind: 'grade' },
+      context: { label: '第 1 单元的题目和回答' },
+    });
+    expect(params.context.data.questions).toEqual([
+      expect.objectContaining({ id: 'q1', yourAnswer: 0, correct: false }),
+      expect.objectContaining({ id: 'q3', yourAnswer: '要改用列表' }),
+    ]);
+    expect((data.progress as Record<string, unknown>)['grade-u1']).toBeUndefined();
+
+    // 批改中：可以回到那段对话
+    broadcast('progress', { ...(data.progress as object), 'grade-u1': { status: 'running', startedAt: 1, session: '/s/grade.jsonl' } });
+    expect(screen.getByText('助手在对话里批改，结论会回到这里。')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '打开对话' })); });
+    expect(call).toHaveBeenCalledWith('assistant.open', { session: '/s/grade.jsonl' });
+  });
+
+  it('交付：通过后只留结果卡和批改日期，学习目标标上「做到了」', async () => {
+    data.progress = { 'choice-u1': { kind: 'quiz' }, 'grade-u1': { status: 'done', by: 'local', finishedAt: new Date(2026, 11, 18).getTime(), result: { verdict: 'pass', summary: '答得清楚', comments: [] } } };
     render(<><kit.UnitDeliverable unit="u1" /><kit.UnitGoals unit="u1" /></>);
     await waitFor(() => expect(screen.getByText('通过了，这个单元算完成')).toBeInTheDocument());
     expect(screen.getByText('答得清楚')).toBeInTheDocument();
-    expect(screen.getByText('12 月 18 日 · 助手批改')).toBeInTheDocument();
+    expect(screen.getByText('12 月 18 日 · 交卷自动判')).toBeInTheDocument();
     expect(screen.getByText('做到了')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '交给助手批改' })).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 
-  it('交付：需要修改时「我有不同意见」直接标完成，标了能撤销', async () => {
-    data.progress = { 'grade-u1': { status: 'done', result: { verdict: 'revise', summary: '还差一点', comments: ['补上元组'] } } };
+  it('交付：需要修改时「和助手讨论」回到批改那段对话，「我确认已经掌握」标完成，标了能撤销；老数据的字符串意见照读', async () => {
+    data.progress = {
+      'choice-u1': { kind: 'quiz' },
+      'quiz-u1': { status: 'done', result: { questions: [{ id: 'q1', q: '列表和元组有什么区别？' }] } },
+      'answers-u1': { q1: '列表可变' },
+      'grade-u1': { status: 'done', session: '/s/g.jsonl', result: { verdict: 'revise', summary: '还差一点', comments: ['补上元组'] } },
+    };
     render(<kit.UnitDeliverable unit="u1" />);
     await waitFor(() => expect(screen.getByText('补上元组')).toBeInTheDocument());
-    expect(screen.getByText('需要修改')).toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '我有不同意见' })); });
+    expect(screen.getByText('列表可变')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '和助手讨论' })); });
+    expect(call).toHaveBeenCalledWith('assistant.open', { session: '/s/g.jsonl' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '我确认已经掌握' })); });
     expect((data.progress as Record<string, unknown>)['manual-u1']).toBeTruthy();
     expect(screen.getByText('你自己标了完成。')).toBeInTheDocument();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '撤销' })); });
-    expect((data.progress as Record<string, unknown>)['manual-u1']).toBeUndefined();
+    expect((data.progress as Record<string, unknown>)['manual-u1']).toBeNull();
+    await waitFor(() => expect(screen.getByText('补上元组')).toBeInTheDocument());
+  });
+
+  const prompts = { prompts: [{ id: 'p1', q: '用自己的话讲讲列表推导式', hint: '写法、什么时候用' }, { id: 'p2', q: '对比元组和列表' }] };
+
+  it('交付：笔记题出好后「开始写笔记」在单元文件夹建作答页、记进度、在右边打开；写完交给助手批改', async () => {
+    data.progress = { 'choice-u1': { kind: 'notes' }, 'quiz-u1': { status: 'done', result: prompts } };
+    render(<kit.UnitDeliverable unit="u1" />);
+    await waitFor(() => expect(screen.getByText('用自己的话讲讲列表推导式')).toBeInTheDocument());
+    expect(screen.getByText('写法、什么时候用')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '开始写笔记' })); });
+    const [, created] = call.mock.calls.find(([action]) => action === 'files.createPage')!;
+    expect(created.path).toBe('01 Python/01 Python 笔记.md');
+    expect(created.unique).toBe(true);
+    expect(created.markdown).toContain('<DeliverableSheet unit="u1" />');
+    expect(created.markdown).toContain('## 1. 用自己的话讲讲列表推导式\n\n> 写法、什么时候用');
+    expect(created.markdown).toContain('## 2. 对比元组和列表');
+    expect((data.progress as Record<string, { page?: string }>)['sheet-u1']?.page).toBe('01 Python/01 Python 笔记.md');
+    expect(call).toHaveBeenCalledWith('page.open', { path: '01 Python/01 Python 笔记.md', beside: true });
+
+    await waitFor(() => expect(screen.getByRole('button', { name: '打开作答页' })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '交给助手批改' })); });
+    const [, params] = call.mock.calls.find(([action]) => action === 'assistant.chat')!;
+    expect(params.context.label).toBe('第 1 单元的笔记题和作答页');
+    expect(params.context.data).toMatchObject({ sheetPage: 'AI/01 Python/01 Python 笔记.md', prompts: prompts.prompts });
+    expect(params.bind).toEqual({ data: 'progress', key: 'grade-u1', kind: 'grade' });
+  });
+
+  it('作答页页顶：认出是哪个单元的作答页，和单元页同步显示批改意见，「改完再交」「回到单元页」', async () => {
+    data.progress = {
+      'page-u2': { page: '02 NumPy/02 NumPy.md' },
+      'choice-u2': { kind: 'notes' },
+      'quiz-u2': { status: 'done', result: prompts },
+      'sheet-u2': { page: '02 NumPy/02 NumPy 笔记.md' },
+    };
+    vi.stubGlobal('readingModule', { call, getContext: () => ({ page: 'AI/02 NumPy/02 NumPy 笔记.md', topic: 'AI', id: 'sheet-u2' }) });
+    render(<kit.DeliverableSheet />);
+    await waitFor(() => expect(screen.getByText('第 2 单元 · 笔记作答')).toBeInTheDocument());
+    expect(screen.getByText(/每题在下面的标题下写/)).toBeInTheDocument();
+
+    broadcast('progress', { ...(data.progress as object), 'grade-u2': { status: 'done', result: { verdict: 'revise', summary: '第二题再展开', comments: [{ ref: 'p2', text: '补上性能差别' }, { text: '整体清楚' }] } } });
+    expect(screen.getByText('第 2 题')).toBeInTheDocument();
+    expect(screen.getByText('补上性能差别')).toBeInTheDocument();
+    expect(screen.getByText('整体清楚')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '改完再交' })); });
+    expect(call).toHaveBeenCalledWith('assistant.chat', expect.objectContaining({ text: '批改第 2 单元', bind: { data: 'progress', key: 'grade-u2', kind: 'grade' } }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '回到单元页' })); });
+    expect(call).toHaveBeenCalledWith('page.open', { path: '02 NumPy/02 NumPy.md' });
+  });
+
+  it('作答页组件放在别的页面：灰字说明', async () => {
+    render(<kit.DeliverableSheet />);
+    await waitFor(() => expect(screen.getByText('这一页不是学习计划里某个单元的作答页')).toBeInTheDocument());
+  });
+
+  it('老数据：计划里写了交付方式就跳过二选一（作业当笔记）', async () => {
+    (data.plan as { units: Array<Record<string, unknown>> }).units[0].deliverable = { kind: 'homework' };
+    render(<kit.UnitDeliverable unit="u1" />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '出笔记题' })).toBeInTheDocument());
+    expect(screen.getByText('笔记')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '出笔记题' })); });
+    expect(call).toHaveBeenCalledWith('assistant.run', expect.objectContaining({ result: 'notes-prompts' }));
   });
 });
 
@@ -233,11 +366,10 @@ describe('@/components/plan · 计划文件夹', () => {
     at('AI/计划/Rust 入门/01 所有权/01 所有权.md');
     render(<><kit.UnitGoals /><kit.UnitDeliverable /></>);
     await waitFor(() => expect(screen.getByText('所有权的目标')).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去测试' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '出自测题' })); });
     const [, params] = call.mock.calls.find(([action]) => action === 'assistant.run')!;
     expect(params.writeTo).toEqual({ data: 'progress-rust', key: 'quiz-u1' });
-    expect(params.input.page).toBe('计划/Rust 入门/01 所有权/01 所有权.md');
-    expect(params.task).toContain('「计划/Rust 入门/01 所有权/01 所有权.md」（相对主题目录）');
+    expect(params.input.unitPage).toBe('AI/计划/Rust 入门/01 所有权/01 所有权.md');
   });
 
   it('同一主题两份计划互不干扰：各读各的进度，一份的广播不影响另一份', async () => {
@@ -256,13 +388,13 @@ describe('@/components/plan · 计划文件夹', () => {
     expect(screen.getByText('已完成 1 / 1 个单元')).toBeInTheDocument();
   });
 
-  it('单元交付没写 page：给助手的路径是当前页相对主题的路径', async () => {
+  it('老数据单元没记单元页：给助手的单元页是模块所在的这一页', async () => {
     at('AI/Agent Infra 学习/02 调度/02 调度.md');
     render(<kit.UnitDeliverable unit="u2" />);
-    await waitFor(() => expect(screen.getByRole('button', { name: '去测试' })).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '去测试' })); });
+    await waitFor(() => expect(screen.getByRole('button', { name: '出自测题' })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '出自测题' })); });
     const [, params] = call.mock.calls.find(([action]) => action === 'assistant.run')!;
-    expect(params.input.page).toBe('Agent Infra 学习/02 调度/02 调度.md');
+    expect(params.input.unitPage).toBe('AI/Agent Infra 学习/02 调度/02 调度.md');
     expect(params.writeTo.data).toBe('progress-agent-infra');
   });
 

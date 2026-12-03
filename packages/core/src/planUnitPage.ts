@@ -34,6 +34,8 @@ const WORDS = {
     end: '。',
     none: '计划里没有列材料。找到合适的资料可以导入这个单元，或者跟助手说一声。',
     hours: (n: number) => `预计 ${n} 小时。`,
+    sheet: '作答',
+    sheetSuffix: '笔记',
   },
   en: {
     goals: 'Learning goals',
@@ -44,6 +46,8 @@ const WORDS = {
     end: '.',
     none: 'The plan lists no materials. Import anything useful into this unit, or ask the assistant.',
     hours: (n: number) => `About ${n} hours.`,
+    sheet: 'Answer sheet',
+    sheetSuffix: 'Notes',
   },
 } as const;
 
@@ -96,6 +100,37 @@ export function buildUnitPageMarkdown(unit: UnitPageInput, lang: Lang = 'zh'): s
     `## ${w.deliverable}`,
     moduleBlock(w.deliverable, moduleId('deliverable', unit.id), ['files', 'data', 'assistant'], 'UnitDeliverable', unit.id),
   ];
+  return `${parts.join('\n\n')}\n`;
+}
+
+// ── 作答页（写笔记的交付，学习计划改版批 5） ─────────────────────────────
+
+export interface SheetPrompt {
+  id: string;
+  q: string;
+  hint?: string;
+}
+
+/** 作答页的名字：单元页名 + 「笔记」（「03 Context Engineering 笔记」）；unitPage 是单元页的名字（不带 .md） */
+export function sheetPageName(unitPage: string, lang: Lang = 'zh'): string {
+  return `${unitPage.replace(/\.md$/i, '')} ${WORDS[lang].sheetSuffix}`;
+}
+
+/** 题目里的换行压成空格（二级标题只能一行） */
+const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
+
+/**
+ * 作答页正文：页顶作答页组件（状态、交给助手批改、批改意见），每题一个「## n. 题目」+ 引用块写作提示，
+ * 题下留空让用户写。题号从 1 数，和批改意见里的「第 n 题」对得上。
+ */
+export function buildSheetMarkdown(unitId: string, prompts: readonly SheetPrompt[], lang: Lang = 'zh'): string {
+  const w = WORDS[lang];
+  const parts = [moduleBlock(w.sheet, moduleId('sheet', unitId), ['data', 'assistant'], 'DeliverableSheet', unitId)];
+  prompts.forEach((p, i) => {
+    parts.push(`## ${i + 1}. ${oneLine(p.q)}`);
+    const hint = p.hint ? oneLine(p.hint) : '';
+    if (hint) parts.push(`> ${hint}`);
+  });
   return `${parts.join('\n\n')}\n`;
 }
 

@@ -97,7 +97,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   /** 页面只读：写动作拒绝 */
   readOnly?: boolean;
   /** 动作 page.open：与正文里点链接同一条路 */
-  onOpenPage?: (rel: string) => void;
+  onOpenPage?: (rel: string, opts?: { beside?: boolean }) => void;
 }) {
   const { t } = useTranslation('editor');
   const frame = useRef<HTMLIFrameElement>(null);
@@ -169,7 +169,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
         const now = current.current;
         const ctx: ModuleCallContext = {
           root: now.root, page: now.page, topic: now.topic, id: now.moduleId, title: now.title,
-          permissions: now.permissions, format: now.format, code: now.code, readOnly: now.readOnly, openPage: rel => current.current.onOpenPage(rel),
+          permissions: now.permissions, format: now.format, code: now.code, readOnly: now.readOnly, openPage: (rel, opts) => current.current.onOpenPage(rel, opts),
         };
         const action = message.action;
         const params = message.params as { name?: unknown } | null;

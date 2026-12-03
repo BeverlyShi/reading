@@ -136,8 +136,11 @@ describe('page.open', () => {
     const openPage = vi.fn();
     const call = createModuleCaller({ ask });
     await call(ctx({ permissions: [], openPage }), 'page.open', { path: '笔记/读后感' });
-    expect(openPage).toHaveBeenCalledWith('AI/笔记/读后感.md');
+    expect(openPage).toHaveBeenCalledWith('AI/笔记/读后感.md', undefined);
     expect(ask).not.toHaveBeenCalled();
+    // beside：开在旁边一栏（作答页）
+    await call(ctx({ permissions: [], openPage }), 'page.open', { path: '笔记/读后感', beside: true });
+    expect(openPage).toHaveBeenLastCalledWith('AI/笔记/读后感.md', { beside: true });
   });
 
   it('越界、上跳、绝对路径、隐藏项、不存在的页都拒绝', async () => {

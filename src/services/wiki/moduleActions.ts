@@ -50,7 +50,7 @@ export interface ModuleCallContext {
   /** 页面只读：写动作一律拒绝 */
   readOnly: boolean;
   /** 打开一页（与正文里点链接同一条路） */
-  openPage: (rel: string) => void;
+  openPage: (rel: string, opts?: { beside?: boolean }) => void;
 }
 
 export type ModuleActionParams = Record<string, unknown>;
@@ -185,7 +185,8 @@ export const MODULE_ACTIONS: readonly ModuleAction[] = [
       const rel = typeof params.path === 'string' ? topicPageRel(ctx.topic, params.path) : null;
       if (!rel) return fail('badPath');
       if (!useWikiIndexStore.getState().index.byRel.has(rel)) return fail('pageNotFound', { path: text(params.path) });
-      ctx.openPage(rel);
+      // beside：在另一栏打开（单元页留在原地，作答页开在右边）；窗口太窄放不下两栏就开新标签
+      ctx.openPage(rel, params.beside === true ? { beside: true } : undefined);
       return null;
     },
   },

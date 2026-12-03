@@ -433,7 +433,7 @@ export default function NewUnitPage() {
    - @/lib/utils：cn() 合并类名
    - @/lib/module-state：useModuleState，见 SKILL.md
    - @/lib/reading-app：callApp、useModuleContext、useTopicData（调 app 动作与主题共享数据，要在围栏里声明 permissions）
-   - @/components/plan：学习 / 研究计划组件 PlanOverview、PlanUnits、PlanCalendar、UnitGoals、UnitDeliverable，读本主题的 plan / progress 数据；用法见「学习计划制定」技能，平时不用
+   - @/components/plan：学习 / 研究计划组件 PlanOverview、PlanUnits、PlanCalendar、UnitGoals、UnitDeliverable、DeliverableSheet（笔记作答页页顶，app 建页时自己放），读本主题的 plan / progress 数据；用法见「学习计划制定」技能，平时不用
    - @/components/ui/editable-text：EditableText，见 SKILL.md
    - recharts：图表，BarChart、LineChart、AreaChart、PieChart、RadarChart、RadialBarChart、ScatterChart、ComposedChart 及 Bar、Line、Area、Pie、Radar、XAxis、YAxis、CartesianGrid、PolarGrid、PolarAngleAxis、Cell 等
    - @/components/ui/chart：ChartContainer、ChartTooltip、ChartTooltipContent、ChartLegend、ChartLegendContent，类型 ChartConfig
