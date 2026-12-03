@@ -3,7 +3,7 @@
  *
  * 一份资料一页，落在 `excerpts/<资料标题>.md`，页头写 `book_id`（就是接缝）。
  * 一条摘录 = 原文（选区跨几段就写几段，每段各带自己的块 id，跨页引用要指得到每一段）
- * + 可选的「译：…」段，条目之间空一行，一律追加在文件末尾。格式是纯 markdown，编辑器往返、
+ * + 可选的「译：…」段 + 可选的「笔记：…」段（阅读页高亮，见 highlights.ts），条目之间空一行，一律追加在文件末尾。格式是纯 markdown，编辑器往返、
  * 只读渲染都不必特殊照顾。
  *
  * 段尾角标写成指向这份资料的书链接（`[[book:<id>?pos=<位置>]]`，不带别名——带别名的书链接
@@ -25,6 +25,7 @@ import { buildBookTopicIndex } from './topicBookIndex';
 import { EXCERPT_FILE_SUFFIX, excerptRelForSource, INBOX_DIR, topicDirOf } from './wikiLayout';
 import { isWikiLayoutV2 } from './wikiLayoutFlag';
 import { createExcerptPage, excerptPageContent } from '@/services/topics/pageFiles';
+import { citationColor, normalizeNote, NOTE_PREFIX, type HighlightColor } from './highlights';
 import type { WikiIndex } from './wikiIndex';
 
 export interface ExcerptEntry {
@@ -35,6 +36,10 @@ export interface ExcerptEntry {
   bookId: string;
   /** 阅读器的 cfiRange 原样；空 = 这一条没有位置（转写稿） */
   position?: string;
+  /** 高亮颜色（见 highlights.ts）；不给 = 默认黄 */
+  color?: HighlightColor;
+  /** 随手写的笔记，接在条目后面一段「笔记：」 */
+  note?: string;
 }
 
 /** 一段之内的换行压成空格，并去掉行尾可能被误认成块 id 的 ` ^xxx` */
@@ -59,15 +64,17 @@ export function splitExcerptParagraphs(text: string, position?: string): string[
  * 一条摘录的 markdown 片段（不带前后空行，拼接由 appendExcerpt 负责）。
  * `blockIds` 与原文段一一对应，不够时就地补——段落没有块 id 会被跨页引用漏掉。
  */
-export function formatExcerptEntry({ text, translation, bookId, position }: ExcerptEntry, blockIds: string[]): string {
+export function formatExcerptEntry({ text, translation, bookId, position, color, note }: ExcerptEntry, blockIds: string[]): string {
   const paragraphs = splitExcerptParagraphs(text, position);
   const lines = (paragraphs.length ? paragraphs : ['']).map((paragraph, i, all) => {
-    const citation = i === all.length - 1 ? bookCitationRaw(bookId, position) : '';
+    const citation = i === all.length - 1 ? bookCitationRaw(bookId, position, { color: citationColor(color) }) : '';
     return [paragraph, citation, `^${blockIds[i] ?? newBlockId()}`].filter(Boolean).join(' ');
   });
   const translated = translation?.trim();
   // i18n-exception: 写进摘录页正文的固定前缀（落盘数据）
   if (translated) lines.push(`译：${flattenText(translated)}`);
+  const noted = note ? normalizeNote(note) : '';
+  if (noted) lines.push(`${NOTE_PREFIX}${noted}`);
   return lines.join('\n\n');
 }
 
@@ -107,14 +114,18 @@ async function createFolderExcerptPage(root: string, index: WikiIndex, bookId: s
 
 /**
  * 追加一条摘录：索引里找这份资料的摘录页（没有就现建一页）→ 读全文 → 末尾追加 → 写盘 → 记归属。
- * 返回落到哪一页、每一段的块 id（`blockId` 是最后一段那个，EPUB 拿它当高亮 id，当页立刻有线）。
+ * 返回落到哪一页、每一段的块 id（`blockId` 是最后一段那个，阅读页拿它当高亮 id）。
+ * `blockId` 给了就用它当最后一段的块 id：阅读页先把高亮画上、再在后台写盘，id 得事先定好。
  */
-export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bookTitle, takenTitles, ...entry }: {
+export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bookTitle, takenTitles, blockId, ...entry }: {
   bookId: string;
   bookTitle: string;
   text: string;
   translation?: string;
   position?: string;
+  color?: HighlightColor;
+  note?: string;
+  blockId?: string;
   takenTitles: Iterable<string>;
 }): Promise<{ rel: string; blockId: string; blockIds: string[] }> {
   const existing = (index.bookIdToExcerpts.get(bookId) ?? []).find(rel => index.byRel.has(rel));
@@ -123,6 +134,7 @@ export async function appendExcerpt(root: string, index: WikiIndex, { bookId, bo
     : await createExcerptPage(root, { bookId, bookTitle, takenTitles }));
   const paragraphs = splitExcerptParagraphs(entry.text, entry.position);
   const blockIds = (paragraphs.length ? paragraphs : ['']).map(() => newBlockId());
+  if (blockId) blockIds[blockIds.length - 1] = blockId;
   const current = await readFile(root, rel);
   // 追加前确保文件以空行结束：不然新条目会粘到上一段上，变成同一个块
   const head = current.replace(/\s*$/, '');

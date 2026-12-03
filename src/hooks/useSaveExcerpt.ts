@@ -13,6 +13,7 @@ import { useCallback } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { appendExcerpt } from '@/services/wiki/excerpts';
+import type { HighlightColor } from '@/services/wiki/highlights';
 import { treeFileTitles } from '@/services/topics/pageFiles';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -26,11 +27,17 @@ export interface SaveExcerptInput {
   translation?: string;
   /** 阅读器的 cfiRange 原样；空 = 这一条不带位置（转写稿） */
   position?: string;
+  /** 阅读页高亮的颜色与笔记（见 services/wiki/highlights） */
+  color?: HighlightColor;
+  note?: string;
+  /** 事先定好的块 id（最后一段）：阅读页的高亮先画后存，id 要一开始就有 */
+  blockId?: string;
 }
 
 export function useSaveExcerpt() {
   const { t } = useTranslation('reader');
-  return useCallback(async (input: SaveExcerptInput): Promise<{ rel: string; blockId: string } | null> => {
+  /** `quiet`：不弹「已加入摘录」——高亮当场就画在正文上，不用再说一遍 */
+  return useCallback(async (input: SaveExcerptInput, opts?: { quiet?: boolean }): Promise<{ rel: string; blockId: string } | null> => {
     const root = useWikiStore.getState().root;
     if (!root) {
       toast.error(t('excerpt.noWikiRoot'));
@@ -48,7 +55,7 @@ export function useSaveExcerpt() {
       useWikiStore.getState().noteExternalWrite(saved.rel);
       await useWikiStore.getState().refreshTree();
       await useWikiIndexStore.getState().refresh();
-      toast(t('excerpt.saved'));
+      if (!opts?.quiet) toast(t('excerpt.saved'));
       return saved;
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : t('excerpt.failed'));

@@ -92,6 +92,8 @@
   },
   "actionBar": {
     "cite": "Cite",
+    "highlight": "Highlight",
+    "note": "Note",
     "translate": "Translate",
     "excerpt": "Excerpt",
     "copy": "Copy",
@@ -188,5 +190,32 @@
     "intro": "Description",
     "introMore": "Show all",
     "introLess": "Show less"
+  },
+  "highlight": {
+    "menu": "Highlight",
+    "colors": {
+      "yellow": "Yellow",
+      "green": "Green",
+      "blue": "Blue",
+      "pink": "Pink",
+      "purple": "Purple"
+    },
+    "note": "Note",
+    "editNote": "Edit note",
+    "delete": "Delete",
+    "deleteNote": "Delete note",
+    "cancel": "Cancel",
+    "save": "Save",
+    "notePlaceholder": "Write down your thoughts…",
+    "panelTitle": "Notes",
+    "close": "Close",
+    "filterAll": "All",
+    "filterNotes": "With notes",
+    "empty": "No highlights yet. Select text and choose Highlight or Note to add one.",
+    "emptyNotes": "No notes yet.",
+    "storedIn": "Also saved on this source's excerpts page",
+    "openNote": "View note",
+    "gone": "This excerpt is no longer on the excerpts page; refreshed from it",
+    "failed": "Couldn't save. Try again."
   }
 }

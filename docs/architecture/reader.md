@@ -49,9 +49,26 @@
 | `src/hooks/useNonEpubProgress.ts` | 非 EPUB 进度：`page:N` / `para:N` 格式，2s 防抖落库 |
 | `src/hooks/useChapterReadTimer.ts` | 章节阅读计时（30s 阈值、后台排除、5min 空闲超时） |
 | `src/components/PdfReader/` `ArticleReader/` `PlainTextReader.tsx` | PDF（pdfjs）/ 网页文章 / 纯文本渲染器 |
-| `src/components/SelectionActionBar/` | 选区操作条（目录）：翻译 / 灵感 / 收藏三入口 |
+| `src/components/SelectionActionBar/` | 选区操作条：引用 / 高亮 / 笔记 / 翻译 / 摘录 / 复制 / AI 伴读（按阅读器给哪些回调出哪些格） |
+| `src/pages/ReaderPage/hooks/useReaderHighlights.ts` `components/highlights/` | 阅读页的高亮与笔记：交互状态、浮条、笔记卡片、笔记浮层（见「高亮与笔记」） |
 | `src/components/TranslationBubble.tsx` | 翻译气泡：word/sentence/paragraph 三形态自适应 |
 | `src/components/TocPanel.tsx` | 目录浮层（仅 EPUB，文档头的目录图标开） |
+
+## 高亮与笔记（2026-12）
+
+文章与 EPUB 上能高亮、写笔记；PDF / 纯文本 / 不在库里的书（transient）画不了，操作条照旧给「摘录」。
+
+- **数据就是摘录页**：一处高亮 = 这份资料摘录页里一条带位置的摘录（`services/wiki/highlights.ts` 读写）。
+  颜色写在出处链接上（`[[book:<id>?pos=…&color=green]]`，默认黄不写），笔记是条目后的 `笔记：` 块，id = 条目最后一段的块 id。
+  没有新表，旧的带位置摘录打开就是黄色高亮；用户在摘录页手改，索引一更新阅读页就重读（`useBookHighlights`）。
+- **交互**：操作条「高亮」用上次的颜色（本机 `reader.highlightColor`）直接涂上并写进摘录页；「笔记」先涂上再开笔记卡片，
+  卡片上取消就连这次的高亮一起撤掉。点已有高亮出浮条（换色 / 笔记 / 复制 / 删除）。同一时间只开一张卡（`useReaderHighlights` 管状态，
+  `components/highlights/` 是卡片、浮条、笔记浮层）。右上角「笔记 N」打开这本书全部高亮与笔记，按原文顺序，点一条跳回去。
+- **文章怎么画**：不往正文里插 `<mark>`（会打乱段落编号、KaTeX、复制带出处），把摘录原文按 `para:N` 起找、空白归一后落回 Range
+  （`ArticleReader/highlightAnchors.ts`），用 CSS Custom Highlight API 上色，注册名带实例 id（同屏可能挂几篇文章）。
+  写过笔记的多一道虚下划线，页边出同色小方块（`NoteMarkers`）。jsdom 没有 `CSS.highlights`，测试只算 Range。
+- **EPUB 怎么画**：epubjs 批注层（`useEpub.addHighlight(cfi, id, { fill, underline, onClick })`），SVG 属性读不到 CSS 变量，
+  颜色由 `lib/highlightStyles.resolveHighlightColor` 先解析好；颜色或笔记变了就拿掉重画那一处。
 
 ## YouTube 来源文章播放
 
@@ -83,7 +100,7 @@
 
 ## 关键数据流
 
-- **选区 → 翻译（两步触发，非一步）**：`mouseup` 快照 SelectionParams → 显示 **SelectionActionBar** → 用户点「翻译」→ DeepSeek API → 显示 **TranslationBubble** → 收藏则写 `translations` 表 + `addHighlight(cfiRange)`。打开书时高亮初始化走 `translationStore.loadBookTranslations(bookId)`（按书查询，不做全表 IO）。
+- **选区 → 翻译（两步触发，非一步）**：`mouseup` 快照 SelectionParams → 显示 **SelectionActionBar** → 用户点「翻译」→ DeepSeek API → 显示 **TranslationBubble** → 「存为摘录」写进摘录页（带位置的就成了一处高亮，由 `useReaderHighlights` 读回来画）。老 `translations` 表只读：打开书时 `translationStore.loadBookTranslations(bookId)` 按书查询画旧高亮。
 - **进度**：EPUB 用 CFI；非 EPUB 用 `page:N`/`para:N`；≥95% 自动记为 100%（完成态）。
 - **阅读栏三态（阅读栏改版，2026-08-22）**：独立整屏阅读路由已退役，ReaderPage / TranscriptReaderPage 只在 CanvasWorkspacePage 的阅读栏里渲染（`embedded` 开关随之删除，尺寸一律 `h-full`）。三态由 `ResearchSidebar` 承载：
   - **docked**：贴在内容库侧栏右边的一条，真实挤窄画布（默认；宽度持久化 `ws_reader_width_topic` / `ws_reader_width_book`）

@@ -9,13 +9,14 @@
  */
 
 import type { ReactNode } from 'react';
-import { List, Maximize2, SlidersHorizontal } from '@/components/ui/icons';
+import { List, Maximize2, MessageSquare, SlidersHorizontal } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 
+const TOOL_TEXT = 'text-muted-foreground hover:text-foreground';
 /** 右侧纯图标按钮 */
-const ICON_BTN = 'size-7 text-muted-foreground hover:text-foreground';
+const ICON_BTN = `size-7 ${TOOL_TEXT}`;
 
 /** 文档头外壳：一行、钉在阅读区顶上；左边元信息与归属动作，右边纯图标工具条 */
 export function DocHeadBar({ left, tools, className }: { left: ReactNode; tools: ReactNode; className?: string }) {
@@ -62,17 +63,20 @@ export function DocHeadFocusButton({ focused, onToggle }: { focused?: boolean; o
 /** 右侧纯图标按钮的样式（别处加图标时对齐用） */
 export const DOC_HEAD_ICON_BTN = ICON_BTN;
 
-/** 文章 / EPUB 正文右上角浮着的图标：目录（只有 EPUB 给）、阅读设置。不成一条横条，放在阅读区（relative）里 */
-export function ReaderCornerTools({ toc, onOpenSettings, extra }: {
+/** 文章 / EPUB 正文右上角浮着的图标：笔记、目录（只有 EPUB 给）、阅读设置。不成一条横条，放在阅读区（relative）里 */
+export function ReaderCornerTools({ notes, toc, onOpenSettings, extra }: {
   /** 排在最前面的额外控件（外刊一期的「收录 ⌄」，见 ReaderEmbedded.cornerTools） */
   extra?: ReactNode;
+  /** 笔记浮层开关：这本书还没有高亮就不出 */
+  notes?: { open: boolean; count: number; onToggle: () => void };
   /** 目录开关：只有 EPUB 给 */
   toc?: { open: boolean; onToggle: () => void };
   /** 打开阅读设置：没有设置面板的格式（PDF / 纯文本）不给 */
   onOpenSettings?: () => void;
 }) {
   const { t } = useTranslation('reader');
-  if (!toc && !onOpenSettings && !extra) return null;
+  const showNotes = !!notes && notes.count > 0;
+  if (!showNotes && !toc && !onOpenSettings && !extra) return null;
   return (
     <div
       role="toolbar"
@@ -81,6 +85,20 @@ export function ReaderCornerTools({ toc, onOpenSettings, extra }: {
       className="absolute top-2 right-5 z-10 flex items-center gap-0.5 rounded-md bg-background/90"
     >
       {extra && <div className="mr-1.5 flex items-center">{extra}</div>}
+      {showNotes && (
+        <Button
+          variant="ghost"
+          aria-label={t('highlight.panelTitle')}
+          title={t('highlight.panelTitle')}
+          aria-pressed={notes.open}
+          data-notes-trigger
+          className={cn('h-7 gap-1 px-1.5 text-xs tabular-nums', TOOL_TEXT, notes.open && 'bg-muted text-foreground')}
+          onClick={notes.onToggle}
+        >
+          <MessageSquare className="size-3" />
+          {notes.count}
+        </Button>
+      )}
       {toc && (
         <Button
           variant="ghost"

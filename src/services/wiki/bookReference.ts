@@ -24,9 +24,13 @@ export function bookPositionFromTarget(target: string): string | null {
  * 段尾那个回原文的书角标的磁盘写法：`[[book:<id>?pos=<位置>]]`（位置要编码，
  * cfiRange 里带 `:` 与 `/`）；没有位置就只写 `[[book:<id>]]`（转写稿）。
  * 摘录页（excerpts）与从阅读器复制过来的正文（refClipboard）用的是同一副写法。
+ * 摘录页里的高亮还会带 `&color=<颜色>`（默认黄色不写）。
  */
-export function bookCitationRaw(bookId: string, position?: string | null): string {
-  return position ? `[[book:${bookId}?pos=${encodeURIComponent(position)}]]` : `[[book:${bookId}]]`;
+export function bookCitationRaw(bookId: string, position?: string | null, opts?: { color?: string }): string {
+  if (!position) return `[[book:${bookId}]]`;
+  // 高亮颜色（见 services/wiki/highlights）跟在位置后面；默认色调用方不传
+  const color = opts?.color ? `&color=${opts.color}` : '';
+  return `[[book:${bookId}?pos=${encodeURIComponent(position)}${color}]]`;
 }
 
 /** 同一个角标的节点形状：与解析 `[[book:…]]` 得到的一致（见 markdownRoundtrip 的 WikiLink） */

@@ -5,6 +5,26 @@ export interface ReaderHandle {
   removeHighlight(): void;
   getProgress(): number;
   getCurrentPosition(): string;
+  /** 一处高亮此刻在哪（阅读区容器坐标）；不在当前视图里返回 null。只有能画高亮的阅读器（文章）实现 */
+  highlightAnchor?(id: string): HighlightAnchor | null;
+  /** 滚到这处高亮并闪一下；落不回正文返回 false */
+  revealHighlight?(id: string): boolean;
+  /** 视口坐标上压着的是哪一处高亮（没有返回 null） */
+  highlightAt?(x: number, y: number): string | null;
+}
+
+/**
+ * 高亮的弹层锚点（阅读区容器坐标）：x 水平中心、y 顶、yBottom 底，同 SelectionParams；
+ * left / right 是正文列的左右边——弹层不超出正文。
+ */
+export interface HighlightAnchor {
+  x: number;
+  y: number;
+  yBottom: number;
+  /** 最后一行的左端：笔记卡片从这里起 */
+  lastLineLeft: number;
+  left: number;
+  right: number;
 }
 
 export type PositionFormat =

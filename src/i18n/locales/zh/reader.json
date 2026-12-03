@@ -92,6 +92,8 @@
   },
   "actionBar": {
     "cite": "引用",
+    "highlight": "高亮",
+    "note": "笔记",
     "translate": "翻译",
     "excerpt": "摘录",
     "copy": "复制",
@@ -188,5 +190,32 @@
     "intro": "简介",
     "introMore": "展开全部",
     "introLess": "收起"
+  },
+  "highlight": {
+    "menu": "高亮",
+    "colors": {
+      "yellow": "黄",
+      "green": "绿",
+      "blue": "蓝",
+      "pink": "粉",
+      "purple": "紫"
+    },
+    "note": "笔记",
+    "editNote": "编辑笔记",
+    "delete": "删除",
+    "deleteNote": "删除笔记",
+    "cancel": "取消",
+    "save": "保存",
+    "notePlaceholder": "写下你的想法…",
+    "panelTitle": "笔记",
+    "close": "关闭",
+    "filterAll": "全部",
+    "filterNotes": "只看有笔记的",
+    "empty": "还没有高亮。选中文字点「高亮」或「笔记」就会出现在这里。",
+    "emptyNotes": "还没有写过笔记。",
+    "storedIn": "也存在这份资料的摘录页里",
+    "openNote": "查看笔记",
+    "gone": "摘录页里已经找不到这一条，已按摘录页刷新",
+    "failed": "没存上，再试一次"
   }
 }

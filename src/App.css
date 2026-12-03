@@ -26,6 +26,16 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-link: var(--link);
   --color-review: var(--review);
+  --color-hl-yellow: var(--hl-yellow);
+  --color-hl-green: var(--hl-green);
+  --color-hl-blue: var(--hl-blue);
+  --color-hl-pink: var(--hl-pink);
+  --color-hl-purple: var(--hl-purple);
+  --color-hl-yellow-line: var(--hl-yellow-line);
+  --color-hl-green-line: var(--hl-green-line);
+  --color-hl-blue-line: var(--hl-blue-line);
+  --color-hl-pink-line: var(--hl-pink-line);
+  --color-hl-purple-line: var(--hl-purple-line);
   --color-review-soft: var(--review-soft);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -111,6 +121,18 @@
   --review-strong: #D8E5FB;
   --review-line: #A9C2F2;
   --review-del: #66748F;
+  /* 2026-12-03 阅读页高亮五色（内容色，照苹果图书）：底色铺在原文上，-line 是同色的实线（摘句左边的竖线）。
+     颜色只是颜色，不带含义；界面骨架照旧中性灰 */
+  --hl-yellow: rgba(250, 204, 21, 0.32);
+  --hl-green: rgba(74, 222, 128, 0.3);
+  --hl-blue: rgba(96, 165, 250, 0.3);
+  --hl-pink: rgba(244, 114, 182, 0.26);
+  --hl-purple: rgba(167, 139, 250, 0.3);
+  --hl-yellow-line: #D4A90A;
+  --hl-green-line: #2FAE5E;
+  --hl-blue-line: #3B82F6;
+  --hl-pink-line: #E0559B;
+  --hl-purple-line: #8B6CF0;
   --secondary: oklch(0.97 0 0);
   --secondary-foreground: oklch(0.205 0 0);
   --muted: oklch(0.97 0 0);

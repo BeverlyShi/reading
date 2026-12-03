@@ -19,6 +19,9 @@ import { hasRemoteImages, localizeArticleImages } from '@/services/articleImageS
 import { hasMathDelimiters, renderMathIn } from '@/services/mathRender';
 import 'katex/dist/katex.min.css';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import type { Highlight } from '@/services/wiki/highlights';
+import { NoteMarkers } from './NoteMarkers';
+import { useArticleHighlights } from './useArticleHighlights';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -96,10 +99,18 @@ interface ArticleReaderProps {
    * 与正文同宽同缩进、跟着一起滚。段落定位会跳过这一块（见 data-article-header）。
    */
   header?: React.ReactNode;
+  /** 这篇文章的高亮（摘录页里带位置的条目）；不给就不画 */
+  highlights?: Highlight[];
+  /** 点了正文里的一处高亮（选区为空时的单击） */
+  onHighlightClick?: (id: string) => void;
+  /** 点了页边的笔记标记 */
+  onNoteMarkerClick?: (id: string) => void;
+  /** 正开着卡片的那处高亮：页边标记不再出悬停预览 */
+  activeHighlightId?: string | null;
 }
 
 export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
-  ({ book, title, meta, onProgress, onSelect, html: htmlOverride, header }, ref) => {
+  ({ book, title, meta, onProgress, onSelect, html: htmlOverride, header, highlights, onHighlightClick, onNoteMarkerClick, activeHighlightId }, ref) => {
     const { t } = useTranslation('reader');
     const scrollRef      = useRef<HTMLDivElement>(null);
     const articleRef     = useRef<HTMLDivElement>(null);
@@ -229,6 +240,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       return () => obs.disconnect();
     }, [html]);
 
+    // ── 高亮：排在段落编号之后，按 para:N 找起始段 ─────────────────────────────
+    const cardRef = useRef<HTMLDivElement>(null);
+    const marks = useArticleHighlights(articleRef, scrollRef, html, highlights);
+
     // ── Restore initial scroll position ───────────────────────────────────────
     const restoredRef = useRef(false);
     const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -253,10 +268,16 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     }, [currentPara, totalParas, onProgress]);
 
     // ── Text selection → SelectionActionBar ───────────────────────────────────
-    const handleMouseUp = useCallback(() => {
-      if (!onSelect) return;
+    const { hitTest } = marks;
+    const handleMouseUp = useCallback((event: React.MouseEvent) => {
       const sel = window.getSelection();
-      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
+      if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
+        // 没划字的单击：点中已有的高亮就交给阅读器开浮条（改颜色、笔记、删除）
+        const id = onHighlightClick ? hitTest(event.clientX, event.clientY) : null;
+        if (id) onHighlightClick?.(id);
+        return;
+      }
+      if (!onSelect) return;
       const selectedText = sel.toString().trim();
       if (!selectedText) return;
       const root = scrollRef.current;
@@ -272,7 +293,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         contextSentence: selectedText,
         ...coords,
       });
-    }, [onSelect, currentPara]);
+    }, [onSelect, currentPara, onHighlightClick, hitTest]);
 
     // ── 复制原文 → 剪贴板多带一份出处 ──────────────────────────────────────────
     // 收件箱条目是临时 Book（`feed:` 前缀，库里没有这一行），跳不回去，不接管复制
@@ -320,7 +341,10 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       },
       getProgress: () => Math.round((currentPara / totalParas) * 100),
       getCurrentPosition: () => formatParaPosition(currentPara),
-    }), [currentPara, totalParas]);
+      highlightAnchor: marks.anchorOf,
+      revealHighlight: marks.reveal,
+      highlightAt: marks.hitTest,
+    }), [currentPara, totalParas, marks.anchorOf, marks.reveal, marks.hitTest]);
 
     useEffect(() => () => {
       if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
@@ -358,7 +382,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
       // 页头在 <article> 外面，段落编号（para:N）只数 <article> 里的块，旧进度与书角标不受影响。
       <div ref={scrollRef} className={DOC_WRAP} onMouseUp={handleMouseUp}>
         <div className={DOC}>
-          <div className={DOC_CARD}>
+          <div ref={cardRef} className={`relative ${DOC_CARD}`}>
             {title && <h1 className={DOC_H1}>{title}</h1>}
             {meta && <div className={DOC_META}>{meta}</div>}
             {youtubeVideoId && <YouTubePlayer key={`${book.id}:${youtubeVideoId}`} videoId={youtubeVideoId} className="mb-6" />}
@@ -375,10 +399,21 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
             ) : (
               <article {...articleProps} dangerouslySetInnerHTML={bodyHtml} />
             )}
+            {highlights && onNoteMarkerClick && (
+              <NoteMarkers
+                highlights={highlights}
+                ranges={marks.rangesRef}
+                layoutVersion={marks.layoutVersion}
+                containerRef={cardRef}
+                suppressPreview={!!activeHighlightId}
+                onOpen={onNoteMarkerClick}
+              />
+            )}
           </div>
         </div>
 
         <style>{`
+          ${marks.css}
           article .article-jump-highlight {
             background-color: color-mix(in oklab, var(--warning) 28%, transparent) !important;
             border-radius: 4px;
