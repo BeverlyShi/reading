@@ -7,7 +7,7 @@
 import i18n from '@/i18n';
 import { invoke } from '@/platform';
 import { agentAvailable, getAgentModel } from '@/services/agentService';
-import type { AgentModelId, AgentTaskResult } from '@reading/core/agent';
+import type { AgentModelId, AgentTaskResult, AgentTaskSkill } from '@reading/core/agent';
 import type { ResultBinding } from '@reading/core/assessment';
 
 export interface AssistantTaskRequest {
@@ -23,6 +23,8 @@ export interface AssistantTaskRequest {
   model?: AgentModelId;
   /** 结果去处与格式（submit_result 的参数按 kind 约束）；不给按任意 JSON */
   bind?: ResultBinding;
+  /** 按哪个技能做：宿主把技能正文拼进任务说明 */
+  skill?: AgentTaskSkill;
 }
 
 const newTaskId = (): string => globalThis.crypto.randomUUID();
@@ -39,6 +41,7 @@ export async function runAssistantTask(request: AssistantTaskRequest): Promise<u
     model,
     lang: i18n.language?.startsWith('en') ? 'en' : 'zh',
     ...(request.bind ? { bind: request.bind } : {}),
+    ...(request.skill ? { skill: request.skill } : {}),
   });
   if (!result || typeof result !== 'object') throw new Error(i18n.t('editor:module.assistant.noResult'));
   if (!result.ok) throw new Error(result.error);

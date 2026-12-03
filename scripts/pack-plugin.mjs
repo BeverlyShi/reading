@@ -23,7 +23,7 @@ mkdirSync(stageDir, { recursive: true });
 cpSync(join(pluginDir, '.claude-plugin'), join(stageDir, '.claude-plugin'), { recursive: true });
 cpSync(join(pluginDir, '.mcp.json'), join(stageDir, '.mcp.json'));
 // 只在 app 里的助手能用的 skill（要写主题的 .data/*.json，Claude 桌面版没有文件工具）不进插件
-const APP_ONLY_SKILLS = new Set(['learning-plan']);
+const APP_ONLY_SKILLS = new Set(['learning-plan', 'unit-assessment']);
 cpSync(skillsDir, join(stageDir, 'skills'), {
   recursive: true,
   filter: src => !APP_ONLY_SKILLS.has(relative(skillsDir, src).split(sep)[0]),

@@ -1,7 +1,8 @@
 /**
  * moduleAssistantAction — 模块动作 assistant.run：请助手在后台做一件事，结果写进主题共享数据（学习路线 · 批 2）。
  *
- * 调用 `{ task, input?, writeTo: { data, key }, result? }`：
+ * 调用 `{ task, input?, writeTo: { data, key }, result?, skill? }`（skill：按哪个技能做，只认 AGENT_TASK_SKILLS，
+ * 宿主把技能正文拼进任务说明）：
  *   · 立即把 `writeTo.data` 这份数据的 `writeTo.key` 写成 `{ status: 'running', taskId, startedAt }`，返回 `{ taskId }`；
  *   · 后台请助手做（只读会话，见 services/agent/assistantTask.ts），结束后重新读盘再合并，写成
  *     `{ status: 'done', taskId, result, startedAt, finishedAt }` 或 `{ status: 'failed', taskId, error, startedAt, finishedAt }`。
@@ -13,6 +14,7 @@
  */
 import i18n from '@/i18n';
 import { runAssistantTask } from '@/services/agent/assistantTask';
+import { isAgentTaskSkill, type AgentTaskSkill } from '@reading/core/agent';
 import { isResultKind, validateResult, type ResultKind } from '@reading/core/assessment';
 import { isModuleJsonObject, MODULE_ID_RE } from '@reading/core/wikiModuleSpec';
 import { ModuleCallError } from './moduleCallError';
@@ -54,7 +56,7 @@ export function waitAssistantTask(taskId: string): Promise<void> {
   return pending.get(taskId) ?? Promise.resolve();
 }
 
-type ErrorKey = 'badTask' | 'badInput' | 'badWriteTo' | 'badResult' | 'notInTopic' | 'rateLimited';
+type ErrorKey = 'badTask' | 'badInput' | 'badWriteTo' | 'badResult' | 'badTaskSkill' | 'notInTopic' | 'rateLimited';
 
 const fail = (key: ErrorKey, options: Record<string, unknown> = {}): never => {
   throw new ModuleCallError(i18n.t(`editor:module.call.${key}`, options));
@@ -66,6 +68,7 @@ interface AssistantRunParams {
   data: string;
   key: string;
   kind: ResultKind;
+  skill: AgentTaskSkill | null;
 }
 
 /** input 必须是 JSON 值（对象、数组、字符串、数字、布尔、null），序列化后不超上限；没给当 null */
@@ -89,7 +92,9 @@ function parseParams(params: ModuleActionParams): AssistantRunParams {
   }
   const kind = params.result ?? 'json';
   if (!isResultKind(kind)) return fail('badResult');
-  return { task, input: params.input ?? null, data, key, kind };
+  const skill = params.skill ?? null;
+  if (skill !== null && !isAgentTaskSkill(skill)) return fail('badTaskSkill');
+  return { task, input: params.input ?? null, data, key, kind, skill };
 }
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
@@ -120,7 +125,7 @@ export const assistantRunAction: ModuleAction = {
     return i18n.t('editor:module.action.assistantRun', { task: short });
   },
   run: async (ctx, params) => {
-    const { task, input, data, key, kind } = parseParams(params);
+    const { task, input, data, key, kind, skill } = parseParams(params);
     if (!ctx.root || !ctx.topic) return fail('notInTopic');
     const root = ctx.root;
     const topic = ctx.topic;
@@ -147,7 +152,7 @@ export const assistantRunAction: ModuleAction = {
     const finish = async () => {
       let entry: Record<string, unknown>;
       try {
-        const result = await runAssistantTask({ id: taskId, task, input, topic, bind: { topic, data, key, kind } });
+        const result = await runAssistantTask({ id: taskId, task, input, topic, bind: { topic, data, key, kind }, ...(skill ? { skill } : {}) });
         // 助手那边已经校验过；跨进程来的值再查一遍再写
         const checked = validateResult(kind, result);
         if (!checked.ok) throw new Error(i18n.t('editor:module.assistant.badValue', { errors: checked.errors.join('; ') }));

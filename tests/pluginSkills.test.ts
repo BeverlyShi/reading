@@ -44,7 +44,7 @@ describe('插件清单', () => {
 
   it('每个 skill 的 frontmatter 只用 claude.ai 认的字段，name 与目录同名、合规，description 不超 1024 字', () => {
     const names = readdirSync(SKILLS);
-    expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules', 'learning-plan']);
+    expect(names.sort()).toEqual(['daily-briefing', 'interactive-modules', 'learning-plan', 'unit-assessment']);
     for (const name of names) {
       const { meta } = splitSkill(skill(name));
       for (const key of Object.keys(meta)) {

@@ -7,8 +7,11 @@
  * 消息约定见 @reading/core/agent。
  */
 
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
-import { splitAttachmentBlock, splitContextBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
+import { isAgentTaskSkill, splitAttachmentBlock, splitContextBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
 import { setHandedKeys } from '@reading/core/keychain';
 import type {
   AgentAttachment,
@@ -20,7 +23,7 @@ import type {
   PageChange,
 } from '@reading/core/agent';
 
-import { createWenjiAgent, type WenjiAgent } from './agent.js';
+import { createWenjiAgent, DEFAULT_SKILLS_DIR, type WenjiAgent } from './agent.js';
 import { MissingApiKeyError } from './models.js';
 import { taskSessionsDir } from './paths.js';
 import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
@@ -47,6 +50,18 @@ function textParts(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return (content as ContentPart[]).filter(p => p.type === 'text').map(p => p.text ?? '').join('');
+}
+
+/**
+ * 后台任务点名的技能：读 <技能目录>/<名字>/SKILL.md，去掉 frontmatter。只认白名单（AGENT_TASK_SKILLS），读不到为 null
+ */
+export async function loadTaskSkill(name: string, skillsDir = DEFAULT_SKILLS_DIR): Promise<{ name: string; body: string; dir: string } | null> {
+  if (!isAgentTaskSkill(name)) return null;
+  const dir = join(skillsDir, name);
+  const text = await readFile(join(dir, 'SKILL.md'), 'utf8').catch(() => null);
+  if (!text) return null;
+  const body = text.replace(/^---\n[\s\S]*?\n---\n/, '').trim();
+  return body ? { name, body, dir } : null;
 }
 
 /** 会话里的消息 → 界面回放用的记录（较早内容整理过的只剩一条分隔线） */
@@ -142,6 +157,7 @@ export function runHost(port: HostPort): void {
   // 后台任务：每个任务一个只读会话（不能写、不能问人、不附位置行），会话文件放 sessions/tasks。
   // 结果用 submit_result 交回；没给去处的按任意 JSON
   const tasks = createTaskRunner({
+    loadSkill: name => loadTaskSkill(name),
     create: (options, submit) => createWenjiAgent({
       mode: 'background',
       readOnly: true,

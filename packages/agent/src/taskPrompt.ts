@@ -14,24 +14,33 @@ export interface TaskPromptInput {
   topic: string | null;
 }
 
+/** 任务点名的技能：正文（去掉 frontmatter）与所在目录（附属文件按需读） */
+export interface TaskSkill {
+  name: string;
+  body: string;
+  dir: string;
+}
+
 /** 超时：到点就中止，算失败 */
 export const TASK_TIMEOUT_MS = 5 * 60_000;
 /** 同时最多跑几个任务，多的排队 */
 export const TASK_MAX_CONCURRENT = 2;
 
-export type TaskErrorKind = 'timeout' | 'cancelled' | 'noResult' | 'duplicate';
+export type TaskErrorKind = 'timeout' | 'cancelled' | 'noResult' | 'duplicate' | 'noSkill';
 
 const ERRORS: Record<Lang, Record<TaskErrorKind, string>> = {
   zh: {
     timeout: '助手做这件事超过了 5 分钟，已停止',
     cancelled: '任务已取消',
     noResult: '助手没有交回结果',
+    noSkill: '找不到任务要用的技能',
     duplicate: '同一个任务号的任务已经在跑了',
   },
   en: {
     timeout: 'The assistant took longer than 5 minutes and was stopped',
     cancelled: 'The task was cancelled',
     noResult: "The assistant didn't hand back a result",
+    noSkill: "The skill this task needs can't be found",
     duplicate: 'A task with the same id is already running',
   },
 };
@@ -53,8 +62,13 @@ function jsonBlock(value: unknown): string {
 }
 
 /** 发给助手的那一句：固定说明 + 任务 + 输入 */
-export function buildTaskPrompt(req: TaskPromptInput, lang: Lang = 'zh'): string {
+export function buildTaskPrompt(req: TaskPromptInput, lang: Lang = 'zh', skill?: TaskSkill | null): string {
   const hasInput = req.input !== undefined && req.input !== null;
+  const skillPart = skill
+    ? (lang === 'en'
+      ? ['', `## Skill: ${skill.name}`, '', `Follow this skill. Its folder is \`${skill.dir}\`; read the files it mentions there when needed.`, '', skill.body.trim()]
+      : ['', `## 技能：${skill.name}`, '', `照这个技能做。技能目录是 \`${skill.dir}\`，里面提到的附属文件按需读。`, '', skill.body.trim()])
+    : [];
   if (lang === 'en') {
     return [
       'You are working in the background on behalf of an interactive module on a page. Nobody is watching and you cannot ask the user anything.',
@@ -64,6 +78,7 @@ export function buildTaskPrompt(req: TaskPromptInput, lang: Lang = 'zh'): string
         : '- The module is not inside any topic.',
       '- This is a read-only task: you cannot write files, change the library or run commands. Use fetch_url to read web pages when needed.',
       '- When you are done, hand the result back with submit_result (its parameters are the result format). The task only counts as done once you have called it; anything written in your reply does not reach the module. Afterwards just say one short line.',
+      ...skillPart,
       '',
       '## Task',
       '',
@@ -82,6 +97,7 @@ export function buildTaskPrompt(req: TaskPromptInput, lang: Lang = 'zh'): string
       : '- 这个模块不在任何主题里。',
     '- 这是只读任务：不能写文件、不能改资料库、不能执行命令。需要读网页用 fetch_url。',
     '- 做完后用 submit_result 交回结果（参数格式就是结果格式）。调过它才算完成，写在回复里的内容模块收不到；交完简短说一句即可。',
+    ...skillPart,
     '',
     '## 任务',
     '',

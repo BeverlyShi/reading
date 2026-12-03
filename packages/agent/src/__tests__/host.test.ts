@@ -125,3 +125,20 @@ describe('点名技能的一句', () => {
     ]);
   });
 });
+
+describe('loadTaskSkill：后台任务点名的技能', () => {
+  it('只认白名单里的技能，读 SKILL.md 去掉 frontmatter；文件没有或是空的为 null', async () => {
+    const { mkdtemp, mkdir, writeFile } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { loadTaskSkill } = await import('../host.js');
+    const dir = await mkdtemp(join(tmpdir(), 'skills-'));
+    await mkdir(join(dir, 'unit-assessment'));
+    await writeFile(join(dir, 'unit-assessment', 'SKILL.md'), '---\nname: unit-assessment\ndescription: x\n---\n\n# 单元测评\n\n出题带出处\n');
+    await mkdir(join(dir, 'learning-plan'));
+    await writeFile(join(dir, 'learning-plan', 'SKILL.md'), '# 学习计划\n');
+    expect(await loadTaskSkill('unit-assessment', dir)).toEqual({ name: 'unit-assessment', body: '# 单元测评\n\n出题带出处', dir: join(dir, 'unit-assessment') });
+    expect(await loadTaskSkill('learning-plan', dir)).toBeNull();
+    expect(await loadTaskSkill('unit-assessment', join(dir, 'nope'))).toBeNull();
+  });
+});

@@ -33,6 +33,19 @@ describe('buildTaskPrompt：固定说明 + 任务 + 输入', () => {
   });
 });
 
+describe('buildTaskPrompt：点名技能', () => {
+  it('技能正文与目录放在任务前面的技能段里', () => {
+    const skill = { name: 'unit-assessment', body: '## 出题\n\n每题带出处', dir: '/s/unit-assessment' };
+    const zh = buildTaskPrompt({ task: '出 3 道题', input: null, topic: 'AI' }, 'zh', skill);
+    expect(zh).toContain('## 技能：unit-assessment');
+    expect(zh).toContain('每题带出处');
+    expect(zh).toContain('`/s/unit-assessment`');
+    expect(zh.indexOf('每题带出处')).toBeLessThan(zh.lastIndexOf('出 3 道题'));
+    expect(buildTaskPrompt({ task: 'x', input: null, topic: 'AI' }, 'en', skill)).toContain('## Skill: unit-assessment');
+    expect(buildTaskPrompt({ task: 'x', input: null, topic: 'AI' }, 'zh')).not.toContain('技能：');
+  });
+});
+
 describe('taskErrorText', () => {
   it('没交回结果有中英两种说法', () => {
     expect(taskErrorText('noResult')).toBe('助手没有交回结果');

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { findModuleFences, parseIndentedModuleFence } from '../wikiModuleFence.js';
 import { isPlanOnlyModule } from '../wikiModuleSpec.js';
-import { buildUnitPageMarkdown, unitPageName } from '../planUnitPage.js';
+import { buildUnitPageMarkdown, pathInTopic, progressPage, unitOfPagePath, unitPageName, unitPagePath } from '../planUnitPage.js';
 
 const unit = {
   id: 'u3',
@@ -53,5 +53,29 @@ describe('unitPageName', () => {
     expect(unitPageName(2, 'Context Engineering')).toBe('03 Context Engineering');
     expect(unitPageName(10, 'A/B: 测试?')).toBe('11 A B 测试');
     expect(unitPageName(0, '  ')).toBe('01 Unit');
+  });
+});
+
+describe('unitOfPagePath：页面是哪个单元的单元页或作答页', () => {
+  const units = [{ id: 'u1', page: '01 基础/01 基础.md' }, { id: 'u2' }];
+  const progress = { 'page-u2': { page: '02 进阶/02 进阶.md' }, 'sheet-u2': { page: '02 进阶/作答' } };
+
+  it('单元页看进度 page-<单元>，老数据看 unit.page；作答页看 sheet-<单元>；不分大小写、补 .md', () => {
+    expect(unitOfPagePath(units, 'AI/计划/02 进阶/02 进阶.md', 'AI', '计划', progress)).toMatchObject({ index: 1, role: 'unit', unit: { id: 'u2' } });
+    expect(unitOfPagePath(units, 'AI/计划/01 基础/01 基础.md', 'AI', '计划', progress)).toMatchObject({ index: 0, role: 'unit' });
+    expect(unitOfPagePath(units, 'ai/计划/02 进阶/作答.MD', 'AI', '计划', progress)).toMatchObject({ index: 1, role: 'sheet' });
+    expect(unitOfPagePath(units, 'AI/01 基础/01 基础.md', 'AI', '', {})).toMatchObject({ index: 0, role: 'unit' });
+    expect(unitOfPagePath(units, 'AI/计划/别的.md', 'AI', '计划', progress)).toBeNull();
+    expect(unitOfPagePath(undefined, 'AI/x.md', 'AI', '', {})).toBeNull();
+    expect(unitOfPagePath(units, 'AI/x.md', null, '', {})).toBeNull();
+  });
+
+  it('pathInTopic / progressPage / unitPagePath', () => {
+    expect(pathInTopic('计划', '/01/a.md')).toBe('计划/01/a.md');
+    expect(pathInTopic('', '01/a.md')).toBe('01/a.md');
+    expect(progressPage(progress, 'sheet-u2')).toBe('02 进阶/作答');
+    expect(progressPage({ x: { page: '  ' } }, 'x')).toBeNull();
+    expect(unitPagePath({ id: 'u1', page: 'old.md' }, { 'page-u1': { page: 'new.md' } })).toBe('new.md');
+    expect(unitPagePath({ id: 'u1' }, {})).toBeNull();
   });
 });

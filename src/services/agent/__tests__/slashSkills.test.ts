@@ -58,9 +58,19 @@ describe('toWireText / splitSkillText', () => {
 
 describe('matchSlashSkills', () => {
   it('空查询列全部；命令词、名字、拼音、英文都能筛到', () => {
-    for (const q of ['', '学习', '计划', '制定', 'xx', 'xxjh', 'PLAN', 'study', 'learning-plan', '路线']) {
+    expect(matchSlashSkills('').map(s => s.id)).toEqual(['learning-plan', 'unit-assessment']);
+    for (const q of ['学习', '计划', '制定', 'xx', 'xxjh', 'PLAN', 'study', 'learning-plan', '路线']) {
       expect(matchSlashSkills(q).map(s => s.id)).toEqual(['learning-plan']);
     }
+    for (const q of ['单元测评', '测评', '批改', 'pigai', 'quiz', 'assess', 'unit-assessment']) {
+      expect(matchSlashSkills(q).map(s => s.id)).toEqual(['unit-assessment']);
+    }
+  });
+
+  it('单元测评：两种语言的命令词都认，发出去换成 /skill:unit-assessment', () => {
+    expect(toWireText('/单元测评 出 5 道选择题')).toBe('/skill:unit-assessment 出 5 道选择题');
+    expect(toWireText('/assess grade it')).toBe('/skill:unit-assessment grade it');
+    expect(typedSkillText('unit-assessment', '批改')).toBe('/单元测评 批改');
   });
 
   it('筛不到就是空', () => {

@@ -8,6 +8,7 @@
 
 import path from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
+import { isAgentTaskSkill } from '@reading/core/agent';
 import type { AgentAttachment, AgentContext, AgentHostMessage, AgentHostRequest, AgentModelId, AgentQuote } from '@reading/core/agent';
 import { isResultBinding } from '@reading/core/assessment';
 import { getApiKey } from '@reading/core/keychain';
@@ -176,6 +177,7 @@ registerCommand('agent_task', a => {
       apiKey: keys.deepseek,
       keys,
       ...(isResultBinding(a.bind) ? { bind: a.bind } : {}),
+      ...(isAgentTaskSkill(a.skill) ? { skill: a.skill } : {}),
     },
   });
 });

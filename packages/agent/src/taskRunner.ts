@@ -10,7 +10,7 @@
 import type { AgentTaskOptions, AgentTaskResult } from '@reading/core/agent';
 
 import type { Lang } from './prompt.js';
-import { buildTaskPrompt, finalAssistant, TASK_MAX_CONCURRENT, TASK_TIMEOUT_MS, taskErrorText } from './taskPrompt.js';
+import { buildTaskPrompt, finalAssistant, TASK_MAX_CONCURRENT, TASK_TIMEOUT_MS, taskErrorText, type TaskSkill } from './taskPrompt.js';
 
 /** 任务要用到的那点会话能力（WenjiAgent 的子集，测试好替） */
 export interface TaskAgent {
@@ -25,6 +25,8 @@ export interface TaskRunnerOptions {
   create: (options: AgentTaskOptions, submit: (value: unknown) => void) => Promise<TaskAgent>;
   maxConcurrent?: number;
   timeoutMs?: number;
+  /** 任务点名了技能时读它（白名单由调用方把关）；读不到返回 null，任务按失败结束 */
+  loadSkill?: (name: string) => Promise<TaskSkill | null>;
 }
 
 export interface TaskRunner {
@@ -56,6 +58,8 @@ export function createTaskRunner(opts: TaskRunnerOptions): TaskRunner {
     let agent: TaskAgent | null = null;
     let submitted: { value: unknown } | null = null;
     try {
+      const skill = job.options.skill ? await opts.loadSkill?.(job.options.skill).catch(() => null) ?? null : null;
+      if (job.options.skill && !skill) return { ok: false, error: taskErrorText('noSkill', lang) };
       agent = await opts.create(job.options, value => {
         submitted = { value };
       });
@@ -66,7 +70,7 @@ export function createTaskRunner(opts: TaskRunnerOptions): TaskRunner {
         timedOut = true;
         void current.stop().catch(() => { /* 中止失败也按超时算 */ });
       }, timeoutMs);
-      await agent.send(buildTaskPrompt(job.options, lang));
+      await agent.send(buildTaskPrompt(job.options, lang, skill));
       if (timedOut) return { ok: false, error: taskErrorText('timeout', lang) };
       if (job.cancelled) return { ok: false, error: taskErrorText('cancelled', lang) };
       // 交回过就算完成（交完之后的收尾出错不影响结果）

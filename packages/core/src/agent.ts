@@ -344,6 +344,16 @@ export interface AgentTaskOptions {
   keys?: Record<string, string>;
   /** 结果去处与格式；不给按任意 JSON（kind: 'json'） */
   bind?: ResultBinding;
+  /** 按哪个技能做（AGENT_TASK_SKILLS 里的）：宿主把技能正文拼进任务说明，任务不用自己去找技能 */
+  skill?: AgentTaskSkill;
+}
+
+/** 后台任务能点名的技能（白名单） */
+export const AGENT_TASK_SKILLS = ['unit-assessment'] as const;
+export type AgentTaskSkill = (typeof AGENT_TASK_SKILLS)[number];
+
+export function isAgentTaskSkill(value: unknown): value is AgentTaskSkill {
+  return typeof value === 'string' && (AGENT_TASK_SKILLS as readonly string[]).includes(value);
 }
 
 /** task 的回复：任务失败也是正常回复（ok: false），不走请求失败 */

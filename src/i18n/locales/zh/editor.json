@@ -157,6 +157,7 @@
       "badInput": "交给助手的输入要是 JSON（最多 64 KB）",
       "badWriteTo": "writeTo 要写成 { data: 数据名, key: 键名 }：数据名只能用小写字母、数字和 -，键名不能为空",
       "badResult": "result 只能是 quiz、notes-prompts、grade 或 json",
+      "badTaskSkill": "skill 只能是 unit-assessment",
       "badChatText": "要发给助手的话不能为空，最多 {{max}} 字",
       "badSkill": "skill 只能是 app 登记过的技能",
       "badContext": "context 要写成 { label: 一行说明（最多 80 字）, data: JSON（最多 64 KB）}",

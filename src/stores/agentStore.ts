@@ -53,6 +53,7 @@ import {
 } from '@/services/agentService';
 import { writeBoundResult } from '@/services/agent/boundResults';
 import { useWikiStore } from '@/stores/wikiStore';
+import { findAssessmentTarget, sameBinding, UNIT_ASSESSMENT_SKILL } from '@/services/agent/assessmentBinding';
 import { skillText, splitSkillText, toWireText, typedSkillText } from '@/services/agent/slashSkills';
 
 export type AgentBlock =
@@ -270,12 +271,15 @@ function readPinned(): boolean {
 export const useAgentStore = create<AgentState>((set, get) => {
   /** 下一段新对话的结果去处（startChat 设，开会话时交给助手后清掉） */
   let nextBind: ResultBinding | null = null;
+  /** 眼下这段对话绑定的结果去处（这边开的才知道；打开的老会话当没有） */
+  let sessionBind: ResultBinding | null = null;
   const ensureSession = async (): Promise<void> => {
     const { sessionPath, sessionReady, model } = get();
     if (sessionPath && sessionReady) return;
     const bind = sessionPath ? null : nextBind;
     const started = await startAgent({ open: sessionPath ?? undefined, model, ...(bind ? { bind } : {}) });
     if (bind === nextBind) nextBind = null;
+    if (bind) sessionBind = bind;
     set({ sessionPath: started.sessionPath, sessionReady: true });
   };
 
@@ -360,13 +364,26 @@ export const useAgentStore = create<AgentState>((set, get) => {
       // 开头的技能词：消息里分开存（界面显示成蓝色技能词 + 后面的话），发给助手换成 /skill:<id>
       const { skill, text } = splitSkillText(typed);
       const wire = skill ? toWireText(typed) : typed;
-      const { busy, title, drafts, model } = get();
       const fromDrafts = !resend;
+      const { drafts, model } = get();
       if (fromDrafts && drafts.some(d => d.status !== 'done' || !modelCanRead(model, d.kind))) return;
       const attachments = resend?.attachments ?? drafts.map(d => d.att!).filter(Boolean);
       const quote = resend ? resend.quote : get().quote;
-      const context = resend?.context ?? null;
+      let context = resend?.context ?? null;
       if (!typed && attachments.length === 0 && !quote) return;
+      if (fromDrafts && skill?.id === UNIT_ASSESSMENT_SKILL && !get().busy) {
+        // 「/单元测评」在单元页、作答页上：绑定到这个单元，结果直接写进进度（不在这段对话里就另开一段）
+        const target = await findAssessmentTarget(text);
+        if (target) {
+          context = target.context;
+          const fresh = !get().sessionPath;
+          if (fresh || !sameBinding(sessionBind, target.binding)) {
+            if (!fresh || get().blocks.length) await get().newChat();
+            nextBind = target.binding;
+          }
+        }
+      }
+      const { busy, title } = get();
       const images = attachments.filter(a => a.kind === 'image').map(a => convertFileSrc(a.path));
       const files = attachments.filter(a => a.kind !== 'image');
       set(s => ({
@@ -432,6 +449,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
 
     async newChat() {
       nextBind = null;
+      sessionBind = null;
       if (get().busy) await get().stop();
       await closeAgent().catch(() => {});
       set({ blocks: [], busy: false, outcome: null, sessionPath: null, sessionReady: false, title: null, pendingText: null, view: 'chat' });
@@ -444,6 +462,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
 
     async openSession(path) {
       nextBind = null;
+      sessionBind = null;
       if (get().busy) await get().stop();
       try {
         const started = await startAgent({ open: path, model: get().model });

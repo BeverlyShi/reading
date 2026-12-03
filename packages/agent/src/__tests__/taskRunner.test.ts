@@ -44,7 +44,7 @@ type Fake = ReturnType<typeof fakeAgent>;
 const opts = (id: string, patch: Partial<AgentTaskOptions> = {}): AgentTaskOptions => ({ id, task: '出题', input: { n: 1 }, topic: 'AI', ...patch });
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 
-function runnerWith(extra: { maxConcurrent?: number; timeoutMs?: number } = {}) {
+function runnerWith(extra: { maxConcurrent?: number; timeoutMs?: number; loadSkill?: (name: string) => Promise<{ name: string; body: string; dir: string } | null> } = {}) {
   const agents: Fake[] = [];
   const create = vi.fn(async (_options: AgentTaskOptions, submit: (value: unknown) => void) => {
     const agent = fakeAgent(submit);
@@ -163,5 +163,22 @@ describe('createTaskRunner', () => {
       },
     });
     expect(await bad.run(opts('c'))).toEqual({ ok: false, error: taskErrorText('noResult') });
+  });
+
+  it('点名技能：技能正文拼进提示词；找不到技能直接失败、不开会话', async () => {
+    const loadSkill = vi.fn(async (name: string) => (name === 'unit-assessment' ? { name, body: '出题要带出处', dir: '/skills/unit-assessment' } : null));
+    const { runner, agents, create } = runnerWith({ loadSkill });
+    const done = runner.run(opts('a', { skill: 'unit-assessment' }));
+    await tick();
+    expect(loadSkill).toHaveBeenCalledWith('unit-assessment');
+    expect(agents[0].sent[0]).toContain('出题要带出处');
+    expect(agents[0].sent[0]).toContain('/skills/unit-assessment');
+    agents[0].submit({ ok: 1 });
+    expect(await done).toEqual({ ok: true, value: { ok: 1 } });
+
+    const missing = runnerWith({ loadSkill: async () => null });
+    expect(await missing.runner.run(opts('b', { skill: 'unit-assessment' }))).toEqual({ ok: false, error: taskErrorText('noSkill', 'zh') });
+    expect(missing.create).not.toHaveBeenCalled();
+    expect(create).toHaveBeenCalledTimes(1);
   });
 });

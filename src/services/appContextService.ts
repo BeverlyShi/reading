@@ -131,6 +131,18 @@ export function publishPageTabs(mainRel: string, state: TabsState | null, owner?
   });
 }
 
+/**
+ * 用户眼前的 wiki 页（rel）：当前这一屏的焦点标签在前，再是同一屏别的标签（分栏另一边那页），最后是这一屏的宿主页。
+ * 不在 wiki 页 / 文档页时为空。单元测评按它找当前是哪个学习单元（services/agent/assessmentBinding）
+ */
+export function visibleWikiRels(): string[] {
+  const view = currentView;
+  if (!view || (view.page !== 'wiki' && view.page !== 'outputDoc')) return [];
+  const tabs = currentTabs.get(view.rel)?.tabs;
+  const rels = [tabs?.focusedRel, ...(tabs?.tabs.map(tab => tab.rel) ?? []), view.rel];
+  return [...new Set(rels.filter((rel): rel is string => !!rel && /\.md$/i.test(rel)))];
+}
+
 /** 测试用：清掉发布过的状态 */
 export function resetPublishedAppState(): void {
   currentView = null;

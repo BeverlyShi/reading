@@ -157,6 +157,7 @@
       "badInput": "The input for the assistant must be JSON (up to 64 KB)",
       "badWriteTo": "writeTo must be { data: data name, key: key name }: data names may only use lowercase letters, digits and -, and the key must not be empty",
       "badResult": "result must be quiz, notes-prompts, grade or json",
+      "badTaskSkill": "skill must be unit-assessment",
       "badChatText": "The message for the assistant can't be empty and can be at most {{max}} characters",
       "badSkill": "skill must be one of the skills registered in the app",
       "badContext": "context must be { label: a one-line description (up to 80 characters), data: JSON (up to 64 KB) }",

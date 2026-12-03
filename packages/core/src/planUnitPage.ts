@@ -98,3 +98,54 @@ export function buildUnitPageMarkdown(unit: UnitPageInput, lang: Lang = 'zh'): s
   ];
   return `${parts.join('\n\n')}\n`;
 }
+
+// ── 页面 ↔ 单元（计划组件和助手「/单元测评」自动绑定共用） ─────────────────────
+
+/** 计划文件夹里的路径 → 相对主题目录（老结构 folder 为空，原样） */
+export function pathInTopic(folder: string, path: string): string {
+  const clean = path.replace(/^\/+/, '');
+  return folder ? `${folder}/${clean}` : clean;
+}
+
+/** 进度里某个键记的页面路径（`{ page }`，相对计划文件夹）；没有为 null */
+export function progressPage(progress: Readonly<Record<string, unknown>>, key: string): string | null {
+  const entry = progress[key];
+  const page = entry && typeof entry === 'object' ? (entry as { page?: unknown }).page : null;
+  return typeof page === 'string' && page.trim() ? page : null;
+}
+
+export interface UnitRef {
+  id: string;
+  /** 老数据：单元页，相对计划文件夹 */
+  page?: string;
+}
+
+/** 单元页建在哪（相对计划文件夹）：进度里的 page-<单元>（app 建的），老数据看 unit.page；还没建为 null */
+export function unitPagePath(unit: UnitRef, progress: Readonly<Record<string, unknown>>): string | null {
+  return progressPage(progress, `page-${unit.id}`) ?? (typeof unit.page === 'string' && unit.page.trim() ? unit.page : null);
+}
+
+const pageKey = (rel: string) => (/\.md$/i.test(rel) ? rel : `${rel}.md`).toLowerCase();
+
+/**
+ * 页面（相对 wiki 根，「主题/计划/01 基础/01 基础.md」）是哪个单元的单元页（role 'unit'）或作答页（'sheet'，进度里的 sheet-<单元>）。
+ * 单元页、作答页路径相对计划文件夹，补上主题与计划文件夹再比，不分大小写、没写 .md 的补上。都不是返回 null。
+ */
+export function unitOfPagePath<U extends UnitRef>(
+  units: readonly U[] | undefined,
+  page: string,
+  topic: string | null,
+  folder: string,
+  progress: Readonly<Record<string, unknown>>,
+): { unit: U; index: number; role: 'unit' | 'sheet' } | null {
+  if (!topic || !page || !units) return null;
+  const here = pageKey(page);
+  const matches = (path: string | null) => !!path && pageKey(`${topic}/${pathInTopic(folder, path)}`) === here;
+  for (let index = 0; index < units.length; index++) {
+    const unit = units[index];
+    if (!unit || typeof unit.id !== 'string') continue;
+    if (matches(unitPagePath(unit, progress))) return { unit, index, role: 'unit' };
+    if (matches(progressPage(progress, `sheet-${unit.id}`))) return { unit, index, role: 'sheet' };
+  }
+  return null;
+}

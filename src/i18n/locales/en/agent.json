@@ -167,6 +167,15 @@
       "title": "Study plan",
       "desc": "Turn it into a plan you can follow",
       "hint": "What do you want to learn? Paste a roadmap, link or screenshot"
+    },
+    "unitAssessment": {
+      "command": "assess",
+      "title": "Unit assessment",
+      "desc": "Write or grade questions for a study unit",
+      "hint": "Use it on a unit page: how many questions, which type, which part, or ask me to grade"
     }
+  },
+  "assessment": {
+    "contextLabel": "Unit {{n}}: {{title}}"
   }
 }

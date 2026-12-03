@@ -21,7 +21,9 @@ import { ArrowRight, CalendarDays, Check, ChevronLeft, ChevronRight, Clock, Load
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { buildUnitPageMarkdown, unitPageName, type PlanMaterial } from '@reading/core/planUnitPage';
+import {
+  buildUnitPageMarkdown, pathInTopic, unitOfPagePath, unitPageName, unitPagePath as corePagePath, type PlanMaterial,
+} from '@reading/core/planUnitPage';
 import {
   LEGACY_PLAN_DATA, LEGACY_PROGRESS_DATA, PLAN_REGISTRY_DATA, parsePlanRegistry, planDataNames, planOfPage,
 } from '@reading/core/wikiModuleSpec';
@@ -244,20 +246,11 @@ function useModuleLocation(): { page: string; topic: string | null } {
   return { page, topic };
 }
 
-const pageKey = (rel: string) => (/\.md$/i.test(rel) ? rel : `${rel}.md`).toLowerCase();
-
-/** 计划文件夹里的路径 → 相对主题目录（老结构 folder 为空，原样） */
-export function pathInTopic(folder: string, path: string): string {
-  const clean = path.replace(/^\/+/, '');
-  return folder ? `${folder}/${clean}` : clean;
-}
+export { pathInTopic };
 
 /** 单元页建在哪（相对计划文件夹）：进度里的 page-<单元>（app 建的），老数据看 unit.page；还没建为 null */
 export function unitPagePath(unit: PlanUnit, progress: Progress): string | null {
-  const entry = progress[`page-${unit.id}`];
-  const page = entry && typeof entry === 'object' ? (entry as { page?: unknown }).page : null;
-  if (typeof page === 'string' && page.trim()) return page;
-  return unit.page?.trim() ? unit.page : null;
+  return corePagePath(unit, progress);
 }
 
 /** 单元展开了没有：写了目标和材料（老数据建过单元页的也算） */
@@ -268,16 +261,12 @@ export function isExpanded(unit: PlanUnit, progress: Progress): boolean {
 
 /**
  * 当前页面是计划里哪个单元的单元页。上下文里的 page 相对 wiki 根（「主题/计划/01 基础/01 基础.md」），
- * 单元页路径相对计划文件夹（「01 基础/01 基础.md」；老结构 folder 为空、相对主题目录）：补上主题与计划文件夹再比，
- * 不分大小写、没写 .md 的补上。
+ * 单元页路径相对计划文件夹（「01 基础/01 基础.md」；老结构 folder 为空、相对主题目录）。
+ * 作答页不算（交付模块只放在单元页上）。
  */
 export function unitOfPage(plan: Plan, page: string, topic: string | null, folder = '', progress: Progress = {}): PlanUnit | null {
-  if (!topic || !page) return null;
-  const here = pageKey(page);
-  return plan.units?.find(unit => {
-    const path = unitPagePath(unit, progress);
-    return !!path && pageKey(`${topic}/${pathInTopic(folder, path)}`) === here;
-  }) ?? null;
+  const found = unitOfPagePath(plan.units, page, topic, folder, progress);
+  return found?.role === 'unit' ? found.unit : null;
 }
 
 const reportError = (error: unknown) =>
