@@ -37,7 +37,7 @@ describe('diagSink', () => {
     await flushDiag();
     const recs = sent();
     expect(recs.filter(r => r.kind === 'longtask')).toHaveLength(120);
-    expect(recs.at(-1)).toMatchObject({ kind: 'dropped', count: 10 });
+    expect(recs[recs.length - 1]).toMatchObject({ kind: 'dropped', count: 10 });
   });
 
   it('不在桌面壳里什么都不送', async () => {

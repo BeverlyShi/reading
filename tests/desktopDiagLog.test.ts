@@ -40,7 +40,7 @@ describe('DiagLog', () => {
     const log = new DiagLog({ dir, maxBytesPerDay: 300, now: at('2026-12-05T10:00:00') });
     for (let i = 0; i < 20; i++) await log.write({ kind: 'longtask', ms: i });
     const lines = (await fs.readFile(log.fileFor(new Date('2026-12-05T10:00:00')), 'utf8')).trim().split('\n');
-    expect(JSON.parse(lines.at(-1)!).kind).toBe('truncated');
+    expect(JSON.parse(lines[lines.length - 1]).kind).toBe('truncated');
     expect(lines.filter(l => l.includes('truncated'))).toHaveLength(1);
   });
 
