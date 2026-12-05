@@ -8,7 +8,7 @@
  * - 取消：signal 一 abort 就发 cancel，本地立即以 cancelled 拒绝。
  * - 反向调用：服务发来的 request（ui.*）交给 serveUi 注册的处理函数。
  */
-import { validateArgs, type ApiClient, type CallOptions } from '../api/client.js';
+import type { ApiClient, CallOptions } from '../api/client.js';
 import type { ChangeMessage, Resync } from '../api/changes.js';
 import { ApiError, type ApiErrorShape, type HelloAck, type Origin } from '../api/protocol.js';
 import type { ArgsOf, ResultOf, ServiceOpName, ServiceOps, UiOpName } from '../api/registry.js';
@@ -35,6 +35,11 @@ export interface PortClientOptions {
   apiVersion?: string;
   /** 等握手的上限：超过就以 unavailable 拒绝排着的调用（服务起不来时调用方别永远挂着） */
   connectTimeoutMs?: number;
+  /**
+   * call() 发出前的参数校验（一般传契约的 validateArgs，早点报错）。服务端总会再校验一遍，所以可以不传：
+   * 预加载脚本就不传，免得把整份 schema 打进每个窗口都要加载的脚本里。
+   */
+  validate?: (op: string, args: unknown) => void;
 }
 
 interface Pending {
@@ -213,7 +218,7 @@ export function createPortApiClient(opts: PortClientOptions): PortApiClient {
 
   return {
     async call<K extends ServiceOpName>(op: K, args: ArgsOf<ServiceOps, K>, callOpts?: CallOptions) {
-      validateArgs(op, args);
+      opts.validate?.(op, args);
       return (await send(op, args, callOpts)) as ResultOf<ServiceOps, K>;
     },
     request: send,

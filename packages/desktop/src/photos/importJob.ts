@@ -17,7 +17,7 @@ import path from 'node:path';
 import { extOf, isRawExt } from '@reading/core/photos/scanPlan';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
-import { dbExecute, dbSelect, enqueue, executeBatch, type BatchStatement } from '../db';
+import { dbExecute, dbSelect, executeBatch, type BatchStatement } from '../db';
 import { emit } from '../ipc';
 import { readPhotoMeta } from './exif';
 import { IMAGE_CONCURRENCY, convertAndThumb, runPool } from './images';
@@ -75,7 +75,7 @@ export async function importPhotos(args: {
     pending = [];
     flushing = flushing.then(async () => {
       try {
-        await enqueue(() => executeBatch(batch));
+        await executeBatch(batch);
         imported += batch.length;
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);

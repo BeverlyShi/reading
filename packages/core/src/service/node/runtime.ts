@@ -150,7 +150,9 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     isReady: () => ready,
     onCall: (r) => {
       if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict') {
-        log(r.error === 'internal' ? 'error' : 'warn', 'call-failed', { op: r.op, origin: r.origin, ms: r.ms, code: r.error });
+        // 老通道（x.*）的失败多是界面自己探测性的 SQL，记成 warn；契约操作的 internal 才是真错
+        const level = r.error === 'internal' && !r.op.startsWith('x.') ? 'error' : 'warn';
+        log(level, 'call-failed', { op: r.op, origin: r.origin, ms: r.ms, code: r.error });
       } else if (r.ms >= slowCallMs) {
         log('warn', 'slow-call', { op: r.op, origin: r.origin, ms: r.ms });
       }

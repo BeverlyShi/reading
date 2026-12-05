@@ -2,17 +2,18 @@
  * electron/main.ts — Electron 壳的主进程入口。
  *
  * 窗口照 Tauri 版的配置复刻（1280×900、隐藏标题栏、红绿灯在 12,26；Windows 用系统画的窗口按钮）；菜单去掉 Close Window，
- * ⌘W 留给界面里的「关标签页」。数据库、外网请求、文件、弹窗都在主进程，界面经预加载脚本的
- * wenji 桥调用（安全开关全开：界面隔离、沙箱、不给界面 Node）。
+ * ⌘W 留给界面里的「关标签页」。外网请求、文件、弹窗在主进程，界面经预加载脚本的
+ * wenji 桥调用（安全开关全开：界面隔离、沙箱、不给界面 Node）。数据库在知识库服务进程（serviceHost.ts），
+ * 主进程不执行 SQL，只在窗口加载时给它和服务撮合一对 MessagePort。
  *
  * 开发时界面来自 vite 开发服务器（WENJI_RENDERER_URL），打包后来自 app://bundle/。
  */
 
 import path from 'node:path';
 import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
-import { closeDb, openDb } from './db';
 import { registerHttpProxy } from './http';
 import { registerIpc } from './ipc';
+import { startService, stopService } from './serviceHost';
 import { startLocalServer } from './localServer';
 import { shutdownRelay, startRelay } from './relay';
 import { shutdownAgent } from './agentHost';
@@ -169,6 +170,8 @@ app.whenReady().then(() => {
   // 只放这一个目录，界面读不到主进程的 dist/*.cjs
   registerProtocolHandlers(app.isPackaged ? path.join(app.getAppPath(), 'renderer') : path.resolve(__dirname, '../../../dist'));
   registerIpc();
+  // 知识库服务先起：窗口一加载就会来要端口
+  startService();
   registerUpdater();
   if (isDev) registerPreviewCommands();
   registerHttpProxy();
@@ -185,7 +188,6 @@ app.whenReady().then(() => {
   // 云端中转：开发版默认不连（和正在跑的正式版共用一个设备身份，两边会互相顶掉），WENJI_RELAY=1 才连；
   // pnpm sw 起的预览默认带 WENJI_RELAY=1（scripts/dev-view.sh）
   if (!isDev || process.env.WENJI_RELAY === '1') {
-    openDb();
     void startRelay();
   }
 
@@ -216,5 +218,5 @@ app.on('will-quit', () => {
   shutdownRelay();
   shutdownAgent();
   shutdownYouTubeStream();
-  closeDb();
+  stopService();
 });

@@ -7,10 +7,9 @@
  */
 import { validateArgs, type ApiClient } from '../api/client.js';
 import type { ChangeMessage } from '../api/changes.js';
-import { ApiError, type ApiErrorShape } from '../api/protocol.js';
+import { ApiError } from '../api/protocol.js';
 import type { ResultOf, ServiceOpName, ServiceOps } from '../api/registry.js';
-
-export type Envelope = { ok: true; result: unknown } | { ok: false; error: ApiErrorShape };
+import type { Envelope } from './envelope.js';
 
 /** 预加载脚本经 contextBridge 暴露的形状 */
 export interface ServiceBridge {
@@ -20,7 +19,8 @@ export interface ServiceBridge {
 }
 
 export function createBridgeApiClient(bridge: ServiceBridge): ApiClient {
-  let nextCallId = 1;
+  // 同一个桥上可能有不止一个客户端：调用号从随机处起，免得撞号
+  let nextCallId = Math.floor(Math.random() * 1e9);
   return {
     async call(op, args, opts) {
       validateArgs(op, args);
@@ -39,14 +39,4 @@ export function createBridgeApiClient(bridge: ServiceBridge): ApiClient {
     },
     onChange: (h) => bridge.onChange(h),
   };
-}
-
-/** 预加载脚本那一侧：把 promise 包成信封 */
-export async function toEnvelope(p: Promise<unknown>): Promise<Envelope> {
-  try {
-    return { ok: true, result: await p };
-  } catch (e) {
-    const err = e instanceof ApiError ? e : new ApiError('internal', e instanceof Error ? e.message : String(e));
-    return { ok: false, error: err.toShape() };
-  }
 }

@@ -3,10 +3,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ChangeBus, type ChangeMessage } from '../../api/index.js';
+import { ChangeBus, validateArgs, type ChangeMessage } from '../../api/index.js';
 import { ApiError } from '../../api/protocol.js';
 import { migrate } from '../../db/migrate.js';
-import { createBridgeApiClient, toEnvelope } from '../bridgeClient.js';
+import { createBridgeApiClient } from '../bridgeClient.js';
+import { toEnvelope } from '../envelope.js';
 import { memoryEndpointPair } from '../endpoint.js';
 import { createPortApiClient } from '../portClient.js';
 import { ServiceServer } from '../server.js';
@@ -28,7 +29,7 @@ async function start(): Promise<KnowledgeService> {
 function connect(s: KnowledgeService, origin: 'ui' | 'mcp' | 'service' = 'ui') {
   const [a, b] = memoryEndpointPair();
   s.server.connect(a, origin);
-  const client = createPortApiClient({ origin, connectTimeoutMs: 500 });
+  const client = createPortApiClient({ origin, connectTimeoutMs: 500, validate: validateArgs });
   client.attach(b);
   return client;
 }

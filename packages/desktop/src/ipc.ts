@@ -10,7 +10,6 @@ import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } fr
 import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
 import { runCommand } from './commands';
-import { dbExecute, dbSelect, openDb } from './db';
 import { installDownloadedUpdate } from './updater';
 
 interface DialogFilter {
@@ -42,14 +41,7 @@ export function registerIpc(): void {
   // ── 命令 ──
   ipcMain.handle('wenji:cmd', (_e, cmd: string, args?: Record<string, unknown>) => runCommand(cmd, args ?? {}));
 
-  // ── 数据库 ──
-  ipcMain.handle('wenji:db:load', (_e, url: string) => {
-    if (url !== 'sqlite:reading-sby.db') throw new Error(`未知数据库：${url}`);
-    openDb();
-    return true;
-  });
-  ipcMain.handle('wenji:db:execute', (_e, sql: string, params?: unknown[]) => dbExecute(sql, params));
-  ipcMain.handle('wenji:db:select', (_e, sql: string, params?: unknown[]) => dbSelect(sql, params));
+  // 数据库不在这里：界面的 SQL 经预加载脚本里的端口直连知识库服务进程（serviceHost.ts）
 
   // ── 打开链接 ──
   ipcMain.handle('wenji:shell:openUrl', (_e, url: string) => {

@@ -1,25 +1,14 @@
 /**
  * electron/commands.ts — 原 Tauri 命令在 Electron 主进程里的实现，命令名和参数原样沿用
- * （界面经平台层 invoke(cmd, args) 调过来）。数据类命令直接用 packages/core 里已搬好的实现，
- * 一律排进数据库队列。
+ * （界面经平台层 invoke(cmd, args) 调过来）。纯数据命令（SERVICE_COMMANDS）已搬进知识库服务进程：
+ * 界面调它们时预加载脚本直接发给服务，不经这里；这里只留一份转发，给主进程里别的模块用。
  */
 
-import {
-  backfillChunkFts,
-  searchChunksFts,
-} from '@reading/core/fts';
-import {
-  deleteBookWithDegrade,
-  deleteTopicWithDegrade,
-  moveBookToTopic,
-  updateChunkContextsBatch,
-  writeChapterPhase1,
-} from '@reading/core/commands';
 import { getApiKey, setApiKey } from '@reading/core/keychain';
 import { OCR_AUTO_MAX_PAGES, ocrBookPagesStatements, ocrLimitReason, ocrPdfFile, pdfFileSize } from '@reading/core/deepseek/pdfOcr';
 import { bookTextSourceFromDb, type ScannedPdfOcr } from '@reading/core/tools/bookText';
 import { isUiEn, setUiLanguage, tr } from '@reading/core/uiLang';
-import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '@reading/core/vector';
+import { SERVICE_COMMANDS } from '@reading/core/service';
 import {
   deleteComponent,
   listBookTextIds,
@@ -49,7 +38,7 @@ import {
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
-import { backupDatabase, enqueue, executeBatch, executor } from './db';
+import { dbSelect, executeBatch, serviceCommand } from './db';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -69,53 +58,15 @@ export async function runCommand(name: string, args: Args = {}): Promise<unknown
   return handler(args);
 }
 
-/** 走数据库队列的命令 */
-function db<T>(fn: () => Promise<T>): Promise<T> {
-  return enqueue(fn);
-}
-
 // ── 钥匙串、界面语言 ─────────────────────────────────────────────────────
 
 registerCommand('get_api_key', a => getApiKey(a.provider));
 registerCommand('set_api_key', a => setApiKey(a.provider, a.key ?? ''));
 registerCommand('set_ui_language', a => setUiLanguage(a.lang));
 
-// ── 数据 ─────────────────────────────────────────────────────────────────
+// ── 数据（在知识库服务里执行）────────────────────────────────────────────
 
-registerCommand('db_execute_batch', a => db(() => executeBatch(a.statements ?? [])));
-// 整理成主题文件夹之前备份一份主库（返回备份文件的绝对路径）
-registerCommand('db_backup', () => db(() => backupDatabase()));
-registerCommand('write_chapter_phase1', a =>
-  db(() => writeChapterPhase1(executor(), a.chapterChunk, a.paragraphChunks ?? [], a.sentences ?? [])),
-);
-registerCommand('write_chunk_embeddings_batch', a => db(() => writeChunkEmbeddingsBatch(executor(), a.embeddings ?? [])));
-registerCommand('search_similar_chunks', a =>
-  db(() =>
-    searchSimilarChunks(executor(), {
-      bookId: a.bookId,
-      queryEmbedding: a.queryEmbedding,
-      topK: a.topK,
-      chapterChunkIds: a.chapterChunkIds ?? null,
-    }),
-  ),
-);
-registerCommand('search_chunks_fts', a =>
-  db(() =>
-    searchChunksFts(executor(), {
-      bookId: a.bookId,
-      query: a.query,
-      topK: a.topK,
-      chapterChunkIds: a.chapterChunkIds ?? null,
-    }),
-  ),
-);
-registerCommand('backfill_chunk_fts', a => db(() => backfillChunkFts(executor(), a.bookId)));
-registerCommand('update_chunk_contexts_batch', a => db(() => updateChunkContextsBatch(executor(), a.items ?? [])));
-registerCommand('delete_book_with_degrade', a => db(() => deleteBookWithDegrade(executor(), a.input.bookId)));
-registerCommand('delete_topic_with_degrade', a => db(() => deleteTopicWithDegrade(executor(), a.topicId)));
-registerCommand('move_book_to_topic', a =>
-  db(() => moveBookToTopic(executor(), a.input.bookId, a.input.topicId ?? null, a.input.source)),
-);
+for (const cmd of SERVICE_COMMANDS) registerCommand(cmd, a => serviceCommand(cmd, a));
 
 // ── wiki 目录 ────────────────────────────────────────────────────────────
 
@@ -184,7 +135,7 @@ function importOcr(root: string): ScannedPdfOcr {
         return null;
       }
       const result = await withOcrSlot(() => ocrPdfFile(file, { apiKey, lang }));
-      if (result.some(page => page.text.trim())) await db(() => executeBatch(ocrBookPagesStatements(book.id, pages, result)));
+      if (result.some(page => page.text.trim())) await executeBatch(ocrBookPagesStatements(book.id, pages, result));
       return result;
     } catch (err) {
       console.warn('[bookOcr]', book.id, err);
@@ -193,13 +144,13 @@ function importOcr(root: string): ScannedPdfOcr {
   };
 }
 
-// PDF / EPUB / 转写稿的文字版（.reading/texts/<id>.md）：取数一条条排进数据库队列，写盘不占队列。
+// PDF / EPUB / 转写稿的文字版（.reading/texts/<id>.md）：取数一条条问知识库服务，写盘在这边。
 // EPUB 的章节由界面从文件现解析后带过来（chapters），其余格式查库。
 // ocr：导入时才带（界面只在导入 PDF 后传），扫描版在这里识字；存量补齐、逐页补抽之后的刷新不带，扫描版照旧跳过
 registerCommand('book_text_refresh', a =>
   refreshBookText(
     a.root,
-    bookTextSourceFromDb({ select: <T>(sql: string, params?: unknown[]) => db(() => executor().select<T>(sql, params)) }),
+    bookTextSourceFromDb({ select: dbSelect }),
     String(a.bookId ?? ''),
     {
       lang: isUiEn() ? 'en' : 'zh',
