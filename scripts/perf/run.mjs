@@ -242,7 +242,7 @@ async function main() {
     longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [] },
     notes: new Set(),
   };
-  const appScenarios = ['typing', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks'];
+  const appScenarios = ['typing', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
   if (appScenarios.some(want)) {
     log('生成固定测试库…');
     await prepareGolden(WORK);
