@@ -61,7 +61,7 @@ export function resumeWikiWrites(root: string, rel: string): void {
   for (const resume of resumers) resume(key);
 }
 
-export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, onSaved, guard }: {
+export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, onSaved, guard, pull }: {
   root: string | null;
   rel: string;
   /** 当前该落盘的整份文件内容（页头+正文+文末空白） */
@@ -79,6 +79,11 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   onSaved: (text: string) => void;
   /** 写盘前最后一道关：返回 false 就不写这一版、状态回到已保存（基线由调用方自己换） */
   guard?: (job: PendingWrite) => Promise<boolean>;
+  /**
+   * flush 前向调用方要一份比 text 更新的全文（编辑器自治：停笔同步之前，最新内容只在编辑器里）。
+   * 带着当时的 root+rel 与那一页的基线；与基线相同就说明改回去了，欠着的那一笔作废。返回 null = 没有更新的
+   */
+  pull?: () => { root: string | null; rel: string; text: string; baseline: string } | null;
 }): { state: WikiSaveState; flush: () => Promise<boolean> } {
   const [state, setState] = useState<WikiSaveState>('saved');
   const pendingWrite = useRef<PendingWrite | null>(null);
@@ -86,8 +91,8 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   const writing = useRef<Promise<void> | null>(null);
   const writeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const onSavedRef = useRef({ root, rel, onSaved, guard });
-  onSavedRef.current = { root, rel, onSaved, guard };
+  const onSavedRef = useRef({ root, rel, onSaved, guard, pull });
+  onSavedRef.current = { root, rel, onSaved, guard, pull };
   /** 已作废的页：这个实例不再写它们，直到换到那一页或 resume */
   const discarded = useRef(new Set<string>());
   /** 上一次提交时停着的页；只在真正换页时撤作废，StrictMode 重跑 effect 不算换页 */
@@ -153,6 +158,13 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
 
   const flush = useCallback(async () => {
     clearTimers();
+    const fresh = onSavedRef.current.pull?.();
+    if (fresh?.root) {
+      const key = writeKey(fresh.root, fresh.rel);
+      const job = pendingWrite.current;
+      if (fresh.text !== fresh.baseline) pendingWrite.current = { root: fresh.root, rel: fresh.rel, text: fresh.text };
+      else if (job && writeKey(job.root, job.rel) === key) pendingWrite.current = null;
+    }
     await doWrite();
     await doCommit();
     return pendingWrite.current === null;

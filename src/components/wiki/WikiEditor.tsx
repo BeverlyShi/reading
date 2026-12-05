@@ -289,7 +289,7 @@ export interface WikiEditorHandle {
   insertWikiLink: (title: string, alias?: string) => void;
 }
 
-export function WikiEditor({ body = '', onChange, document, onDocumentChange, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false, reviewMark, liveReview }: {
+export function WikiEditor({ body = '', onChange, document, onDocumentChange, onEdit, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false, reviewMark, liveReview }: {
   /** 初始正文（已剥掉 frontmatter）。换页面/换编辑模式时由 key 强制重建，不做受控同步 */
   body?: string;
   /** 每次改动回调一次最新正文 markdown，外壳拿它判断脏与保存 */
@@ -297,6 +297,12 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   /** 主题原生文档直接进出 JSON，不经过 Markdown 往返。 */
   document?: JSONContent;
   onDocumentChange?: (doc: JSONContent) => void;
+  /**
+   * 编辑器自治：给了它，每次击键只报「改了」并递一个现取全文的读函数，不再每键 getJSON / 转 Markdown，
+   * onChange / onDocumentChange 也不再被调用。文档真源留在编辑器实例里，什么时候取全文由调用方定
+   * （useWikiDocument：停笔后同步一次，flush / 换页 / 卸载时现取）。
+   */
+  onEdit?: (read: () => JSONContent) => void;
   readOnly?: boolean;
   /** 这一页的段落能不能被引用：待审查页的正文块 id 写不进磁盘，复制就不带出处（见 ReviewBody） */
   citable?: boolean;
@@ -353,6 +359,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
   topicGetterRef.current = getTopicRel;
   const suggestingRef = useRef(onSuggestingChange);
   suggestingRef.current = onSuggestingChange;
+  const onEditRef = useRef(onEdit);
+  onEditRef.current = onEdit;
   // 同一个信号两处用：外层据此暂缓自动保存，选中文字的气泡菜单据此让位（两个弹层不叠一起）
   const [suggesting, setSuggesting] = useState(false);
   const notifySuggesting = (active: boolean) => {
@@ -421,6 +429,8 @@ export function WikiEditor({ body = '', onChange, document, onDocumentChange, re
     },
     onUpdate: ({ editor: instance }) => {
       if (readOnly) return;
+      // 每键只递读函数：编辑器销毁后 state 仍在，卸载时 flush 照样取得到最后一版
+      if (onEditRef.current) { onEditRef.current(() => instance.getJSON()); return; }
       if (document) onDocumentChange?.(instance.getJSON());
       else onChange?.(docToMarkdown(instance.getJSON()));
     },

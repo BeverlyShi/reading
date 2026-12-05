@@ -51,7 +51,7 @@
  * 正文位置换成输出编辑器；右栏使用同一地图，输出页额外提供引用上下文。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { ChevronLeft, Map as MapIcon, PanelLeftOpen } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
@@ -67,8 +67,7 @@ import { cn } from '@/lib/utils';
 import { exclusiveTopicOutputs } from '@/services/topics/topicStats';
 import { topicMembers } from '@/services/wiki/topicRegions';
 import { TopicHome, TopicMapDrawer, type TopicHomeEmptyActions } from './TopicMapDrawer';
-import { readTreeOpen, readTreeWidth, TREE_DEFAULT_WIDTH, TREE_MAX_WIDTH, TREE_MIN_WIDTH, writeTreeOpen, writeTreeWidth } from './topicTreeOpen';
-import { usePanelResize } from '@/hooks/usePanelResize';
+import { getTopicTreeOpen, toggleTopicTreeOpen, TopicTreeColumn, TREE_CONTENT_WIDTH, useTopicTreeOpen } from './TopicTreeColumn';
 import { TopicDocumentLayout } from './TopicDocumentLayout';
 import { ColumnFrame } from './ColumnFrame';
 import { BookOriginalBody, bookIdOfTabRel, bookTabRel, DocCardFrame } from './DocCard';
@@ -527,51 +526,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     writeOutlineOpen(!outlineOpen);
     setOutlineOpen(!outlineOpen);
   };
-  // 换到别的主题时按那个主题自己的记录重读（渲染时就对齐，不闪一帧）
-  const [tree$, setTree$] = useState(() => ({ rel: page.rel, open: readTreeOpen(page.rel) }));
-  if (tree$.rel !== page.rel) setTree$({ rel: page.rel, open: readTreeOpen(page.rel) });
-  const treeOpen = tree$.rel === page.rel ? tree$.open : readTreeOpen(page.rel);
-  const toggleTree = useCallback(() => {
-    setTree$(prev => {
-      writeTreeOpen(prev.rel, !prev.open);
-      return { ...prev, open: !prev.open };
-    });
-  }, []);
-  const setTreeOpen = useCallback((open: boolean) => {
-    setTree$(prev => {
-      if (prev.open === open) return prev;
-      writeTreeOpen(prev.rel, open);
-      return { ...prev, open };
-    });
-  }, []);
-  const treeSeamPaper = useRef<HTMLDivElement | null>(null);
-  // 树宽：右边那条缝能拖（220–400），过窄吸附收起；所有主题共用一个宽度
-  const [treeWidth, setTreeWidth] = useState(readTreeWidth);
-  const treeSeam = usePanelResize({
-    open: treeOpen,
-    width: treeWidth,
-    min: TREE_MIN_WIDTH,
-    // 白纸里给内容区至少留 380
-    max: () => Math.min(TREE_MAX_WIDTH, (treeSeamPaper.current?.clientWidth ?? Infinity) - 380),
-    defaultWidth: TREE_DEFAULT_WIDTH,
-    collapsedWidth: 0,
-    onOpenChange: setTreeOpen,
-    onWidthChange: width => { setTreeWidth(width); writeTreeWidth(width); },
-    target: handle => treeSeamPaper.current?.querySelector<HTMLElement>('[data-topic-tree]') ?? handle.parentElement,
-    apply: (el, px) => el.style.setProperty('--tree-w', `${px}px`),
-  });
-  // ⌘\ / Ctrl+\ 开合文件树（全局侧栏是 ⌘B）
-  useEffect(() => {
-    if (!tree) return;
-    const onKey = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === '\\') {
-        event.preventDefault();
-        toggleTree();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [tree, toggleTree]);
+  // 文件树开合与宽度都在 TopicTreeColumn（按主题记的小 store）：开合不让整个外壳重渲
+  const pageRel = page.rel;
+  const toggleTree = useCallback(() => toggleTopicTreeOpen(pageRel), [pageRel]);
   // 研究笔记（主标签）有正文才出目录；没正文的主题主标签是概览卡
   const mainOutline = page.noResearchNote ? null : { open: outlineOpen, onToggle: toggleOutline };
   const mapRequest = useRef(0);
@@ -713,7 +670,8 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     mapInline: homeVisible,
     outlineOpen,
     toggleOutline,
-    treeOpen,
+    // 现取：外壳不订阅开合（订阅了开合就又是整页重渲）
+    get treeOpen() { return getTopicTreeOpen(pageRel); },
     toggleTree,
     mapGraph: map.graph,
     focus: focusPane && focusRel ? {
@@ -913,7 +871,9 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
               )}
               {/* 主题里停在首页时标签条整条不出（标签都还记着）；分屏时两栏都留着，标签还能拖回来 */}
               {/* 有文件树时标签条一直在：首页不占标签，但树收起后展开按钮挂在标签条最左 */}
-              {!focusing && !(left && !tree && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TabStrip
+              {!focusing && !(left && !tree && !split && pane.tabs.find(tab => tab.id === pane.activeId)?.main) && <TreeAwareTabStrip
+                treeRel={tree && paneIndex === 0 ? page.rel : null}
+                onExpandTree={toggleTree}
                 pane={pane}
                 index={index}
                 mainTitle={title}
@@ -933,18 +893,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                 onClosePane={split ? () => dispatch({ type: 'closePane', pane: pane.id }) : undefined}
                 topRow={!!left}
                 pills={!!tree}
-                leading={tree && !treeOpen && paneIndex === 0 ? (
-                  <button
-                    type="button"
-                    onClick={toggleTree}
-                    aria-label={t('tabs.expandTree')}
-                    aria-expanded="false"
-                    title={t('tabs.expandTreeShortcut')}
-                    className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <PanelLeftOpen aria-hidden="true" className="size-3.5" />
-                  </button>
-                ) : left && !tree && paneIndex === 0 ? (
+                leading={left && !tree && paneIndex === 0 ? (
                   <button
                     type="button"
                     aria-label={t('tabs.backToTopicHome')}
@@ -1075,35 +1024,14 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       // 第一行（树顶那一行、标签）中线对齐红绿灯（y≈32，与侧栏收起按钮同一条线），照原型：白纸离窗口顶 8、
       // 托盘再往里 8，树顶 32 高的那一行落在 16–48；标签条 48 高从 8 起，中线也是 32
       <div className="h-full bg-sidebar py-2 pr-2">
-        <div ref={treeSeamPaper} className="flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
-          <div className="relative flex shrink-0">
-            {/* 树一直挂着，开合只动外层宽度（默认 264 = 托盘 248 + 左右各 8 ↔ 0），与全局侧栏同一个 200ms 缓出；
-                宽度是 --tree-w，拖那条缝时直接改它（拖动中 data-resizing 关掉过渡）；收起后 inert，焦点和读屏都进不去 */}
-            <div
-              data-topic-tree=""
-              inert={!treeOpen || undefined}
-              style={{ '--tree-w': `${treeWidth}px` } as CSSProperties}
-              className={cn(
-                'flex min-h-0 shrink-0 overflow-hidden transition-[width] duration-200 ease-out motion-reduce:transition-none data-resizing:transition-none',
-                treeOpen ? 'w-(--tree-w)' : 'w-0',
-              )}
-            >
-              <div className="flex min-h-0 w-(--tree-w) shrink-0 p-2">{tree(workspace)}</div>
+        <div data-tree-paper="" className="group/paper flex h-full min-h-0 overflow-hidden rounded-xl bg-background shadow-card">
+          <TopicTreeColumn rel={page.rel}>{tree(workspace)}</TopicTreeColumn>
+          {/* 右边内容区按「树开着时」定宽、居中：树开合只挪它的位置，正文宽度不变、不重排 */}
+          <div className="flex min-w-0 flex-1 flex-col items-center">
+            <div className="flex min-h-0 max-w-full flex-1 flex-col" style={{ width: TREE_CONTENT_WIDTH }}>
+              {head?.(workspace)}
+              {row}
             </div>
-            {/* 树与内容之间那条缝：悬停出细线；拖动调宽、拖过头吸附收起，点一下收起 / 展开，双击回默认宽（键盘走树顶的按钮或 ⌘\）。
-                放在树外面，收起后贴着白纸左边还能拖出来 */}
-            <button
-              type="button"
-              tabIndex={-1}
-              aria-hidden="true"
-              title={treeOpen ? t('tabs.resizeTreeHint') : t('tabs.expandTreeShortcut')}
-              {...treeSeam}
-              className="absolute inset-y-2 -right-1 z-10 w-2 cursor-col-resize touch-none after:absolute after:inset-y-0 after:left-[3px] after:w-0.5 after:rounded-full after:transition-colors hover:after:bg-border active:after:bg-fg-4"
-            />
-          </div>
-          <div className="flex min-w-0 flex-1 flex-col">
-            {head?.(workspace)}
-            {row}
           </div>
         </div>
       </div>
@@ -1114,5 +1042,34 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
       {head?.(workspace)}
       {row}
     </div>
+  );
+}
+
+/**
+ * 标签条 + 树收起后挂在最左的「展开」按钮：只有它订阅树的开合，开合时外壳不重渲。
+ * treeRel 给 null = 这一栏不挂展开按钮（没有树或不是第一栏），leading 原样用调用方给的
+ */
+function TreeAwareTabStrip({ treeRel, onExpandTree, leading, ...props }: ComponentProps<typeof TabStrip> & {
+  treeRel: string | null;
+  onExpandTree: () => void;
+}) {
+  const { t } = useTranslation('page');
+  const treeOpen = useTopicTreeOpen(treeRel);
+  return (
+    <TabStrip
+      {...props}
+      leading={treeRel && !treeOpen ? (
+        <button
+          type="button"
+          onClick={onExpandTree}
+          aria-label={t('tabs.expandTree')}
+          aria-expanded="false"
+          title={t('tabs.expandTreeShortcut')}
+          className="mr-1 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden hover:bg-foreground/[0.05] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <PanelLeftOpen aria-hidden="true" className="size-3.5" />
+        </button>
+      ) : leading}
+    />
   );
 }
