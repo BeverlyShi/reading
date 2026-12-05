@@ -78,8 +78,7 @@
   "ai": {
     "requestTimeout": "AI request timed out (no response for {{seconds}} s). Try again.",
     "streamIdle": "AI response stopped (no data for {{seconds}} s). Try again.",
-    "noApiKey": "No {{provider}} API key set. Add one in Settings.",
-    "jsonParseFailed": "Couldn't parse JSON"
+    "noApiKey": "No {{provider}} API key set. Add one in Settings."
   },
   "indexing": {
     "noTextPdf": "This PDF has no extractable text, so it can't be indexed for semantic search.",
