@@ -4,6 +4,8 @@
  */
 import { isTauri } from './env';
 import { getDb } from './db';
+import { familyKey } from '@reading/core/api';
+import { getApi } from './api';
 
 export interface TranscriptSegmentInput {
   idx: number;
@@ -156,23 +158,15 @@ export async function findTranscriptMsByQuote(bookId: string, quote: string): Pr
 }
 
 // ── 播放进度（红线②：用播放时间，不套 CFI）——走 settings 表，免迁移 ──────────────
-const POS_PREFIX = 'transcript_pos:';
-
 export async function getTranscriptPosition(bookId: string): Promise<number> {
   if (!isTauri()) return 0;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [POS_PREFIX + bookId]);
-  const ms = Number(rows[0]?.value);
+  const ms = Number(await getApi().call('settings.get', { key: familyKey('transcript_pos', bookId) }));
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
 export async function saveTranscriptPosition(bookId: string, ms: number): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [POS_PREFIX + bookId, String(Math.round(ms))],
-  );
+  await getApi().call('settings.set', { key: familyKey('transcript_pos', bookId), value: Math.round(ms) });
 }
 
 /** 秒 → mm:ss（时间码 chip） */

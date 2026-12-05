@@ -1,14 +1,19 @@
-import { getDb } from '@/services/db';
+import { getApi } from '@/services/api';
+import { KNOWLEDGE_LAYOUT_V4_KEY, readLegacyRow, writeLegacyRow } from '@/services/api/legacySettingsRows';
 import i18n from '@/i18n';
 import type { GraphPoint, GraphPositions } from './relationMapTypes';
 
 let writes: Promise<void> = Promise.resolve();
 
-function saveSetting(key: string, value: unknown) {
-  return getDb().then(db => db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, JSON.stringify(value)],
-  ));
+// v5 与分组走契约登记的设置（settings.*）；v4 不在契约里，经 legacySettingsRows 读写（任务 10 接手升级换算后删）
+function saveSetting(key: typeof MAP_KEY | typeof GROUPS_KEY, value: unknown) {
+  return getApi().call('settings.set', { key, value });
+}
+
+/** 设置里存的 JSON 值 → 原始文本（parse* 系列按文本校验）；没设过为 null */
+async function readSettingText(key: typeof MAP_KEY | typeof GROUPS_KEY): Promise<string | null> {
+  const value = await getApi().call('settings.get', { key });
+  return value === null ? null : JSON.stringify(value);
 }
 
 const isPoint = (point: unknown): point is GraphPoint => !!point && typeof point === 'object' && 'x' in point && 'y' in point
@@ -48,9 +53,7 @@ export function parseMapLayouts(value: string | null): MapStore {
 }
 
 async function readMapStore(): Promise<MapStore> {
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [MAP_KEY]);
-  return parseMapLayouts(rows[0]?.value ?? null);
+  return parseMapLayouts(await readSettingText(MAP_KEY));
 }
 
 /** 这个根还没有 v5 记录（升级后第一次）返回 null，调用方拿 v4 换算一次 */
@@ -71,7 +74,7 @@ export function saveMapLayout(root: string, doc: MapLayoutDoc): Promise<void> {
 }
 
 /** v4 的整张地图绝对坐标：只剩升级换算时读一次 */
-const KEY = 'wiki_graph_layout_v4';
+const KEY = KNOWLEDGE_LAYOUT_V4_KEY;
 type LayoutStore = Record<string, GraphPositions>;
 
 export function parseKnowledgeLayouts(value: string | null): LayoutStore {
@@ -86,9 +89,7 @@ export function parseKnowledgeLayouts(value: string | null): LayoutStore {
 }
 
 async function readStore(): Promise<LayoutStore> {
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [KEY]);
-  return parseKnowledgeLayouts(rows[0]?.value ?? null);
+  return parseKnowledgeLayouts(await readLegacyRow(KEY));
 }
 
 export async function readKnowledgeLayout(root: string): Promise<GraphPositions> {
@@ -116,9 +117,7 @@ export function parseKnowledgeGroups(value: string | null): GroupStore {
 }
 
 async function readGroupStore(): Promise<GroupStore> {
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [GROUPS_KEY]);
-  return parseKnowledgeGroups(rows[0]?.value ?? null);
+  return parseKnowledgeGroups(await readSettingText(GROUPS_KEY));
 }
 
 export async function readKnowledgeGroups(root: string): Promise<KnowledgeGroups> {
@@ -201,7 +200,7 @@ export function remapKnowledgeMapIds(root: string, map: KnowledgeRelMap): Promis
     if (nextDocs !== docs) await saveSetting(MAP_KEY, nextDocs);
     const layouts = await readStore();
     const nextLayouts = remapKnowledgeLayouts(layouts, root, map);
-    if (nextLayouts !== layouts) await saveSetting(KEY, nextLayouts);
+    if (nextLayouts !== layouts) await writeLegacyRow(KEY, JSON.stringify(nextLayouts));
     const groups = await readGroupStore();
     const nextGroups = remapKnowledgeGroups(groups, root, map);
     if (nextGroups !== groups) await saveSetting(GROUPS_KEY, nextGroups);
