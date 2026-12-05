@@ -52,6 +52,7 @@ import { startPdfPagesBackfill } from '@/services/pdfPagesBackfill';
 import { startBookTextBackfill } from '@/services/bookTextService';
 import { startYouTubeArticleRepair } from '@/services/youtubeArticleRepair';
 import { publishAppView } from '@/services/appContextService';
+import { setDiagView } from '@/services/diagSink';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
@@ -153,7 +154,8 @@ function App() {
   // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
   useEffect(() => { initMcpBridgeListener(); }, []);
   // MCP 的 get_app_context 要知道用户停在哪一屏：栈顶一变就发布出去（见 appContextService）
-  useEffect(() => { publishAppView(view); }, [view]);
+  // 诊断日志与长任务探针也要知道当前在哪类页面（只记页面类型，不记文件名）
+  useEffect(() => { publishAppView(view); setDiagView(view); }, [view]);
 
   // 订阅：应用级起一次拉取调度（store 里有单例守卫，StrictMode 重跑不会多起一个定时器）。
   // 红点要在任何 tab 上都能亮，所以不能等用户切到订阅再拉。
