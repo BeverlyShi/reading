@@ -3,14 +3,14 @@
  */
 
 import { useEffect, useRef } from 'react';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
+import { PRIORITY_THUMB, type PdfDocHandle } from '@/services/pdf/pdfiumClient';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 
 const THUMB_WIDTH = 96;
 
-function Thumb({ pdfDoc, pageNum, active, aspect, onJump }: {
-  pdfDoc: PDFDocumentProxy;
+function Thumb({ doc, pageNum, active, aspect, onJump }: {
+  doc: PdfDocHandle;
   pageNum: number;
   active: boolean;
   /** 高 / 宽：画出来之前按第一页的比例占位 */
@@ -25,31 +25,29 @@ function Thumb({ pdfDoc, pageNum, active, aspect, onJump }: {
     const el = buttonRef.current;
     if (!el) return;
     let drawn = false;
-    let task: { cancel: () => void } | null = null;
-    const draw = async () => {
+    let req: { cancel: () => void } | null = null;
+    const draw = () => {
       drawn = true;
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      try {
-        const page = await pdfDoc.getPage(pageNum);
-        const base = page.getViewport({ scale: 1 });
-        const dpr = window.devicePixelRatio || 1;
-        const viewport = page.getViewport({ scale: (THUMB_WIDTH / base.width) * dpr });
-        canvas.width = viewport.width;
-        canvas.height = viewport.height;
-        task = page.render({ canvas, viewport });
-        await (task as unknown as { promise: Promise<void> }).promise;
-        page.cleanup();
-      } catch {
-        // 取消或画不出来：留着占位
-      }
+      const size = doc.pages[pageNum - 1];
+      if (!size) return;
+      const dpr = window.devicePixelRatio || 1;
+      const r = doc.render(pageNum - 1, (THUMB_WIDTH / size.width) * dpr, PRIORITY_THUMB);
+      req = r;
+      r.promise.then(bitmap => {
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext('bitmaprenderer');
+        if (!canvas || !ctx) { bitmap.close(); return; }
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        ctx.transferFromImageBitmap(bitmap);
+      }, () => { /* 取消或画不出来：留着占位 */ });
     };
     const observer = new IntersectionObserver(entries => {
-      if (!drawn && entries.some(entry => entry.isIntersecting)) void draw();
+      if (!drawn && entries.some(entry => entry.isIntersecting)) draw();
     }, { rootMargin: '200px' });
     observer.observe(el);
-    return () => { observer.disconnect(); task?.cancel(); };
-  }, [pdfDoc, pageNum]);
+    return () => { observer.disconnect(); req?.cancel(); };
+  }, [doc, pageNum]);
 
   useEffect(() => {
     if (active) buttonRef.current?.scrollIntoView?.({ block: 'nearest' });
@@ -74,8 +72,8 @@ function Thumb({ pdfDoc, pageNum, active, aspect, onJump }: {
   );
 }
 
-export function PdfThumbnails({ pdfDoc, numPages, currentPage, aspect, onJump }: {
-  pdfDoc: PDFDocumentProxy;
+export function PdfThumbnails({ doc, numPages, currentPage, aspect, onJump }: {
+  doc: PdfDocHandle;
   numPages: number;
   currentPage: number;
   aspect: number;
@@ -85,7 +83,7 @@ export function PdfThumbnails({ pdfDoc, numPages, currentPage, aspect, onJump }:
   return (
     <nav aria-label={t('pdf.thumbnails')} className="flex w-[124px] shrink-0 flex-col items-center gap-1 overflow-y-auto bg-hover px-1.5 py-2">
       {Array.from({ length: numPages }, (_, i) => i + 1).map(pageNum => (
-        <Thumb key={pageNum} pdfDoc={pdfDoc} pageNum={pageNum} active={pageNum === currentPage} aspect={aspect} onJump={onJump} />
+        <Thumb key={pageNum} doc={doc} pageNum={pageNum} active={pageNum === currentPage} aspect={aspect} onJump={onJump} />
       ))}
     </nav>
   );

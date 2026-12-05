@@ -1,13 +1,21 @@
-import 'pdfjs-dist/web/pdf_viewer.css';
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent } from 'react';
-import * as pdfjsLib from 'pdfjs-dist';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
+/**
+ * PdfReader — PDF 的连续滚动阅读器。
+ *
+ * 2026-12-05 起换成 PDFium 后台线程（services/pdf/pdfiumClient）：解析、画页、抽文字、查找都不在界面线程上，
+ * 原来 pdf.js 在界面线程上画页，打开一本书、拖宽窄时会整屏卡住。这边只做三件事：
+ * 1. 排版：页面尺寸一开文档就全知道，按倍数算出每页的位置（pdfLayout），只挂视野附近几页；
+ * 2. 尺寸变化（拖宽窄、面板开合、缩放）时，页框和文字层立刻跟着变，位图先用 CSS 拉着，停下 150ms 后才按新倍数重画；
+ * 3. 贴图：后台线程转交来的 ImageBitmap 直接放进 canvas。
+ */
+
+import './pdfReader.css';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { PdfPage } from './PdfPage';
 import { PdfThumbnails } from './PdfThumbnails';
 import { PdfToolbar, type PdfFindState } from './PdfToolbar';
-import { findPdfPage } from './findPdfPage';
-import { countMatches, fitScale, steppedScale, type PdfZoom } from './pdfZoom';
+import { fitScale, steppedScale, type PdfZoom } from './pdfZoom';
+import { currentPageAt, layoutPages, PAGE_GAP, pageAtY, renderScaleFor, visibleRange, type PdfLayout } from './pdfLayout';
 import { parsePosition, formatPagePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { Book } from '@/types/book';
@@ -16,12 +24,14 @@ import { isTauri } from '@/services/env';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
+import { openPdf, PdfCancelled, PRIORITY_NEARBY, PRIORITY_VISIBLE, type PdfDocHandle, type PdfRequest, type PdfTextRun } from '@/services/pdf/pdfiumClient';
 
-// Worker configured in pdf.ts parser; reuse the same static path
-pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs';
-
-const INITIAL_RENDER_PAGES = 3;
-const PRELOAD_MARGIN = 2; // pages to pre-render ahead/behind viewport
+/** 尺寸停下来多久才按新倍数重画位图 */
+const RERENDER_SETTLE_MS = 150;
+/** 滚动容器左右留白（px-4） */
+const SIDE_PADDING = 16;
+/** 查找框停手多久才开始整本找 */
+const FIND_DEBOUNCE_MS = 250;
 
 interface PdfReaderProps {
   book: Book;
@@ -29,239 +39,220 @@ interface PdfReaderProps {
   onSelect?: (params: SelectionParams) => void;
 }
 
+/** value 停住 ms 毫秒后才跟上；从 0（还没量到）变成有值时立刻跟上 */
+function useSettled(value: number, ms: number): number {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    if (value === settled) return;
+    if (!settled) { setSettled(value); return; }
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, settled, ms]);
+  return settled;
+}
+
+/** 视野顶边落在哪页、在那页里的比例：倍数一变按它把视野放回原处 */
+interface ScrollAnchor {
+  page: number;
+  frac: number;
+}
+
+function anchorOf(layout: PdfLayout, scrollTop: number): ScrollAnchor {
+  const page = pageAtY(layout, scrollTop);
+  const height = layout.heights[page] || 1;
+  return { page, frac: (scrollTop - layout.tops[page]) / height };
+}
+
 export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
   ({ book, onProgress, onSelect }, ref) => {
     const { t } = useTranslation('reader');
-    const scrollRef        = useRef<HTMLDivElement>(null);
-    const [pdfDoc, setPdfDoc]         = useState<PDFDocumentProxy | null>(null);
-    const [numPages, setNumPages]     = useState(0);
-    const [scale, setScale]           = useState(1);
-    const [currentPage, setCurrentPage] = useState(1);
-    const [renderedPages, setRenderedPages] = useState<Set<number>>(new Set([1, 2, 3]));
-    const [zoom, setZoom]             = useState<PdfZoom>('width');
-    const [thumbs, setThumbs]         = useState(false);
-    const [find, setFind]             = useState<PdfFindState | null>(null);
+    const scrollRef = useRef<HTMLDivElement>(null);
+    const [doc, setDoc] = useState<PdfDocHandle | null>(null);
+    const [error, setError] = useState<string | null>(null);
+    const [zoom, setZoom] = useState<PdfZoom>('width');
+    const [box, setBox] = useState({ width: 0, height: 0 });
+    const [scrollTop, setScrollTop] = useState(0);
+    const [thumbs, setThumbs] = useState(false);
+    const [find, setFind] = useState<PdfFindState | null>(null);
     const [findFocusSeq, setFindFocusSeq] = useState(0);
-    /** 每页的文字，查找时才抽，抽过的留着 */
-    const pageTextsRef = useRef<Map<number, string>>(new Map());
-    const findSeqRef = useRef(0);
-    const [loading, setLoading]       = useState(true);
-    const [error, setError]           = useState<string | null>(null);
-    const nativeSizeRef = useRef({ width: 0, height: 0 });
-    const loadingTaskRef = useRef<{ destroy: () => Promise<void> } | null>(null);
+    const findReqRef = useRef<PdfRequest<number[]> | null>(null);
 
-    // ── Load PDF ─────────────────────────────────────────────────────────────
+    // ── 开文档：读文件 → 转交给后台线程 ─────────────────────────────────────
     useEffect(() => {
       let cancelled = false;
-      setLoading(true);
+      let opened: PdfDocHandle | null = null;
+      setDoc(null);
       setError(null);
-
       (async () => {
         try {
-          let buffer: ArrayBuffer;
-          if (isTauri()) {
-            const { readFile } = await import('@/platform');
-            const bytes = await readFile(resolveBookPath(book, useWikiStore.getState().root));
-            buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-          } else {
-            throw new Error(t('pdf.tauriOnly'));
-          }
-
-          const task = pdfjsLib.getDocument({ data: buffer });
-          loadingTaskRef.current = task;
-          const doc = await task.promise;
-          if (cancelled) { await task.destroy(); return; }
-
-          // Cache native page size for scale calculation
-          const firstPage = await doc.getPage(1);
-          const vp = firstPage.getViewport({ scale: 1 });
-          firstPage.cleanup();
-          nativeSizeRef.current = { width: vp.width, height: vp.height };
-          pageTextsRef.current = new Map();
-
-          if (!cancelled) {
-            setPdfDoc(doc);
-            setNumPages(doc.numPages);
-            // Compute initial scale once scroll container is measured
-            const containerW = scrollRef.current?.clientWidth ?? 800;
-            setScale(fitScale('width', { width: containerW, height: 0 }, nativeSizeRef.current));
-          }
+          if (!isTauri()) throw new Error(t('pdf.tauriOnly'));
+          const { readFile } = await import('@/platform');
+          const bytes = await readFile(resolveBookPath(book, useWikiStore.getState().root));
+          const buffer = (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+            ? bytes.buffer
+            : bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength)) as ArrayBuffer;
+          const handle = await openPdf(buffer);
+          if (cancelled) { handle.close(); return; }
+          opened = handle;
+          setDoc(handle);
         } catch (e) {
-          if (!cancelled) setError(String(e));
-        } finally {
-          if (!cancelled) setLoading(false);
+          if (!cancelled) setError(String(e instanceof Error ? e.message : e));
         }
       })();
-
       return () => {
         cancelled = true;
-        loadingTaskRef.current?.destroy().catch(() => {});
+        opened?.close();
       };
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [book.id, book.filePath, book.relPath]);
 
-    // ── Restore initial scroll position ──────────────────────────────────────
-    const initialPositionApplied = useRef(false);
-    const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-    useEffect(() => {
-      if (!pdfDoc || initialPositionApplied.current) return;
-      const pos = book.progress?.cfiPosition;
-      if (!pos) return;
-      const parsed = parsePosition(pos);
-      if (parsed.type !== 'page') return;
-      initialPositionApplied.current = true;
-      // Small delay so page placeholder divs exist in DOM
-      restoreTimerRef.current = setTimeout(() => {
-        restoreTimerRef.current = null;
-        findPdfPage(scrollRef.current, parsed.page)?.scrollIntoView({ block: 'start' });
-      }, 100);
-    }, [pdfDoc, book.progress?.cfiPosition]);
+    // 每本书一份文字缓存（页挂上卸下不重抽）
+    const textCache = useMemo(() => new Map<number, PdfTextRun[]>(), [doc]);
 
-    useEffect(() => () => { if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current); }, []);
-
-    // ── ResizeObserver: 适应宽度 / 整页时跟着窗口大小算倍数 ─────────────────────
-    useEffect(() => {
+    // ── 量阅读区：滚动容器一直挂着，开文档前就量好，第一张图就按真实宽度画 ─────────
+    useLayoutEffect(() => {
       const el = scrollRef.current;
-      if (!el || !nativeSizeRef.current.width) return;
-      const apply = (width: number, height: number) => {
-        if (width > 0) setScale(fitScale(zoom, { width, height }, nativeSizeRef.current));
-      };
-      const obs = new ResizeObserver(([entry]) => apply(entry.contentRect.width, entry.contentRect.height));
+      if (!el) return;
+      const apply = () => setBox(prev => {
+        const width = Math.max(0, el.clientWidth - SIDE_PADDING * 2);
+        const height = Math.max(0, el.clientHeight - PAGE_GAP * 2);
+        return prev.width === width && prev.height === height ? prev : { width, height };
+      });
+      apply();
+      const obs = new ResizeObserver(apply);
       obs.observe(el);
       return () => obs.disconnect();
-    }, [pdfDoc, zoom]);
-
-    // 改了倍数，当前这一页还留在视野顶上
-    const keepPage = useCallback((page: number) => {
-      requestAnimationFrame(() => findPdfPage(scrollRef.current, page)?.scrollIntoView({ block: 'start' }));
     }, []);
 
-    const setZoomMode = useCallback((next: PdfZoom) => {
-      setZoom(next);
+    const first = doc?.pages[0];
+    const scale = first && box.width > 0 ? fitScale(zoom, box, first) : 0;
+    const settledScale = useSettled(scale, RERENDER_SETTLE_MS);
+    const layout = useMemo(() => (doc && scale > 0 ? layoutPages(doc.pages, scale) : null), [doc, scale]);
+    const viewport = box.height + PAGE_GAP * 2;
+
+    // ── 倍数一变：视野按原来那页的同一位置放回去 ─────────────────────────────
+    const anchorRef = useRef<ScrollAnchor | null>(null);
+    const layoutRef = useRef<PdfLayout | null>(null);
+    useLayoutEffect(() => {
       const el = scrollRef.current;
-      if (el) {
-        const style = getComputedStyle(el);
-        const width = el.clientWidth - Number.parseFloat(style.paddingLeft) - Number.parseFloat(style.paddingRight);
-        const height = el.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
-        setScale(fitScale(next, { width, height }, nativeSizeRef.current));
-      }
-      keepPage(currentPage);
-    }, [currentPage, keepPage]);
+      const prev = layoutRef.current;
+      layoutRef.current = layout;
+      if (!el || !layout || !prev || prev === layout) return;
+      const anchor = anchorRef.current ?? anchorOf(prev, el.scrollTop);
+      const page = Math.min(anchor.page, layout.tops.length - 1);
+      el.scrollTop = layout.tops[page] + anchor.frac * layout.heights[page];
+      setScrollTop(el.scrollTop);
+    }, [layout]);
 
-    const zoomStep = useCallback((direction: 1 | -1) => {
-      const next = steppedScale(scale, direction);
-      setZoom(next);
-      setScale(next);
-      keepPage(currentPage);
-    }, [currentPage, keepPage, scale]);
-
-    // ── Lazy rendering: expand rendered set as user scrolls ──────────────────
-    const handlePageVisible = useCallback((pageNum: number) => {
-      setCurrentPage(pageNum);
-      setRenderedPages(prev => {
-        const next = new Set(prev);
-        for (let i = Math.max(1, pageNum - PRELOAD_MARGIN); i <= Math.min(numPages, pageNum + PRELOAD_MARGIN + 1); i++) {
-          next.add(i);
-        }
-        // Evict pages far from viewport to save memory
-        for (const p of next) {
-          if (p < pageNum - 5 || p > pageNum + 5) next.delete(p);
-        }
-        return next;
+    // ── 滚动：每帧最多更新一次 ──────────────────────────────────────────────
+    const scrollFrame = useRef(0);
+    const onScroll = useCallback(() => {
+      if (scrollFrame.current) return;
+      scrollFrame.current = requestAnimationFrame(() => {
+        scrollFrame.current = 0;
+        const el = scrollRef.current;
+        if (!el) return;
+        setScrollTop(el.scrollTop);
+        const current = layoutRef.current;
+        if (current) anchorRef.current = anchorOf(current, el.scrollTop);
       });
-    }, [numPages]);
+    }, []);
+    useEffect(() => () => cancelAnimationFrame(scrollFrame.current), []);
 
-    // ── Emit progress when current page changes ───────────────────────────────
+    const scrollToPage = useCallback((page: number, smooth = false) => {
+      const el = scrollRef.current;
+      const current = layoutRef.current;
+      if (!el || !current) return false;
+      const index = Math.max(0, Math.min(page - 1, current.tops.length - 1));
+      const top = Math.max(0, current.tops[index] - PAGE_GAP / 2);
+      anchorRef.current = anchorOf(current, top);
+      el.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+      setScrollTop(top);
+      return true;
+    }, []);
+
+    // ── 恢复上次读到的页（只在第一次排好版时） ────────────────────────────────
+    const initialPositionApplied = useRef(false);
+    useLayoutEffect(() => {
+      if (!layout || initialPositionApplied.current) return;
+      initialPositionApplied.current = true;
+      const pos = book.progress?.cfiPosition;
+      const parsed = pos ? parsePosition(pos) : null;
+      if (parsed?.type === 'page' && parsed.page > 1) scrollToPage(parsed.page);
+    }, [layout, book.progress?.cfiPosition, scrollToPage]);
+
+    const numPages = doc?.pages.length ?? 0;
+    const currentPage = layout ? currentPageAt(layout, scrollTop, viewport) + 1 : 1;
+    const currentPageRef = useRef(currentPage);
+    currentPageRef.current = currentPage;
+
     useEffect(() => {
       if (!numPages) return;
-      const pct = Math.round((currentPage / numPages) * 100);
-      onProgress(formatPagePosition(currentPage), pct);
+      onProgress(formatPagePosition(currentPage), Math.round((currentPage / numPages) * 100));
     }, [currentPage, numPages, onProgress]);
 
-    const jumpToPage = useCallback((page: number) => {
-      findPdfPage(scrollRef.current, page)?.scrollIntoView({ block: 'start' });
-      handlePageVisible(page);
-    }, [handlePageVisible]);
+    // ── 缩放 ─────────────────────────────────────────────────────────────────
+    const setZoomMode = useCallback((next: PdfZoom) => setZoom(next), []);
+    const zoomStep = useCallback((direction: 1 | -1) => {
+      setZoom(steppedScale(scale || 1, direction));
+    }, [scale]);
 
-    // ── 文档内查找：逐页抽文字（抽过的留着），有命中就跳到当前页之后最近的那一页 ──────
-    const runFind = useCallback(async (query: string) => {
-      const seq = ++findSeqRef.current;
+    // ── 文档内查找：后台线程整本找，跳到当前页之后最近的命中页 ──────────────────
+    const findTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const runFind = useCallback((query: string) => {
+      findReqRef.current?.cancel();
+      findReqRef.current = null;
+      clearTimeout(findTimer.current);
       setFind({ query, pages: query.trim() ? null : [], at: 0 });
-      if (!pdfDoc || !query.trim()) return;
-      const pages: number[] = [];
-      for (let n = 1; n <= pdfDoc.numPages; n++) {
-        let text = pageTextsRef.current.get(n);
-        if (text === undefined) {
-          try {
-            const page = await pdfDoc.getPage(n);
-            const content = await page.getTextContent();
-            text = content.items.map(item => ('str' in item ? (item as { str: string }).str : '')).join('');
-            page.cleanup();
-          } catch {
-            text = '';
-          }
-          pageTextsRef.current.set(n, text);
-        }
-        // 打字快的时候旧查询让路
-        if (seq !== findSeqRef.current) return;
-        if (countMatches(text, query) > 0) pages.push(n);
-      }
-      const at = Math.max(0, pages.findIndex(page => page >= currentPage));
-      setFind({ query, pages, at });
-      if (pages.length > 0) jumpToPage(pages[at]);
-    }, [currentPage, jumpToPage, pdfDoc]);
+      if (!doc || !query.trim()) return;
+      // 边打边找：停手 250ms 再整本找一遍（PDFium 正在找的那一趟停不下来，别每个字都排一趟）
+      findTimer.current = setTimeout(() => {
+        const req = doc.search(query.trim());
+        findReqRef.current = req;
+        req.promise.then(found => {
+          if (findReqRef.current !== req) return;
+          const pages = found.map(index => index + 1);
+          const at = Math.max(0, pages.findIndex(page => page >= currentPageRef.current));
+          setFind({ query, pages, at });
+          if (pages.length > 0) scrollToPage(pages[at]);
+        }, error => {
+          if (error instanceof PdfCancelled || findReqRef.current !== req) return;
+          setFind({ query, pages: [], at: 0 });
+        });
+      }, FIND_DEBOUNCE_MS);
+    }, [doc, scrollToPage]);
 
     const stepFind = useCallback((direction: 1 | -1) => {
       if (!find?.pages?.length) return;
       const at = (find.at + direction + find.pages.length) % find.pages.length;
       setFind({ ...find, at });
-      jumpToPage(find.pages[at]);
-    }, [find, jumpToPage]);
+      scrollToPage(find.pages[at]);
+    }, [find, scrollToPage]);
 
     const closeFind = useCallback(() => {
-      findSeqRef.current++;
+      clearTimeout(findTimer.current);
+      findReqRef.current?.cancel();
+      findReqRef.current = null;
       setFind(null);
     }, []);
+    useEffect(() => () => { clearTimeout(findTimer.current); findReqRef.current?.cancel(); }, []);
 
-    // ── Imperative handle for jumpTo ─────────────────────────────────────────
+    const jumpToPage = useCallback((page: number) => { scrollToPage(page); }, [scrollToPage]);
+
     useImperativeHandle(ref, () => ({
+      // 还没排好版（PDF 刚在加载）：这一趟不算跳成，调用方过一会儿再来
       jumpTo: async (position: string) => {
         const parsed = parsePosition(position);
         if (parsed.type !== 'page') return false;
-        const el = findPdfPage(scrollRef.current, parsed.page);
-        // 页占位 div 还没铺出来（PDF 刚在加载）：这一趟不算跳成，调用方过一会儿再来
-        if (!el) return false;
-        // 显式跳转压过「恢复上次阅读进度」：恢复那一趟还在定时器里就撤掉，免得随后又滚回去
-        if (restoreTimerRef.current) { clearTimeout(restoreTimerRef.current); restoreTimerRef.current = null; }
+        // 显式跳转压过「恢复上次阅读进度」
         initialPositionApplied.current = true;
-        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        handlePageVisible(parsed.page);
-        return true;
+        return scrollToPage(parsed.page, true);
       },
       removeHighlight: () => { /* PDF 无段落高亮，空实现满足接口 */ },
-      getProgress: () => numPages ? Math.round((currentPage / numPages) * 100) : 0,
+      getProgress: () => (numPages ? Math.round((currentPage / numPages) * 100) : 0),
       getCurrentPosition: () => formatPagePosition(currentPage),
-    }), [currentPage, numPages, handlePageVisible]);
+    }), [currentPage, numPages, scrollToPage]);
 
-    // ── Render ────────────────────────────────────────────────────────────────
-    if (loading) {
-      return (
-        <div className="relative h-full">
-          <LoadingVeil label={t('pdf.loading')} />
-        </div>
-      );
-    }
-
-    if (error) {
-      return (
-        <div className="flex h-full items-center justify-center text-ui text-destructive">
-          {t('loadFailed', { error })}
-        </div>
-      );
-    }
-
-    const native = nativeSizeRef.current;
-    const estimate = { w: native.width * scale, h: native.height * scale };
     const onReaderKey = (event: KeyboardEvent<HTMLDivElement>) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault();
@@ -270,45 +261,70 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       }
     };
 
+    // ── 挂哪几页 ─────────────────────────────────────────────────────────────
+    const dpr = typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1;
+    const pages = [];
+    if (doc && layout && settledScale > 0) {
+      const seen = visibleRange(layout, scrollTop, viewport, 0);
+      const { first: from, last: to } = visibleRange(layout, scrollTop, viewport, 1);
+      for (let index = from; index <= to; index++) {
+        pages.push(
+          <PdfPage
+            key={index}
+            doc={doc}
+            index={index}
+            top={layout.tops[index]}
+            width={layout.widths[index]}
+            height={layout.heights[index]}
+            scale={scale}
+            renderScale={renderScaleFor(doc.pages[index], settledScale, dpr)}
+            priority={index >= seen.first && index <= seen.last ? PRIORITY_VISIBLE : PRIORITY_NEARBY}
+            textCache={textCache}
+            highlight={find?.query}
+            onSelect={onSelect}
+            bookId={book.id}
+            rootRef={scrollRef}
+          />,
+        );
+      }
+    }
+
     return (
       <div tabIndex={-1} onKeyDown={onReaderKey} className="flex h-full min-h-0 flex-col outline-none">
-        <PdfToolbar
-          numPages={numPages}
-          currentPage={currentPage}
-          scale={scale}
-          zoom={zoom}
-          thumbs={thumbs}
-          find={find}
-          findFocusSeq={findFocusSeq}
-          onToggleThumbs={() => setThumbs(value => !value)}
-          onJump={jumpToPage}
-          onZoomStep={zoomStep}
-          onSetZoom={setZoomMode}
-          onFind={query => void runFind(query)}
-          onFindStep={stepFind}
-          onCloseFind={closeFind}
-        />
-        <div className="flex min-h-0 flex-1">
-          {thumbs && pdfDoc && native.width > 0 && (
-            <PdfThumbnails pdfDoc={pdfDoc} numPages={numPages} currentPage={currentPage} aspect={native.height / native.width} onJump={jumpToPage} />
+        {doc && (
+          <PdfToolbar
+            numPages={numPages}
+            currentPage={currentPage}
+            scale={scale}
+            zoom={zoom}
+            thumbs={thumbs}
+            find={find}
+            findFocusSeq={findFocusSeq}
+            onToggleThumbs={() => setThumbs(value => !value)}
+            onJump={jumpToPage}
+            onZoomStep={zoomStep}
+            onSetZoom={setZoomMode}
+            onFind={runFind}
+            onFindStep={stepFind}
+            onCloseFind={closeFind}
+          />
+        )}
+        <div className="relative flex min-h-0 flex-1">
+          {thumbs && doc && first && (
+            <PdfThumbnails doc={doc} numPages={numPages} currentPage={currentPage} aspect={first.height / first.width} onJump={jumpToPage} />
           )}
-          <div ref={scrollRef} className="min-w-0 flex-1 overflow-auto bg-muted px-4 py-2">
-            {pdfDoc && Array.from({ length: numPages }, (_, i) => i + 1).map(pageNum => (
-              <PdfPage
-                key={pageNum}
-                pageNum={pageNum}
-                pdfDoc={pdfDoc}
-                scale={scale}
-                estimate={estimate}
-                highlight={find?.query}
-                shouldRender={renderedPages.has(pageNum) || pageNum <= INITIAL_RENDER_PAGES}
-                onVisible={handlePageVisible}
-                onSelect={onSelect}
-                bookId={book.id}
-                rootRef={scrollRef}
-              />
-            ))}
+          <div ref={scrollRef} onScroll={onScroll} className="min-w-0 flex-1 overflow-auto bg-muted px-4">
+            {layout && (
+              <div className="relative" style={{ height: layout.totalHeight, minWidth: layout.maxWidth }}>
+                {pages}
+              </div>
+            )}
           </div>
+          {error ? (
+            <div className="absolute inset-0 flex items-center justify-center bg-muted text-ui text-destructive">
+              {t('loadFailed', { error })}
+            </div>
+          ) : <LoadingVeil show={!doc} label={t('pdf.loading')} />}
         </div>
       </div>
     );

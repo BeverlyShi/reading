@@ -23,13 +23,3 @@ export function steppedScale(scale: number, direction: 1 | -1): number {
   const next = direction === 1 ? scale * ZOOM_STEP : scale / ZOOM_STEP;
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, next));
 }
-
-/** 文档内查找：一页文字里出现了多少次（不分大小写） */
-export function countMatches(text: string, query: string): number {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return 0;
-  const hay = text.toLocaleLowerCase();
-  let count = 0;
-  for (let at = hay.indexOf(needle); at !== -1; at = hay.indexOf(needle, at + needle.length)) count++;
-  return count;
-}

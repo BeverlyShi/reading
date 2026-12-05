@@ -1,138 +1,102 @@
-import { useEffect, useRef, useState } from 'react';
+/**
+ * PdfPage — 连续滚动里的一页：一张位图（后台线程画好的）+ 一层透明文字（划选、复制、查找标黄）。
+ *
+ * 显示尺寸（width / height）每帧都可能变（拖宽窄、面板开合）：位图和文字层都只靠 CSS 拉伸 / 缩放跟上，不重画；
+ * 只有 renderScale 变了（阅读器在尺寸停下来之后才改它）才重新要一张清晰的图。所以界面线程上没有画页的活。
+ */
+
+import { memo, useEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
-import { TextLayer } from 'pdfjs-dist';
-import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { SelectionParams } from '@/types/translation';
 import { toContainerCoords } from '@/lib/selectionCoords';
 import { writeSelectionAsBookRef } from '@/lib/readerCopy';
+import { PdfCancelled, type PdfDocHandle, type PdfTextRun } from '@/services/pdf/pdfiumClient';
+import { buildTextLayer, markTextLayer } from './pdfTextLayer';
 
 interface PdfPageProps {
-  pageNum: number;
-  pdfDoc: PDFDocumentProxy;
+  doc: PdfDocHandle;
+  /** 从 0 起 */
+  index: number;
+  top: number;
+  width: number;
+  height: number;
+  /** 显示倍数（CSS 像素 / PDF 点）：文字层按它缩放 */
   scale: number;
-  /** 这一页还没画时占多大（按第一页的比例算）：页码跳转和缩放要靠它算准位置 */
-  estimate: { w: number; h: number };
+  /** 画图用的倍数（已乘屏幕倍数、封过顶）；尺寸停下来才变 */
+  renderScale: number;
+  priority: number;
+  /** 同一本书各页的文字缓存：页挂上又卸掉不用再抽 */
+  textCache: Map<number, PdfTextRun[]>;
   /** 文档内查找的词：文字层里含它的片段标出来 */
   highlight?: string;
-  shouldRender: boolean;
-  onVisible: (pageNum: number) => void;
   onSelect?: (params: SelectionParams) => void;
   /** 复制原文时剪贴板要带的出处是哪本书；不给就走浏览器默认复制 */
   bookId?: string;
-  /**
-   * PdfReader 的根滚动元素。选区坐标要换算到它（= 阅读区 relative 容器）的坐标系，
-   * 不能拿单页 wrapper 当基准——每页各有一个，而且会随滚动上下移动。
-   */
+  /** 阅读器的滚动元素：选区坐标换算到它的坐标系（单页会随滚动移动，不能拿来当基准） */
   rootRef?: RefObject<HTMLDivElement | null>;
 }
 
-/** 把文字层里含 query 的片段标出来；片段是 pdf.js 切的，跨片段的词标不到，但这一页已经跳到了 */
-function markTextLayer(container: HTMLElement | null, query: string | undefined) {
-  if (!container) return;
-  const needle = query?.trim().toLocaleLowerCase();
-  for (const span of container.querySelectorAll('span')) {
-    const hit = !!needle && !span.children.length && (span.textContent ?? '').toLocaleLowerCase().includes(needle);
-    span.classList.toggle('bg-warning/40', hit);
-  }
-}
-
-export function PdfPage({ pageNum, pdfDoc, scale, estimate, highlight, shouldRender, onVisible, onSelect, bookId, rootRef }: PdfPageProps) {
-  const wrapperRef   = useRef<HTMLDivElement>(null);
-  const canvasRef    = useRef<HTMLCanvasElement>(null);
-  const textDivRef   = useRef<HTMLDivElement>(null);
-  const [dims, setDims] = useState({ w: 0, h: 0, scale: 0 });
+export const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, renderScale, priority, textCache, highlight, onSelect, bookId, rootRef }: PdfPageProps) {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const [painted, setPainted] = useState(false);
   const highlightRef = useRef(highlight);
   highlightRef.current = highlight;
+  const pageNum = index + 1;
+  const size = doc.pages[index];
 
-  // Render canvas + text layer when shouldRender flips to true
+  // 位图：倍数变了才重要一张；新图到之前旧图被 CSS 拉着先顶着
   useEffect(() => {
-    if (!shouldRender || !canvasRef.current || !textDivRef.current) return;
+    const req = doc.render(index, renderScale, priority);
+    let alive = true;
+    req.promise.then(bitmap => {
+      const canvas = canvasRef.current;
+      if (!alive || !canvas) { bitmap.close(); return; }
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('bitmaprenderer');
+      if (ctx) ctx.transferFromImageBitmap(bitmap);
+      else bitmap.close();
+      setPainted(true);
+    }, error => {
+      if (!(error instanceof PdfCancelled)) console.warn(`[pdf] page ${pageNum} render failed:`, error);
+    });
+    return () => { alive = false; req.cancel(); };
+    // priority 只影响排队先后，变了不必重画
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, index, renderScale]);
 
-    let cancelled = false;
-    let renderTask: { cancel: () => void } | null = null;
-    let textLayerInstance: TextLayer | null = null;
-
-    (async () => {
-      try {
-        const page = await pdfDoc.getPage(pageNum);
-        if (cancelled) return;
-        const viewport = page.getViewport({ scale });
-
-        // 先画在一张单独的 canvas 上，画完才贴到页面：倍数一变就会重画，cancel 是异步的，上一轮还在画时
-        // 改同一张 canvas 的尺寸会把变换清零，没画完的内容就按 PDF 原始坐标（倒着、缩小）叠到页面左上角
-        // canvas 按设备像素画、按 CSS 像素显示，否则 Retina 屏上发虚
-        const dpr = window.devicePixelRatio || 1;
-        const offscreen = document.createElement('canvas');
-        offscreen.width  = Math.floor(viewport.width * dpr);
-        offscreen.height = Math.floor(viewport.height * dpr);
-
-        renderTask = page.render({ canvas: offscreen, viewport, transform: dpr === 1 ? undefined : [dpr, 0, 0, dpr, 0, 0] });
-        await (renderTask as unknown as { promise: Promise<void> }).promise;
-        if (cancelled) { page.cleanup(); return; }
-
-        const canvas = canvasRef.current!;
-        canvas.width  = offscreen.width;
-        canvas.height = offscreen.height;
-        canvas.style.width = `${viewport.width}px`;
-        canvas.style.height = `${viewport.height}px`;
-        canvas.getContext('2d')?.drawImage(offscreen, 0, 0);
-
-        // Text layer for selection support
-        const textDiv = textDivRef.current!;
-        textDiv.innerHTML = '';
-        textDiv.style.width  = `${viewport.width}px`;
-        textDiv.style.height = `${viewport.height}px`;
-
-        const textContent = await page.getTextContent();
-        if (cancelled) { page.cleanup(); return; }
-
-        textLayerInstance = new TextLayer({ textContentSource: textContent, container: textDiv, viewport });
-        await textLayerInstance.render();
-        markTextLayer(textDiv, highlightRef.current);
-
-        setDims({ w: viewport.width, h: viewport.height, scale });
-        page.cleanup();
-      } catch {
-        // page render failed — skip silently
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      (renderTask as unknown as { cancel?: () => void })?.cancel?.();
-      textLayerInstance?.cancel();
-    };
-  }, [shouldRender, pdfDoc, pageNum, scale]);
-
-  useEffect(() => { markTextLayer(textDivRef.current, highlight); }, [highlight]);
-
-  // Clear canvas when evicted from render set
+  // 文字层：每页抽一次，按 PDF 点铺好，之后只改外层缩放
   useEffect(() => {
-    if (shouldRender) return;
-    const ctx = canvasRef.current?.getContext('2d');
-    if (ctx && canvasRef.current) ctx.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
-    if (textDivRef.current) textDivRef.current.innerHTML = '';
-  }, [shouldRender]);
+    const layer = textRef.current;
+    if (!layer) return;
+    const cached = textCache.get(index);
+    if (cached) {
+      buildTextLayer(layer, cached);
+      markTextLayer(layer, highlightRef.current);
+      return;
+    }
+    const req = doc.text(index, priority + 1);
+    let alive = true;
+    req.promise.then(runs => {
+      textCache.set(index, runs);
+      if (!alive || !textRef.current) return;
+      buildTextLayer(textRef.current, runs);
+      markTextLayer(textRef.current, highlightRef.current);
+    }, () => { /* 撤掉或抽不出字（扫描页）：没有文字层 */ });
+    return () => { alive = false; req.cancel(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc, index, textCache]);
 
-  // IntersectionObserver: report which page is most visible
-  useEffect(() => {
-    if (!wrapperRef.current) return;
-    const obs = new IntersectionObserver(
-      ([entry]) => { if (entry.isIntersecting) onVisible(pageNum); },
-      { threshold: 0.3 },
-    );
-    obs.observe(wrapperRef.current);
-    return () => obs.disconnect();
-  }, [pageNum, onVisible]);
+  useEffect(() => { markTextLayer(textRef.current, highlight); }, [highlight]);
 
-  // Text selection → SelectionActionBar
+  // 划选 → 选区操作条
   const handleMouseUp = () => {
     if (!onSelect) return;
     const sel = window.getSelection();
     if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
     const selectedText = sel.toString().trim();
     if (!selectedText) return;
-
     const root = rootRef?.current;
     if (!root) return;
     const range = sel.getRangeAt(0);
@@ -152,23 +116,21 @@ export function PdfPage({ pageNum, pdfDoc, scale, estimate, highlight, shouldRen
     }
   };
 
-  // 这一页按当前倍数画好了就用真实尺寸，否则用估算（页面大小不一的 PDF 画完会微调）
-  const size = dims.scale === scale && dims.h > 0 ? dims : estimate;
-
   return (
     <div
-      ref={wrapperRef}
       id={`pdf-page-${pageNum}`}
-      className="relative mx-auto my-2 shadow-md bg-background"
-      style={{ width: size.w, height: size.h }}
+      data-pdf-page={pageNum}
+      className="absolute left-1/2 overflow-hidden bg-background shadow-md"
+      style={{ top, width, height, marginLeft: -width / 2 }}
     >
-      <canvas ref={canvasRef} className="block" />
+      <canvas ref={canvasRef} className="block size-full" style={painted ? undefined : { visibility: 'hidden' }} />
       <div
-        ref={textDivRef}
-        className="textLayer absolute inset-0"
+        ref={textRef}
+        className="pdf-text-layer"
+        style={{ width: size.width, height: size.height, transform: `scale(${scale})` }}
         onMouseUp={handleMouseUp}
         onCopy={handleCopy}
       />
     </div>
   );
-}
+});

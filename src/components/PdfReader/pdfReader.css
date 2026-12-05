@@ -1,0 +1,25 @@
+/* PDF 阅读器的文字层：透明字盖在页面图上，只为划选 / 复制 / 查找标黄（代替原来 pdf.js 的 pdf_viewer.css） */
+.pdf-text-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+  line-height: 1;
+  text-align: initial;
+  forced-color-adjust: none;
+  caret-color: transparent;
+}
+.pdf-text-layer > span {
+  position: absolute;
+  white-space: pre;
+  color: transparent;
+  cursor: text;
+  transform-origin: 0 0;
+  font-family: sans-serif;
+}
+.pdf-text-layer > br {
+  user-select: none;
+}
+.pdf-text-layer ::selection {
+  background: color-mix(in srgb, var(--link) 28%, transparent);
+}

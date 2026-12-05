@@ -34,7 +34,7 @@
 
 - **EPUB 拦 0 尺寸**：`useEpub` 两处尺寸监听（独立 ResizeObserver、`handleWindowResize`）量到宽或高 `<= 0` 直接跳过——不清 `_stageSize`、不 `resize`、不 `display`。容器被 display:none 藏起时按 0 排版会把位置排跑偏。承载方保活隐藏时也改用 visibility 保留布局（见 state-navigation「主题工作区」）。
 - **EPUB 初始位置跟随到首次 display**：`initialCfiRef` 在这本书首次 `rendition.display` 之前每次渲染跟随传入的 `initialCfi`，调 display 那一刻起冻结；换 `source` 算另一本书，重新跟随。新实例的首次渲染早于旧实例卸载时补存进度，定死在首次渲染会从旧位置开始。
-- **PDF 按页查找限定在自己容器里**：恢复初始位置与 `jumpTo` 用 `findPdfPage(scrollRef.current, n)`（`src/components/PdfReader/findPdfPage.ts`）只在自己的滚动容器里找 `pdf-page-N`。全局 `getElementById` 在两份 PDF 同挂时会拿到别人的同号页，停在第 1 页再把第 1 页存成进度。
+- **PDF 跳页不找 DOM**：恢复初始位置、`jumpTo`、查找跳页都按排版算出的页位置（`pdfLayout`）直接设自己滚动容器的 `scrollTop`，两份 PDF 同挂也不会串。
 
 ## 在哪里
 
@@ -48,7 +48,7 @@
 | `src/hooks/epub/selection/` | 选区检测模块：`selectionArbiter.ts`（纯决策状态机，三信号源协调）+ `selectionSnapshot.ts`（DOM 快照/坐标换算）+ `attachSelectionListeners.ts`（事件接线）+ 单测 |
 | `src/hooks/useNonEpubProgress.ts` | 非 EPUB 进度：`page:N` / `para:N` 格式，2s 防抖落库 |
 | `src/hooks/useChapterReadTimer.ts` | 章节阅读计时（30s 阈值、后台排除、5min 空闲超时） |
-| `src/components/PdfReader/` `ArticleReader/` `PlainTextReader.tsx` | PDF（pdfjs）/ 网页文章 / 纯文本渲染器 |
+| `src/components/PdfReader/` `ArticleReader/` `PlainTextReader.tsx` | PDF（PDFium 后台线程，见下「PDF 阅读器」）/ 网页文章 / 纯文本渲染器 |
 | `src/components/SelectionActionBar/` | 选区操作条：引用 / 高亮 / 笔记 / 翻译 / 摘录 / 复制 / AI 伴读（按阅读器给哪些回调出哪些格） |
 | `src/pages/ReaderPage/hooks/useReaderHighlights.ts` `components/highlights/` | 阅读页的高亮与笔记：交互状态、浮条、笔记卡片、笔记浮层（见「高亮与笔记」） |
 | `src/components/TranslationBubble.tsx` | 翻译气泡：word/sentence/paragraph 三形态自适应 |
@@ -89,12 +89,28 @@
   - 不登录被拦时回 `login-needed`，界面问用户是否借用 Chrome 里已登录的 YouTube 账号（同意记在 `youtube.chromeLogin`）。`chromeLogin.ts` 只在 macOS：按 Local State 最近用过的账号找带登录 cookie 的 Chrome 资料夹，拷一份 Cookies 库读 youtube.com 的 cookie，钥匙串「Chrome Safe Storage」解密（系统会弹窗），写成 0600 临时 cookies.txt 给 yt-dlp，跑完即删；内存里留半小时免得反复弹钥匙串。Windows 的 Chrome 用 App-Bound 加密解不开，报「只支持 Mac」。
   - 2026-11 实测否掉的路：YouTube.js + BgUtils（BotGuard PO token）在 Electron 里流请求大多 403、WEB_EMBEDDED 参数过时；`--cookies-from-browser chrome` 会挑到 Gemini 侧栏那份小 Cookies 库（`Default/Storage/ext/glic/...`），所以自己读。
 
+## PDF 阅读器（2026-12-05 起）
+
+阅读器里的 PDF 不再用 pdf.js 在界面线程上画：解析、画页、抽文字、整本查找都在 PDFium（@embedpdf/engines 的 direct engine，wasm）
+的后台线程里（`src/services/pdf/pdfium.worker.ts`，界面入口 `pdfiumClient.ts`，全应用共用一条）。原因：pdf.js 的画页在界面线程，
+打开一本 500 页的书卡 0.3–0.5s，拖宽窄 / 面板开合时每帧换倍数重画，单帧卡到 245ms。
+
+- **排版纯计算**（`pdfLayout.ts`）：页面尺寸一开文档就全知道，按倍数算每页位置，只挂视野前后各 1 页；跳页直接设 `scrollTop`。
+- **尺寸变化不重画**：页框与文字层立刻跟新倍数（文字层按 PDF 点铺好，整层 `transform: scale`），位图先被 CSS 拉伸，
+  倍数停住 150ms 才按新倍数要新图。倍数一变按视野顶边那页的同一比例放回滚动位置。
+- **贴图零拷贝**：后台线程把像素转成 ImageBitmap 转交过来，`bitmaprenderer` 直接放进 canvas。一页像素封顶 16M（放大到 400% 时降清晰度）。
+- **排队**：PDFium 一次一件事；看得见的页 > 预画 > 缩略图，同级后来的先做；滚走的页撤单（已开始的画完丢掉）。查找停手 250ms 才找。
+- **文字层**（`pdfTextLayer.ts`）：PDFium 给的 text run 每段一个透明 span，按原宽横向拉齐，选字 / 复制 / 查找标黄照旧走 DOM 选区。
+- **没内嵌的中日韩字体**借系统字体（`pdfFonts.ts`，按平台列候选，后台线程同步读）：主进程 asset 协议只放行系统字体目录下的字体文件
+  （`protocol.ts systemFontAllowed`）。不用 EmbedPDF 默认的 CDN 字体（不偷偷联网）。
+- 助手看页图（`pdfPageImage.ts`）、导入解析（`parsers/pdf.ts`）等后台用途仍是 pdf.js，没动。
+
 ## 支持格式
 
 | 格式 | 渲染器 | 进度位置格式 | 选区 |
 |---|---|---|---|
 | EPUB | useEpub (epubjs) | `epubcfi(...)` | ✅ |
-| PDF | PdfReader (pdfjs, 预加载前后 2 页) | `page:N` | ✅ |
+| PDF | PdfReader (PDFium 后台线程, 只挂视野前后各 1 页) | `page:N` | ✅ |
 | 文章 | ArticleReader | `para:N` | ✅ |
 | 转写 | PlainTextReader | `para:N` | ❌ |
 

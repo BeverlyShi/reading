@@ -133,9 +133,29 @@ function within(child: string, root: string): boolean {
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
 }
 
+/**
+ * 系统字体目录：PDF 阅读器（PDFium 后台线程）遇到没内嵌字体的中日韩文字时，按需读一个系统字体来画
+ * （见 src/services/pdf/pdfFonts.ts）。只放行这几个目录下的字体文件，只读。
+ */
+const FONT_EXT = new Set(['.ttf', '.ttc', '.otf', '.otc']);
+function systemFontRoots(): string[] {
+  if (process.platform === 'darwin') return ['/System/Library/Fonts', '/Library/Fonts'];
+  if (process.platform === 'win32') return [path.join(process.env.WINDIR ?? 'C:\\Windows', 'Fonts')];
+  return ['/usr/share/fonts'];
+}
+
+export function systemFontAllowed(file: string): boolean {
+  const resolved = path.resolve(file);
+  return FONT_EXT.has(path.extname(resolved).toLowerCase()) && systemFontRoots().some(root => within(resolved, root));
+}
+
 async function assetAllowed(file: string): Promise<boolean> {
   const resolved = path.resolve(file);
   if (allowedMedia.has(resolved)) return true;
+  if (systemFontAllowed(resolved)) {
+    const real = await fs.realpath(resolved).catch(() => null);
+    return !!real && systemFontAllowed(real);
+  }
   const data = getAppDataDir();
   const roots = [
     path.join(data, 'article_images'),
