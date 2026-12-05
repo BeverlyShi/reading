@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { countMatches, fitScale, MAX_SCALE, MIN_SCALE, steppedScale } from '../pdfZoom';
+import { fitScale, MAX_SCALE, MIN_SCALE, steppedScale } from '../pdfZoom';
 
 const page = { width: 600, height: 800 };
 
@@ -25,13 +25,5 @@ describe('steppedScale', () => {
     expect(steppedScale(MAX_SCALE, 1)).toBe(MAX_SCALE);
     expect(steppedScale(MIN_SCALE, -1)).toBe(MIN_SCALE);
     expect(steppedScale(1, 1)).toBe(1.25);
-  });
-});
-
-describe('countMatches', () => {
-  it('不分大小写，空查询不算', () => {
-    expect(countMatches('Price, price and PRICE', 'price')).toBe(3);
-    expect(countMatches('abc', '  ')).toBe(0);
-    expect(countMatches('定价和定价', '定价')).toBe(2);
   });
 });

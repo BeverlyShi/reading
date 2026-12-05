@@ -24,6 +24,9 @@
   "dependencies": {
     "@base-ui/react": "^1.4.1",
     "@dagrejs/dagre": "^3.0.0",
+    "@embedpdf/engines": "2.15.1",
+    "@embedpdf/models": "2.15.1",
+    "@embedpdf/pdfium": "2.15.1",
     "@evilmartians/agent-prism-data": "^0.0.9",
     "@evilmartians/agent-prism-types": "^0.0.9",
     "@fontsource-variable/geist": "^5.2.8",
