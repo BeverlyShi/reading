@@ -5,6 +5,9 @@
  * 分隔线、报错、填 key 卡。渲染时再按轮分组（页面卡片收到每轮末尾）。
  * 会话第一次发话时才开（agent_start），换会话、新对话会先关掉旧的。
  * 输入框里还没发的附件（drafts）也放这里：面板收起再打开、换对话都还在；当前模型读不了的一开始就不收，记进 rejects。
+ *
+ * 流式增量（text / thinking 的 delta）按帧合批：一帧里到的增量攒着，下一帧一次写进 blocks，
+ * 界面一帧最多重渲一次；其他事件到达前先把攒着的写进去，保证顺序不乱。
  */
 
 import { create } from 'zustand';
@@ -261,6 +264,35 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
   }
 }
 
+type DeltaEvent = Extract<WenjiEvent, { type: 'text' | 'thinking' }>;
+
+function isDelta(e: WenjiEvent): e is DeltaEvent {
+  return e.type === 'text' || e.type === 'thinking';
+}
+
+/** 相邻同类增量并成一条，一帧几十个 token 只拼一次、只复制一次 blocks */
+export function coalesceDeltas(events: DeltaEvent[]): DeltaEvent[] {
+  const out: DeltaEvent[] = [];
+  for (const e of events) {
+    const last = out[out.length - 1];
+    if (last && last.type === e.type) out[out.length - 1] = { ...last, delta: last.delta + e.delta };
+    else out.push(e);
+  }
+  return out;
+}
+
+/** 一串事件依次写进 blocks（合批刷新用） */
+export function applyEvents(blocks: AgentBlock[], events: WenjiEvent[]): AgentBlock[] {
+  return events.reduce(applyEvent, blocks);
+}
+
+const nextFrame: (cb: () => void) => number = typeof requestAnimationFrame === 'function'
+  ? cb => requestAnimationFrame(cb)
+  : cb => setTimeout(cb, 16) as unknown as number;
+const cancelFrame: (id: number) => void = typeof cancelAnimationFrame === 'function'
+  ? id => cancelAnimationFrame(id)
+  : id => clearTimeout(id);
+
 let listening = false;
 
 const PINNED_KEY = 'agent.panelPinned';
@@ -269,6 +301,23 @@ function readPinned(): boolean {
 }
 
 export const useAgentStore = create<AgentState>((set, get) => {
+  /** 还没写进 blocks 的流式增量（等下一帧） */
+  let pendingDeltas: DeltaEvent[] = [];
+  let deltaFrame = 0;
+  const flushDeltas = () => {
+    if (deltaFrame) cancelFrame(deltaFrame);
+    deltaFrame = 0;
+    if (!pendingDeltas.length) return;
+    const events = coalesceDeltas(pendingDeltas);
+    pendingDeltas = [];
+    set(s => ({ blocks: applyEvents(s.blocks, events) }));
+  };
+  /** 换对话 / 清空时：攒着的增量属于旧对话，扔掉 */
+  const dropDeltas = () => {
+    if (deltaFrame) cancelFrame(deltaFrame);
+    deltaFrame = 0;
+    pendingDeltas = [];
+  };
   /** 下一段新对话的结果去处（startChat 设，开会话时交给助手后清掉） */
   let nextBind: ResultBinding | null = null;
   /** 眼下这段对话绑定的结果去处（这边开的才知道；打开的老会话当没有） */
@@ -317,6 +366,12 @@ export const useAgentStore = create<AgentState>((set, get) => {
           if (root) void writeBoundResult(root, e.binding, e.value, e.session).catch(err => console.warn('[submit_result] write failed:', err));
           return;
         }
+        if (isDelta(e)) {
+          pendingDeltas.push(e);
+          if (!deltaFrame) deltaFrame = nextFrame(flushDeltas);
+          return;
+        }
+        flushDeltas();
         set(s => {
           const next: Partial<AgentState> = { blocks: applyEvent(s.blocks, e) };
           if (e.type === 'done') {
@@ -452,6 +507,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
       sessionBind = null;
       if (get().busy) await get().stop();
       await closeAgent().catch(() => {});
+      dropDeltas();
       set({ blocks: [], busy: false, outcome: null, sessionPath: null, sessionReady: false, title: null, pendingText: null, view: 'chat' });
     },
 
@@ -467,6 +523,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
       try {
         const started = await startAgent({ open: path, model: get().model });
         const info = get().sessions.find(s => s.path === path);
+        dropDeltas();
         set({
           blocks: historyToBlocks(started.history),
           sessionPath: started.sessionPath,
@@ -494,6 +551,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
     async deleteSession(path) {
       await deleteAgentSession(path);
       if (get().sessionPath === path) {
+        dropDeltas();
         set({ blocks: [], sessionPath: null, sessionReady: false, title: null, busy: false });
       }
       await get().refreshSessions();
