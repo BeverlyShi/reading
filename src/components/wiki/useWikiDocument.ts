@@ -34,6 +34,7 @@ import i18n from '@/i18n';
 import { setQuestionBookIds, setQuestionStatus, splitFrontmatter, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { migrateTopicMarkdown, validateTopicDoc } from '@/services/wiki/topicDocument';
+import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
 import { EMPTY_TOPIC_MATERIALS, validateTopicMaterials, type TopicMaterials } from '@/services/wiki/topicMaterials';
 import { readFile } from '@/services/wiki/wikiService';
 import type { WikiPageType } from '@/services/wiki/wikiIndex';
@@ -74,6 +75,12 @@ export interface WikiDocument {
   /** 主题正文直接持有原生节点；非主题页面继续使用 draft。 */
   document: JSONContent | undefined;
   setDocument: (doc: JSONContent) => void;
+  /**
+   * 编辑器自治：交给 WikiEditor 的 onEdit。每键只记一笔「改了」，停笔 EDIT_SYNC_DELAY 后才现取全文
+   * 同步进 document / draft（随后才序列化、并进索引、排自动保存）；flush / 换页 / 失焦 / 卸载时直接现取，
+   * 停笔前最后几个字也不丢。打字期间页面只在第一键重渲一次（unsaved 翻成 true）。
+   */
+  onEdit: (read: () => JSONContent) => void;
   /** 更新主题页的 book_ids 页头，不重建正文编辑器 */
   setBookIds: (bookIds: string[]) => void;
   /** 更新主题页页头的 status（工作区状态胶囊），同样不重建正文编辑器 */
@@ -110,6 +117,19 @@ export interface WikiDocument {
 
 /** 草稿并进索引前的去抖：插入 / 删掉链接后地图几乎立刻跟上，又不至于每个键都去比一次签名 */
 const DRAFT_INDEX_DELAY = 100;
+
+/** 停笔多久把编辑器里的全文同步进 React 状态：连续打字期间页面不重渲、不序列化 */
+export const EDIT_SYNC_DELAY = 250;
+
+/** 编辑器里还没同步进状态的那一笔改动（带着当时的页面身份与拼全文的办法，换页后 flush 也拼得对） */
+interface PendingEdit {
+  identity: string;
+  root: string | null;
+  rel: string;
+  read: () => JSONContent;
+  compose: (doc: JSONContent) => string;
+  baseline: string;
+}
 
 /**
  * 刚新建、内容已知的页面：调用方先把全文交到这里，打开时直接拿来用，不先读一遍磁盘
@@ -153,6 +173,20 @@ export function useWikiDocument(rel: string): WikiDocument {
   contentRef.current = content;
   const lastExternalWriteRef = useRef(lastExternalWrite);
   lastExternalWriteRef.current = lastExternalWrite;
+  const rootRef = useRef(root);
+  rootRef.current = root;
+  const relRef = useRef(rel);
+  relRef.current = rel;
+  /** 编辑器自治：还没同步进状态的改动、同步闹钟、「打字中」标记（只在一阵打字的头尾各翻一次） */
+  const pendingEdit = useRef<PendingEdit | null>(null);
+  const editSyncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [editing, setEditingState] = useState(false);
+  const editingRef = useRef(false);
+  const setEditing = useCallback((next: boolean) => {
+    if (editingRef.current === next) return;
+    editingRef.current = next;
+    setEditingState(next);
+  }, []);
   /** 磁盘被外部改了、手上又有没保存的改动：等用户选一边，这期间不自动保存 */
   const [externalChange, setExternalChange] = useState<{ at: number } | null>(null);
   /** 用户已经选过的那一次外部写盘（按时间戳认）：选完不能再被同一次写盘重新挂出来 */
@@ -167,19 +201,76 @@ export function useWikiDocument(rel: string): WikiDocument {
   const composed = useMemo(() => native && document
     ? serializeNativeTopic({ ...native, ...(materialsOverride ? { materials: materialsOverride } : {}), head, doc: document })
     : head + draft.replace(/\s+$/, '') + tail, [native, document, head, draft, tail, materialsOverride]);
-  const unsaved = loadedIdentity === identity && !loading && !error && composed !== content;
+  const unsaved = loadedIdentity === identity && !loading && !error && (composed !== content || editing);
+
+  // 拿编辑器现取的全文拼整份文件 / 写回状态：每次渲染换成最新的页头、资料、页尾
+  const composeEdit = (json: JSONContent) => native && document
+    ? serializeNativeTopic({ ...native, ...(materialsOverride ? { materials: materialsOverride } : {}), head, doc: json })
+    : head + docToMarkdown(json).replace(/\s+$/, '') + tail;
+  const composeEditRef = useRef(composeEdit);
+  composeEditRef.current = composeEdit;
+  const applyEdit = (json: JSONContent) => {
+    if (native && document) setDocument(json);
+    else setDraft(docToMarkdown(json));
+  };
+  const applyEditRef = useRef(applyEdit);
+  applyEditRef.current = applyEdit;
+
+  /** 把编辑器里欠着的改动取出来：还停在这一页就写回状态；返回整份全文，供 flush 直接落盘 */
+  const takeEdit = useCallback(() => {
+    if (editSyncTimer.current) { clearTimeout(editSyncTimer.current); editSyncTimer.current = null; }
+    const pending = pendingEdit.current;
+    if (!pending) return null;
+    pendingEdit.current = null;
+    setEditing(false);
+    const json = pending.read();
+    const current = identityRef.current === pending.identity;
+    const text = (current ? composeEditRef.current : pending.compose)(json);
+    if (current) applyEditRef.current(json);
+    return { root: pending.root, rel: pending.rel, text, baseline: current ? contentRef.current : pending.baseline };
+  }, [setEditing]);
+
+  const dropEdit = useCallback(() => {
+    if (editSyncTimer.current) { clearTimeout(editSyncTimer.current); editSyncTimer.current = null; }
+    pendingEdit.current = null;
+    setEditing(false);
+  }, [setEditing]);
+
+  const onEdit = useCallback((read: () => JSONContent) => {
+    const pending = pendingEdit.current;
+    if (pending && pending.identity === identityRef.current) pending.read = read;
+    else {
+      pendingEdit.current = {
+        identity: identityRef.current,
+        root: rootRef.current,
+        rel: relRef.current,
+        read,
+        compose: composeEditRef.current,
+        baseline: contentRef.current,
+      };
+    }
+    setEditing(true);
+    if (editSyncTimer.current) clearTimeout(editSyncTimer.current);
+    editSyncTimer.current = setTimeout(() => { takeEdit(); }, EDIT_SYNC_DELAY);
+  }, [setEditing, takeEdit]);
+
+  useEffect(() => () => {
+    if (editSyncTimer.current) clearTimeout(editSyncTimer.current);
+  }, []);
 
   /** 撤销一条 AI 改动会改写磁盘文件，新全文直接顶上来，省一次回读 */
   const applyExternalContent = useCallback((next: string) => {
     const nextDocument = isTopic ? migrateTopicMarkdown(next).doc : undefined;
     if (nextDocument) validateTopicDoc(nextDocument);
+    // 编辑器要整只重建：手上欠着、还没同步的那一笔随旧编辑器作废
+    dropEdit();
     setContent(next);
     setHeadOverride(null);
     setMaterialsOverride(null);
     setDraft(isTopic ? '' : splitEditable(next).body);
     setDocument(nextDocument);
     setEditorKey(k => k + 1);
-  }, [isTopic]);
+  }, [isTopic, dropEdit]);
 
   const review = usePageReview(rel, content, pageType, applyExternalContent);
 
@@ -216,6 +307,8 @@ export function useWikiDocument(rel: string): WikiDocument {
     // 补全菜单开着、或撞上外部写盘等用户选边时先别落盘（内容仍记着，flush 不会丢）
     paused: suggesting || externalChange !== null,
     guard: guardTopicWrite,
+    // flush（换页 / 失焦 / 卸载 / 离开前）先把编辑器里还没同步的最后几个字现取出来
+    pull: takeEdit,
     onSaved: useCallback((text: string) => {
       // 基线跟上，dirty 归零；同时把审查快照推到这一版——自己写的不该变成待审查条目
       setContent(text);
@@ -372,6 +465,7 @@ export function useWikiDocument(rel: string): WikiDocument {
     setDraft,
     document,
     setDocument,
+    onEdit,
     setBookIds,
     setStatus,
     materials,
@@ -386,7 +480,8 @@ export function useWikiDocument(rel: string): WikiDocument {
     loadExternalVersion,
     keepLocalVersion,
     review,
-    saveState,
+    // 打字中（还没同步进状态）也算有改动没落盘
+    saveState: editing && saveState === 'saved' ? 'pending' : saveState,
     flush,
     unsaved,
     setSuggesting,
