@@ -56,7 +56,9 @@ vi.mock('@/components/wiki/WikiEditor', () => ({
 import { useInboxStore } from '@/stores/inboxStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
-import { DIGEST_WRITTEN_EVENT, localDate } from '@/services/digest/digestFile';
+import { localDate } from '@/services/digest/digestFile';
+import { ChangeBus } from '@reading/core/api';
+import { __setApiForTests } from '@/services/api';
 import { DigestDocument } from '../DigestDocument';
 
 const head = (edited = false) => `---\nkind: digest\nwindow_end: 2026-10-09T00:00:00.000Z\ngenerated_at: 2026-10-09T00:03:00.000Z\nedited_by_user: ${edited}\n---\n`;
@@ -70,6 +72,7 @@ function renderDoc(date: string, dates: string[], extra: Partial<Parameters<type
 }
 
 beforeEach(() => {
+  __setApiForTests(null);
   fs.files.clear();
   review.rows.clear();
   useInboxStore.setState({ items: [] });
@@ -119,11 +122,13 @@ describe('有速递', () => {
     await waitFor(() => expect(document.querySelector('[data-digest-meta]')).toHaveTextContent('已编辑'));
   });
 
-  it('MCP 写了这一天：没有没存的改动就重读', async () => {
+  it('MCP 写了这一天（digest 变更）：没有没存的改动就重读', async () => {
+    const bus = new ChangeBus('test');
+    __setApiForTests({ call: () => Promise.reject(new Error('unused')), onChange: h => bus.subscribe(h) });
     renderDoc('2026-10-09', ['2026-10-09']);
     expect(await screen.findByRole('textbox', { name: '正文' })).toHaveValue('今天的重点。\n');
     fs.files.set('digests/2026-10-09.md', `${head()}重跑后的速递。\n`);
-    act(() => { window.dispatchEvent(new CustomEvent(DIGEST_WRITTEN_EVENT, { detail: { date: '2026-10-09' } })); });
+    act(() => { bus.publish('agent', 1, [{ entity: 'digest', op: 'upsert', key: '2026-10-09' }]); });
     await waitFor(() => expect(screen.getByRole('textbox', { name: '正文' })).toHaveValue('重跑后的速递。\n'));
   });
 
