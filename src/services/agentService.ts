@@ -9,7 +9,7 @@ import type { AgentAttachment, AgentContext, AgentModelId, AgentQuote, AgentSess
 import type { ResultBinding } from '@reading/core/assessment';
 import { AGENT_MODEL_IDS } from '@reading/core/agent';
 import { invoke, listen } from '@/platform';
-import { getDb } from './db';
+import { getApi } from './api';
 
 export const agentAvailable = (): boolean => typeof window !== 'undefined' && 'wenji' in window;
 
@@ -63,25 +63,12 @@ export function onAgentEvent(handler: (event: WenjiEvent) => void): Promise<() =
 
 const MODEL_KEY = 'agent_model';
 
-async function readSetting(key: string): Promise<string | undefined> {
-  if (!agentAvailable()) return undefined;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [key]);
-  return rows[0]?.value;
-}
-
-async function writeSetting(key: string, value: string): Promise<void> {
-  if (!agentAvailable()) return;
-  const db = await getDb();
-  await db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, value],
-  );
-}
-
 export async function getAgentModel(): Promise<AgentModelId> {
-  const v = await readSetting(MODEL_KEY).catch(() => undefined);
-  return (AGENT_MODEL_IDS as readonly string[]).includes(v ?? '') ? (v as AgentModelId) : DEFAULT_AGENT_MODEL;
+  const v = agentAvailable() ? await getApi().call('settings.get', { key: MODEL_KEY }).catch(() => null) : null;
+  return typeof v === 'string' && (AGENT_MODEL_IDS as readonly string[]).includes(v) ? (v as AgentModelId) : DEFAULT_AGENT_MODEL;
 }
-export const saveAgentModel = (model: AgentModelId) => writeSetting(MODEL_KEY, model);
+export async function saveAgentModel(model: AgentModelId): Promise<void> {
+  if (!agentAvailable()) return;
+  await getApi().call('settings.set', { key: MODEL_KEY, value: model });
+}
 

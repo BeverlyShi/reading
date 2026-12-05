@@ -1,6 +1,6 @@
 import { invoke } from '@/platform';
 import { isTauri } from './env';
-import { getDb } from './db';
+import { deleteLegacyRow, readLegacyRow as readLegacySettingsRow, writeLegacyRow } from './api/legacySettingsRows';
 
 /**
  * API Key 统一存取（BEV-298 P0）。硬规则：Key 只存 macOS Keychain，禁止入库。
@@ -15,20 +15,10 @@ import { getDb } from './db';
 
 async function readLegacyRow(settingsKey: string): Promise<string> {
   try {
-    const db = await getDb();
-    const rows = await db.select<{ value: string }[]>(
-      'SELECT value FROM settings WHERE key = ?',
-      [settingsKey],
-    );
-    return rows[0]?.value ?? '';
+    return (await readLegacySettingsRow(settingsKey)) ?? '';
   } catch {
     return '';
   }
-}
-
-async function deleteLegacyRow(settingsKey: string): Promise<void> {
-  const db = await getDb();
-  await db.execute('DELETE FROM settings WHERE key = ?', [settingsKey]);
 }
 
 export async function getKeychainKey(provider: string, legacySettingsKey?: string): Promise<string> {
@@ -77,12 +67,8 @@ export async function saveKeychainKey(
       // dev 兜底：未签名开发包偶发无 Keychain entitlement，落库保住开发流程；
       // 生产构建不走这里——直接抛给设置界面报「保存失败」
       console.warn(`[apiKey] Keychain write failed (${provider}); dev build falls back to the database:`, e);
-      const db = await getDb();
       if (key) {
-        await db.execute(
-          'INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)',
-          [legacySettingsKey, key],
-        );
+        await writeLegacyRow(legacySettingsKey, key);
       } else {
         await deleteLegacyRow(legacySettingsKey);
       }

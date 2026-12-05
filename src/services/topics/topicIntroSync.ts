@@ -12,7 +12,7 @@
  * 完成标记落 settings（`topic_intro_status_upgraded:<根>`），做完提交一次 wiki 的 git。
  */
 
-import { getDb } from '@/services/db';
+import { markMigrationDone, readLegacyRow } from '@/services/api/legacySettingsRows';
 import { isTauri } from '@/services/env';
 import { parsePage, setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { noteAppRewrite } from '@/services/wiki/pageAttribution';
@@ -65,18 +65,12 @@ const UPGRADED_KEY_PREFIX = 'topic_intro_status_upgraded:';
 
 export async function topicIntroUpgraded(root: string): Promise<boolean> {
   if (!isTauri()) return true;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [`${UPGRADED_KEY_PREFIX}${root}`]);
-  return !!rows[0]?.value;
+  return !!(await readLegacyRow(`${UPGRADED_KEY_PREFIX}${root}`));
 }
 
 export async function markTopicIntroUpgraded(root: string): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [`${UPGRADED_KEY_PREFIX}${root}`, String(Date.now())],
-  );
+  await markMigrationDone(`${UPGRADED_KEY_PREFIX}${root}`);
 }
 
 /**
