@@ -309,6 +309,7 @@ export function WikiDocCard({
                       onChange={setDraft}
                       document={doc.document}
                       onDocumentChange={doc.setDocument}
+                      onEdit={doc.onEdit}
                       names={names}
                       rel={rel}
                       fromType={page.type}
