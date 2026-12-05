@@ -14,14 +14,17 @@ import { ServiceServer } from '../server.js';
 import { decodeSetting, encodeSetting } from '../settings.js';
 import { startKnowledgeService, type KnowledgeService } from '../node/runtime.js';
 import { openRepository, rewritePlaceholders } from '../node/repository.js';
+import { DiagLog } from '../node/diagLog.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 let dataDir: string;
 let svc: KnowledgeService;
 
+let diag: DiagLog;
 async function start(): Promise<KnowledgeService> {
-  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: ':memory:' });
+  diag = new DiagLog({ dir: path.join(dataDir, 'logs') });
+  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: ':memory:', diag });
   await s.repo.exclusive((ex) => migrate(ex));
   return s;
 }
@@ -277,5 +280,37 @@ describe('桥接客户端（界面一侧）', () => {
     await expect(api.call('settings.set', { key: 'nope', value: 1 })).rejects.toBeInstanceOf(ApiError);
     const err = await toEnvelope(Promise.reject(new Error('boom')));
     expect(err).toEqual({ ok: false, error: { code: 'internal', message: 'boom' } });
+  });
+});
+
+describe('统一诊断日志', () => {
+  const read = async () => {
+    await diag.flush();
+    const names = await diag.list();
+    const text = (await Promise.all(names.map((n) => fs.readFile(path.join(diag.dir, n), 'utf8')))).join('');
+    return text
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+  };
+
+  it('服务启动记一条；界面送来的记录 src 记 renderer（不信自报），主进程的照它带的', async () => {
+    const ui = connect(svc);
+    const shell = connect(svc, 'service');
+    expect(await ui.request('x.diag.write', { records: [{ kind: 'longtask', ms: 80, src: 'main' }, { nope: 1 }] })).toBe(1);
+    await shell.request('x.diag.write', { records: [{ kind: 'unresponsive', src: 'main' }, { kind: 'error', src: 'renderer' }] });
+    await expect(ui.request('x.diag.flush', {})).rejects.toMatchObject({ code: 'forbidden' });
+    const recs = await read();
+    expect(recs.map((r) => `${r.kind}:${r.src}`)).toEqual(
+      expect.arrayContaining(['service-start:service', 'longtask:renderer', 'unresponsive:main', 'error:renderer']),
+    );
+  });
+
+  it('契约操作失败记 call-failed，只记操作名与错误码，不带参数内容', async () => {
+    const ui = connect(svc);
+    await expect(ui.request('settings.get', { key: 'nope' })).rejects.toMatchObject({ code: 'invalid_args' });
+    const recs = await read();
+    expect(recs.find((r) => r.kind === 'call-failed' && r.code === 'invalid_args')).toMatchObject({ name: 'settings.get', origin: 'ui' });
+    expect(JSON.stringify(recs)).not.toContain('nope');
   });
 });

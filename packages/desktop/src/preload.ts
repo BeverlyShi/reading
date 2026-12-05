@@ -59,7 +59,12 @@ const bridge = {
   api,
 
   invoke: (cmd: string, args?: Record<string, unknown>) =>
-    isServiceCommand(cmd) ? legacy('x.cmd', { cmd, args: args ?? {} }) : ipcRenderer.invoke('wenji:cmd', cmd, args),
+    isServiceCommand(cmd)
+      ? legacy('x.cmd', { cmd, args: args ?? {} })
+      : // 界面的诊断记录直接交给服务写（统一诊断日志），不经主进程
+        cmd === 'diag_log'
+        ? legacy('x.diag.write', { records: args?.records ?? [] })
+        : ipcRenderer.invoke('wenji:cmd', cmd, args),
   /** 订阅主进程事件，返回取消订阅 */
   onEvent: (name: string, handler: (payload: unknown) => void) =>
     on('wenji:event', (eventName, payload) => {

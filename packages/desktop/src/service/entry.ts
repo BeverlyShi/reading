@@ -8,29 +8,35 @@
  * 父进程消息：{ type: 'connect', origin } + ports[0]。
  */
 import type { Origin } from '@reading/core/api';
-import { startKnowledgeService, type DiagLogger } from '@reading/core/service/node';
+import path from 'node:path';
+import { getAppDataDir } from '@reading/core/paths';
+import { DiagLog, startKnowledgeService } from '@reading/core/service/node';
 import { fromPortMain } from './portMain';
 
 const ORIGINS: readonly Origin[] = ['ui', 'agent', 'mcp', 'relay', 'watcher', 'service'];
 
-// 诊断：只记操作名、耗时、错误码；stdout / stderr 由主进程加 [service] 前缀转出去
-const log: DiagLogger = (level, event, data) => {
-  const line = `[service] ${event}${data ? ` ${JSON.stringify(data)}` : ''}`;
-  if (level === 'error') console.error(line);
-  else if (level === 'warn') console.warn(line);
-  else console.log(line);
-};
+/** 统一诊断日志：服务是唯一写入方（目录由主进程按正式版 / 开发版给，见 diagMain.ts） */
+const diag = new DiagLog({ dir: process.env.WENJI_DIAG_DIR || path.join(getAppDataDir(), 'logs') });
+void diag.prune();
+
+function errFields(e: unknown): { message: string; stack?: string } {
+  return e instanceof Error ? { message: e.message, stack: e.stack } : { message: String(e) };
+}
 
 const parentPort = process.parentPort;
 const service = startKnowledgeService({
   appVersion: process.env.WENJI_APP_VERSION ?? '0.0.0',
-  log,
+  diag,
 });
 
 service.then(
-  () => parentPort.postMessage({ type: 'ready' }),
+  s => {
+    console.log(`[service] 知识库服务就绪（${s.bus.instance}）`);
+    parentPort.postMessage({ type: 'ready' });
+  },
   e => {
-    log('error', 'service-start-failed', { error: e instanceof Error ? e.message : String(e) });
+    console.error('[service] 知识库服务起不来', e);
+    diag.writeSync({ src: 'service', kind: 'error', phase: 'start', ...errFields(e) });
     // 起不来：退出，由主进程按退避重启
     process.exit(1);
   },
@@ -50,10 +56,17 @@ parentPort.on('message', e => {
   void service.then(s => s.server.connect(fromPortMain(port), origin), () => port.close());
 });
 
-process.on('uncaughtException', e => log('error', 'uncaught', { error: e.message, stack: e.stack?.split('\n').slice(0, 5).join(' | ') }));
-process.on('unhandledRejection', e => log('error', 'unhandled-rejection', { error: e instanceof Error ? e.message : String(e) }));
+// 只旁听不改默认处理（未捕获异常照样让进程退出，主进程会按退避重启）
+process.on('uncaughtExceptionMonitor', e => diag.writeSync({ src: 'service', kind: 'error', ...errFields(e) }));
+process.on('unhandledRejection', e => {
+  console.error('[service] unhandledRejection', e);
+  void diag.write({ src: 'service', kind: 'unhandledrejection', ...errFields(e) });
+});
 
 /** 主进程要关时会 kill；收到 SIGTERM 先关库，WAL 落盘 */
 process.on('SIGTERM', () => {
-  void service.then(s => s.close()).finally(() => process.exit(0));
+  void service
+    .then(s => s.close())
+    .then(() => diag.flush())
+    .finally(() => process.exit(0));
 });

@@ -25,12 +25,16 @@ import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js'
 import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createSettingsHandlers } from '../settings.js';
 import { createSystemHandlers } from '../system.js';
+import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 
-export type DiagLevel = 'info' | 'warn' | 'error';
-/** 诊断日志的写入口：只记操作名、耗时、错误码这类元信息，不记正文、Key、网址查询串 */
-export type DiagLogger = (level: DiagLevel, event: string, data?: Record<string, unknown>) => void;
+/** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
+export const SLOW_DB_MS = 200;
+/** 其余调用慢于这个记一笔 */
+export const SLOW_CALL_MS = 1000;
+/** x.diag.write 一次最多收多少条（防止异常情况下刷爆） */
+const MAX_DIAG_BATCH = 200;
 
 export interface KnowledgeServiceOptions {
   appVersion: string;
@@ -38,9 +42,11 @@ export interface KnowledgeServiceOptions {
   dataDir?: string;
   /** 直接给库文件（测试用 ':memory:'） */
   dbFile?: string;
-  log?: DiagLogger;
-  /** 调用超过这么久记一笔慢调用（毫秒） */
-  slowCallMs?: number;
+  /**
+   * 统一诊断日志（服务是唯一写入方）。只记操作名、耗时、错误码这类元信息，不记正文、Key、网址查询串、SQL 参数。
+   * 不给就不记（测试）。
+   */
+  diag?: DiagLog;
 }
 
 export interface KnowledgeService {
@@ -82,7 +88,7 @@ function legacyCommands(repo: Repository): Record<ServiceCommand, (a: Args) => P
   };
 }
 
-function legacyExtensions(repo: Repository): ExtensionOps {
+function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag?: DiagLog): ExtensionOps {
   const commands = legacyCommands(repo);
   const sqlArgs = (a: unknown) => {
     const { sql, params } = (a ?? {}) as { sql?: unknown; params?: unknown };
@@ -92,6 +98,20 @@ function legacyExtensions(repo: Repository): ExtensionOps {
   };
   // 界面（过渡期的裸 SQL）与主进程外壳（转写、照片导入等还没搬进服务的后台活）
   const callers = ['ui', 'service'] as const;
+  /** 裸 SQL 计时：慢于阈值记「动词 + 表名」与耗时（含排队，正是调用方等的时间） */
+  const timedSql = async <T>(sql: string, fn: () => Promise<T>): Promise<T> => {
+    const t0 = performance.now();
+    let ok = true;
+    try {
+      return await fn();
+    } catch (e) {
+      ok = false;
+      throw e;
+    } finally {
+      const ms = performance.now() - t0;
+      if (ms >= SLOW_DB_MS) note({ kind: 'slow-command', via: 'db', name: sqlShape(sql), ms: Math.round(ms), ok });
+    }
+  };
   return {
     'x.sql.load': {
       callers,
@@ -105,14 +125,14 @@ function legacyExtensions(repo: Repository): ExtensionOps {
       callers,
       handler: async (a) => {
         const { sql, params } = sqlArgs(a);
-        return repo.db.select(sql, params);
+        return timedSql(sql, () => repo.db.select(sql, params));
       },
     },
     'x.sql.execute': {
       callers,
       handler: async (a) => {
         const { sql, params } = sqlArgs(a);
-        return repo.db.execute(sql, params);
+        return timedSql(sql, () => repo.db.execute(sql, params));
       },
     },
     'x.cmd': {
@@ -123,18 +143,41 @@ function legacyExtensions(repo: Repository): ExtensionOps {
         return commands[cmd]((args ?? {}) as Args);
       },
     },
+    /** 统一诊断日志的写入口：主进程与界面送来的记录。界面连接送来的 src 一律记 renderer，不信自报 */
+    'x.diag.write': {
+      callers,
+      handler: async (a, ctx) => {
+        const records = (a as { records?: unknown } | null)?.records;
+        if (!Array.isArray(records)) throw new ApiError('invalid_args', 'records 必须是数组');
+        let n = 0;
+        for (const r of records.slice(0, MAX_DIAG_BATCH)) {
+          if (r && typeof r === 'object' && typeof (r as DiagRecord).kind === 'string') {
+            const rec = r as DiagRecord;
+            // 界面送来的一律记 renderer；主进程可以替界面转（兜底路径），带着 src 就照它
+            const src = ctx.origin === 'ui' ? 'renderer' : typeof rec.src === 'string' ? rec.src : 'main';
+            void diag?.write({ ...rec, src });
+            n++;
+          }
+        }
+        return n;
+      },
+    },
+    /** 等排队的写完（导出前调） */
+    'x.diag.flush': { callers: ['service'], handler: async () => (await diag?.flush(), null) },
   };
 }
 
 export async function startKnowledgeService(opts: KnowledgeServiceOptions): Promise<KnowledgeService> {
-  const log: DiagLogger = opts.log ?? (() => {});
+  const note = (r: DiagRecord) => void opts.diag?.write({ src: 'service', ...r });
   const dataDir = opts.dataDir ?? getAppDataDir();
-  const slowCallMs = opts.slowCallMs ?? 500;
   const repo = openRepository({ dataDir, ...(opts.dbFile ? { file: opts.dbFile } : {}) });
   const bus = new ChangeBus(randomUUID());
   const intents = new IntentLog({
     dir: path.join(dataDir, 'service', 'intents'),
-    log: (level, message, data) => log(level, 'intent', { message, ...data }),
+    log: (level, message, data) => {
+      if (level !== 'info') note({ kind: 'intent', level, message, ...data });
+      (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(`[service] ${message}`);
+    },
   });
   let ready = false;
 
@@ -146,24 +189,24 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   const server = new ServiceServer({
     handlers,
     bus,
-    extensions: legacyExtensions(repo),
+    extensions: legacyExtensions(repo, note, opts.diag),
     isReady: () => ready,
     onCall: (r) => {
-      if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict') {
-        // 老通道（x.*）的失败多是界面自己探测性的 SQL，记成 warn；契约操作的 internal 才是真错
-        const level = r.error === 'internal' && !r.op.startsWith('x.') ? 'error' : 'warn';
-        log(level, 'call-failed', { op: r.op, origin: r.origin, ms: r.ms, code: r.error });
-      } else if (r.ms >= slowCallMs) {
-        log('warn', 'slow-call', { op: r.op, origin: r.origin, ms: r.ms });
+      // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
+      if (r.op.startsWith('x.sql.') || r.op.startsWith('x.diag.')) return;
+      if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict' && !r.op.startsWith('x.')) {
+        note({ kind: 'call-failed', name: r.op, origin: r.origin, ms: r.ms, code: r.error });
+      } else if (r.ms >= SLOW_CALL_MS || (!r.op.startsWith('x.') && r.ms >= SLOW_DB_MS)) {
+        note({ kind: 'slow-command', via: 'service', name: r.op, origin: r.origin, ms: r.ms, ok: !r.error });
       }
     },
   });
 
   // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
   const outcomes = await intents.recover();
-  for (const o of outcomes) log(o.result === 'failed' || o.result === 'unknown' ? 'error' : 'info', 'intent-recovered', { ...o });
+  for (const o of outcomes) note({ kind: 'intent-recovered', ...o });
   ready = true;
-  log('info', 'service-ready', { instance: bus.instance });
+  note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
 
   return {
     server,

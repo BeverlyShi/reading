@@ -11,6 +11,7 @@ import path from 'node:path';
 import { app, BrowserWindow, ipcMain, MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import type { Origin } from '@reading/core/api';
 import { createPortApiClient, type PortApiClient } from '@reading/core/service';
+import { diagDir } from './diagDir';
 import { fromPortMain } from './service/portMain';
 
 /** 和 main.cjs 同在 dist/（开发时 dev.mjs 的 build --watch 也会打这一份） */
@@ -48,7 +49,7 @@ function spawn(): void {
   const proc = utilityProcess.fork(ENTRY, [], {
     serviceName: 'wenji-knowledge',
     stdio: 'pipe',
-    env: { ...process.env, WENJI_APP_VERSION: app.getVersion() },
+    env: { ...process.env, WENJI_APP_VERSION: app.getVersion(), WENJI_DIAG_DIR: diagDir() },
   });
   child = proc;
   proc.stdout?.on('data', d => process.stdout.write(String(d)));

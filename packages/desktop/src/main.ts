@@ -12,6 +12,7 @@
 import path from 'node:path';
 import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
 import { registerHttpProxy } from './http';
+import { installMainDiagnostics } from './diagMain';
 import { registerIpc } from './ipc';
 import { startService, stopService } from './serviceHost';
 import { startLocalServer } from './localServer';
@@ -165,6 +166,8 @@ function createWindow(): BrowserWindow {
 app.whenReady().then(() => {
   // 开发时跑的是 Electron 自带程序，程序坞默认是 Electron 的图标；换成深读的（打包后图标来自安装包）
   if (isDev && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'assets', 'icon.png'));
+  // 诊断日志最先装：后面任何一步出错都能记下来
+  installMainDiagnostics();
   Menu.setApplicationMenu(buildMenu());
   // 界面文件：打包后在 app 里的 renderer/（scripts/stage.mjs 拷进去），开发时是仓库根的 vite 产物 dist/。
   // 只放这一个目录，界面读不到主进程的 dist/*.cjs
