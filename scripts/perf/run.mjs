@@ -46,6 +46,8 @@ export const BUDGETS = {
   openPdf: { label: '打开 500 页 PDF（点击到第一页画出）', budget: 500 },
   coldStart: { label: '冷启动（启动到可操作）', budget: 1500 },
   longTasks: { label: '日常操作中超过 50ms 的长任务（次数）', budget: 0 },
+  // 固定场景，暂无预算（另有任务专门处理），只记数字
+  openBigPage: { label: '打开 200 节大页面（点击到整页挂上）', budget: null },
 };
 
 // ── 小工具 ──
@@ -227,7 +229,7 @@ function summarize(out) {
     openPdf: out.openPdf.length ? { ...stats(out.openPdf), value: r1(median(out.openPdf)) } : null,
     coldStart: out.coldStart.length ? { ...stats(out.coldStart), value: r1(median(out.coldStart)), rendererMedian: r1(median(out.coldStartRenderer)) } : null,
     longTasks: out.rounds ? { value: r1(Object.values(out.longTasks).reduce((a, v) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
-    openBigPage: out.openBigPage.length ? { ...stats(out.openBigPage), value: r1(median(out.openBigPage)), note: '参考项：200 节大页面从点击到整页挂上' } : null,
+    openBigPage: out.openBigPage.length ? { ...stats(out.openBigPage), value: r1(median(out.openBigPage)), } : null,
   };
   return res;
 }
@@ -265,10 +267,9 @@ async function main() {
   console.log('\n场景                                          实测       预算    结论');
   for (const [k, { label, budget }] of Object.entries(BUDGETS)) {
     const v = res[k]?.value;
-    const verdict = v == null || Number.isNaN(v) ? '未测' : v <= budget ? '达标' : '超出';
-    console.log(`${label.padEnd(36, '　')} ${String(v ?? '—').padStart(8)} ${String(budget).padStart(8)}    ${verdict}`);
+    const verdict = v == null || Number.isNaN(v) ? '未测' : budget == null ? '记录' : v <= budget ? '达标' : '超出';
+    console.log(`${label.padEnd(36, '　')} ${String(v ?? '—').padStart(8)} ${String(budget ?? '—').padStart(8)}    ${verdict}`);
   }
-  if (res.openBigPage) console.log(`（参考）打开 200 节大页面：中位 ${res.openBigPage.median}ms`);
   for (const n of out.notes) console.log('注：' + n);
 
   const file = path.join(HERE, '.results', `${meta.at.replace(/[:.]/g, '-')}.json`);
