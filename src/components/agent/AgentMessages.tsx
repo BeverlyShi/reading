@@ -3,18 +3,17 @@
  * 分隔线、报错、填 key 卡），每轮末尾放这一轮建了/改了的页面卡片。
  */
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, Paperclip, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
 import { slashSkillById, skillText } from '@/services/agent/slashSkills';
 import { openAttachment } from '@/services/agentAttachments';
 import { openUrl } from '@/platform';
+import { AgentMarkdown } from './AgentMarkdown';
 import { saveApiKey } from '@/services/translationService';
 import { useAgentStore, type AgentBlock } from '@/stores/agentStore';
 
@@ -44,31 +43,6 @@ function toolDetail(args: Record<string, unknown>): string {
     return v.trim().split('\n')[0].slice(0, 60);
   }
   return '';
-}
-
-function Markdown({ text }: { text: string }) {
-  return (
-    <div className="ag-md">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        components={{
-          a: ({ href, children }) => (
-            <a
-              href={href}
-              onClick={e => {
-                e.preventDefault();
-                if (href && /^https?:/i.test(href)) void openUrl(href);
-              }}
-            >
-              {children}
-            </a>
-          ),
-        }}
-      >
-        {text}
-      </ReactMarkdown>
-    </div>
-  );
 }
 
 function Collapsible({ label, status, icon, children }: { label: ReactNode; status?: string; icon: ReactNode; children: ReactNode }) {
@@ -489,13 +463,14 @@ function ErrorLine({ block, t }: { block: Extract<AgentBlock, { kind: 'error' }>
   return <div className="ag-err ag-in">{text}</div>;
 }
 
-function AssistantBlock({ block, live, t }: { block: AgentBlock; live: boolean; t: T }) {
+/** 块对象不变就不重渲：流式时只有正在写的那块是新对象 */
+const AssistantBlock = memo(function AssistantBlock({ block, live, t }: { block: AgentBlock; live: boolean; t: T }) {
   switch (block.kind) {
     case 'thinking':
       // 想完了的并进本轮开头那一行「思考过程」，这里只出正在想的那一行
       return live ? <span className="ag-tl ag-in"><span className="ag-ti"><Brain size={14} aria-hidden /></span><span className="ag-shim">{t('thinking')}</span></span> : null;
     case 'text':
-      return <Markdown text={block.text} />;
+      return <AgentMarkdown text={block.text} />;
     case 'tool':
       return <ToolLine block={block} t={t} />;
     case 'confirm':
@@ -519,7 +494,7 @@ function AssistantBlock({ block, live, t }: { block: AgentBlock; live: boolean; 
     default:
       return null;
   }
-}
+});
 
 /** 附件类型图标：默认 16（附件卡片），消息里的小附件传 size-3 */
 export function fileIcon(kind: AgentAttachmentKind, size: 'size-3' | 'size-4' = 'size-4') {
@@ -562,7 +537,7 @@ export function SkillWord({ command }: { command: string }) {
   return <span className="ag-tok"><span className="ag-tok-sl">/</span>{command}</span>;
 }
 
-function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }) {
+const UserMessage = memo(function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }) {
   const { t } = useTranslation('agent');
   const setPreview = useAgentStore(s => s.setPreview);
   const images = block.images ?? [];
@@ -603,7 +578,7 @@ function UserMessage({ block }: { block: Extract<AgentBlock, { kind: 'user' }> }
       ) : block.text && <div className="ag-bub">{block.text}</div>}
     </div>
   );
-}
+});
 
 function toTurns(blocks: AgentBlock[]): Turn[] {
   const turns: Turn[] = [];
@@ -617,12 +592,110 @@ function toTurns(blocks: AgentBlock[]): Turn[] {
   return turns;
 }
 
+interface TurnProps {
+  user?: Extract<AgentBlock, { kind: 'user' }>;
+  blocks: AgentBlock[];
+  /** 这一轮正在写的块（只有最后一轮、助手在跑时才有） */
+  liveBlock: AgentBlock | null;
+  /** 最后一轮、等第一个字 */
+  waiting: boolean;
+  /** 历史轮：不在视野里时跳过排版和绘制 */
+  past: boolean;
+  lingerId: string | null;
+  t: T;
+  onOpenPage: (change: PageChange) => void;
+}
+
+function sameTurn(a: TurnProps, b: TurnProps): boolean {
+  return a.user === b.user && a.liveBlock === b.liveBlock && a.waiting === b.waiting && a.past === b.past
+    && a.lingerId === b.lingerId && a.t === b.t && a.onOpenPage === b.onOpenPage
+    && a.blocks.length === b.blocks.length && a.blocks.every((x, i) => x === b.blocks[i]);
+}
+
+/** 一轮：用户那句 + 助手这一轮的块 + 页面卡片。块都没变就整轮跳过（历史轮流式时不重渲） */
+const TurnView = memo(function TurnView({ user, blocks, liveBlock, waiting, past, lingerId, t, onOpenPage }: TurnProps) {
+  // 页面卡片收到这一轮末尾，同一页只留最后一张
+  const pages = useMemo(() => {
+    const map = new Map<string, PageChange>();
+    for (const b of blocks) if (b.kind === 'page') map.set(b.change.path, b.change);
+    return [...map.values()];
+  }, [blocks]);
+  const thoughts = useMemo(() => blocks
+    .filter(b => b.kind === 'thinking' && b !== liveBlock)
+    .map(b => (b.kind === 'thinking' ? b.text.trim() : ''))
+    .filter(Boolean)
+    .join('\n\n'), [blocks, liveBlock]);
+  return (
+    <div className={past ? 'ag-turn ag-turn-past' : 'ag-turn'}>
+      {user && <UserMessage block={user} />}
+      {(blocks.length > 0 || waiting) && (
+        <div className="ag-msg">
+          {thoughts && (
+            <Collapsible label={t('thought')} icon={<Brain size={14} aria-hidden />}>{thoughts}</Collapsible>
+          )}
+          {blocks.map((b, bi) => b.kind === 'page' || (b.kind === 'question' && b.id === lingerId) ? null : (
+            <AssistantBlock key={bi} block={b} live={b === liveBlock} t={t} />
+          ))}
+          {waiting && <span className="ag-shim ag-in">{t('thinking')}</span>}
+          {pages.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              {pages.map(c => <PageCard key={c.path} change={c} t={t} onOpen={onOpenPage} />)}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}, sameTurn);
+
+/** 打开一段对话先只挂最后这么多轮，往上翻快到顶时再补一批（长对话打开不卡） */
+const TURN_WINDOW = 12;
+
+/** 翻到顶附近就多挂一批更早的轮（新挂上去的在视野上方，AgentMessages 负责把视野保持在原处） */
+function LoadEarlier({ onReach }: { onReach: (sentinel: HTMLElement) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const reach = useRef(onReach);
+  useLayoutEffect(() => { reach.current = onReach; });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(entries => {
+      if (entries.some(e => e.isIntersecting)) reach.current(el);
+    }, { root: el.closest('.ag-vp'), rootMargin: '800px 0px 0px 0px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  return <div ref={ref} aria-hidden style={{ height: 1, flexShrink: 0 }} />;
+}
+
 export function AgentMessages({ onOpenPage }: { onOpenPage: (change: PageChange) => void }) {
   const { t } = useTranslation('agent');
   const blocks = useAgentStore(s => s.blocks);
   const busy = useAgentStore(s => s.busy);
-  const turns = toTurns(blocks);
+  const turns = useMemo(() => toTurns(blocks), [blocks]);
+  // 从第几轮开始挂：换了对话（第一块变了）就重新从末尾数；对话里新来的轮接在后面，不影响这个起点
+  const [win, setWin] = useState({ first: blocks[0], from: Math.max(0, turns.length - TURN_WINDOW) });
+  if (win.first !== blocks[0]) setWin({ first: blocks[0], from: Math.max(0, turns.length - TURN_WINDOW) });
+  const from = Math.min(win.from, Math.max(0, turns.length - 1));
+  // 补挂前记下原来最上面那一轮的位置，挂完把滚动挪回去：贴着顶时浏览器不做滚动锚定，不挪会一路补到底
+  const anchor = useRef<{ node: Element; top: number } | null>(null);
+  const loadEarlier = useCallback((sentinel: HTMLElement) => {
+    const node = sentinel.nextElementSibling;
+    anchor.current = node ? { node, top: node.getBoundingClientRect().top } : null;
+    setWin(w => ({ ...w, from: Math.max(0, w.from - TURN_WINDOW) }));
+  }, []);
+  useLayoutEffect(() => {
+    const a = anchor.current;
+    anchor.current = null;
+    const vp = a?.node.closest('.ag-vp');
+    if (!a || !vp || !a.node.isConnected) return;
+    vp.scrollTop += a.node.getBoundingClientRect().top - a.top;
+  }, [from]);
   const lastBlock = blocks[blocks.length - 1];
+  // 外面每次渲染都给新函数：包一层稳定的，免得每帧把所有轮都判成变了
+  const openRef = useRef(onOpenPage);
+  useLayoutEffect(() => { openRef.current = onOpenPage; });
+  const openPage = useCallback((change: PageChange) => openRef.current(change), []);
   // 答完的问卷在原处停一会儿显示「已回答」再收起，这段时间历史里先不出那一行记录
   const [lingerId, setLingerId] = useState<string | null>(null);
   const shownQuestion = blocks.find((b): b is Extract<AgentBlock, { kind: 'question' }> => b.kind === 'question' && (!b.done || b.id === lingerId));
@@ -631,36 +704,22 @@ export function AgentMessages({ onOpenPage }: { onOpenPage: (change: PageChange)
 
   return (
     <>
+      {from > 0 && <LoadEarlier key={from} onReach={loadEarlier} />}
       {turns.map((turn, ti) => {
+        if (ti < from) return null;
         const isLastTurn = ti === turns.length - 1;
-        // 页面卡片收到这一轮末尾，同一页只留最后一张
-        const pages = new Map<string, PageChange>();
-        for (const b of turn.blocks) if (b.kind === 'page') pages.set(b.change.path, b.change);
-        const thoughts = turn.blocks
-          .filter(b => b.kind === 'thinking' && !(busy && isLastTurn && b === lastBlock))
-          .map(b => (b.kind === 'thinking' ? b.text.trim() : ''))
-          .filter(Boolean)
-          .join('\n\n');
         return (
-          <div key={ti} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            {turn.user && <UserMessage block={turn.user} />}
-            {(turn.blocks.length > 0 || (isLastTurn && waitingFirstToken)) && (
-              <div className="ag-msg">
-                {thoughts && (
-                  <Collapsible label={t('thought')} icon={<Brain size={14} aria-hidden />}>{thoughts}</Collapsible>
-                )}
-                {turn.blocks.map((b, bi) => b.kind === 'page' || (b.kind === 'question' && b.id === lingerId) ? null : (
-                  <AssistantBlock key={bi} block={b} live={busy && isLastTurn && b === lastBlock} t={t} />
-                ))}
-                {isLastTurn && waitingFirstToken && <span className="ag-shim ag-in">{t('thinking')}</span>}
-                {pages.size > 0 && (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {[...pages.values()].map(c => <PageCard key={c.path} change={c} t={t} onOpen={onOpenPage} />)}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+          <TurnView
+            key={ti}
+            user={turn.user}
+            blocks={turn.blocks}
+            liveBlock={busy && isLastTurn ? lastBlock ?? null : null}
+            waiting={isLastTurn && waitingFirstToken}
+            past={!isLastTurn}
+            lingerId={lingerId}
+            t={t}
+            onOpenPage={openPage}
+          />
         );
       })}
       <MotionConfig reducedMotion="user">

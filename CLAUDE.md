@@ -83,6 +83,7 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
 
 ## 架构文档
 
+- `docs/architecture/backend-api.md`
 - `docs/architecture/bookshelf-import.md`
 - `docs/architecture/build-release.md`
 - `docs/architecture/canvas.md`

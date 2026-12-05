@@ -56,6 +56,9 @@
 .ag-ms{position:relative;display:flex;flex:1;min-height:0;flex-direction:column;overflow:hidden}
 .ag-vp{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-gutter:stable}
 .ag-ct{position:relative;display:flex;min-height:100%;flex-direction:column;gap:24px;padding:16px}
+.ag-turn{display:flex;flex-direction:column;gap:16px}
+/* 历史轮：滚出视野就跳过排版和绘制（浏览器自带的虚拟化），量过一次的高度记着，滚动条不乱跳 */
+.ag-turn-past{content-visibility:auto;contain-intrinsic-size:auto 480px}
 .ag-root .ag-tolatest{position:absolute;left:50%;bottom:16px;width:28px;height:28px;display:grid;place-items:center;border-radius:8px;border:1px solid var(--border);background:var(--background);color:var(--primary);transform:translateX(-50%);transition:opacity .2s,background-color .15s}
 .ag-root .ag-tolatest:hover{background:var(--muted)}
 

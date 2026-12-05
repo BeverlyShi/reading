@@ -590,7 +590,17 @@ function HistoryView() {
   );
 }
 
+/** 聊天视图：消息区和输入框分开订阅，流式时只有消息区跟着重渲，输入框不动 */
 function ChatView({ onOpenPage }: { onOpenPage: (change: PageChange) => void }) {
+  return (
+    <>
+      <MessageScroller onOpenPage={onOpenPage} />
+      <Composer />
+    </>
+  );
+}
+
+function MessageScroller({ onOpenPage }: { onOpenPage: (change: PageChange) => void }) {
   const { t } = useTranslation('agent');
   const blocks = useAgentStore(s => s.blocks);
   const send = useAgentStore(s => s.send);
@@ -623,38 +633,35 @@ function ChatView({ onOpenPage }: { onOpenPage: (change: PageChange) => void }) 
   const suggestions = [t('suggest1'), t('suggest2'), t('suggest3')];
 
   return (
-    <>
-      <div className="ag-ms">
-        <div className="ag-vp" ref={vpRef} onScroll={onScroll} role="region" aria-label={t('title')}>
-          <div className="ag-ct" role="log">
-            {blocks.length === 0 ? (
-              <div className="ag-in" style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <span className="ag-orb" style={{ width: 40, height: 40 }} />
-                <div style={{ fontSize: 14, fontWeight: 600, lineHeight: '20px' }}>{t('emptyTitle')}</div>
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
-                  {suggestions.map(s => (
-                    <button key={s} type="button" className="ag-sugg" onClick={() => void send(s)}>{s}</button>
-                  ))}
-                </div>
+    <div className="ag-ms">
+      <div className="ag-vp" ref={vpRef} onScroll={onScroll} role="region" aria-label={t('title')}>
+        <div className="ag-ct" role="log">
+          {blocks.length === 0 ? (
+            <div className="ag-in" style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <span className="ag-orb" style={{ width: 40, height: 40 }} />
+              <div style={{ fontSize: 14, fontWeight: 600, lineHeight: '20px' }}>{t('emptyTitle')}</div>
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8 }}>
+                {suggestions.map(s => (
+                  <button key={s} type="button" className="ag-sugg" onClick={() => void send(s)}>{s}</button>
+                ))}
               </div>
-            ) : (
-              <AgentMessages onOpenPage={onOpenPage} />
-            )}
-          </div>
+            </div>
+          ) : (
+            <AgentMessages onOpenPage={onOpenPage} />
+          )}
         </div>
-        {!atBottom && (
-          <button
-            type="button"
-            className="ag-tolatest"
-            aria-label={t('toLatest')}
-            onClick={() => { const vp = vpRef.current; if (vp) vp.scrollTo({ top: vp.scrollHeight, behavior: 'smooth' }); }}
-          >
-            <ArrowDown size={14} aria-hidden />
-          </button>
-        )}
       </div>
-      <Composer />
-    </>
+      {!atBottom && (
+        <button
+          type="button"
+          className="ag-tolatest"
+          aria-label={t('toLatest')}
+          onClick={() => { const vp = vpRef.current; if (vp) vp.scrollTo({ top: vp.scrollHeight, behavior: 'smooth' }); }}
+        >
+          <ArrowDown size={14} aria-hidden />
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -669,7 +676,6 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
   const setView = useAgentStore(s => s.setView);
   const newChat = useAgentStore(s => s.newChat);
   const busy = useAgentStore(s => s.busy);
-  const blocks = useAgentStore(s => s.blocks);
   const title = useAgentStore(s => s.title);
   const init = useAgentStore(s => s.init);
   const model = useAgentStore(s => s.model);
@@ -728,12 +734,13 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
     },
   };
 
-  const waitConfirm = blocks.some(b => b.kind === 'confirm' && b.answer === undefined);
-  const waitQuestion = blocks.some(b => b.kind === 'question' && !b.done);
+  // 只取算好的值，不订阅整串 blocks：流式时外壳（标题栏、输入框、球）不跟着每帧重渲
+  const waitConfirm = useAgentStore(s => s.blocks.some(b => b.kind === 'confirm' && b.answer === undefined));
+  const waitQuestion = useAgentStore(s => s.blocks.some(b => b.kind === 'question' && !b.done));
   const waiting = waitConfirm || waitQuestion;
   const orbClass = waiting ? 'wait' : busy ? 'busy' : '';
   const outcome = useAgentStore(s => s.outcome);
-  const live = useSteady(busy ? liveLabel(blocks, t) : '');
+  const live = useSteady(useAgentStore(s => (s.busy ? liveLabel(s.blocks, t) : '')));
   // 收起时球旁只放一句，要你动手的盖过进行中、进行中盖过结果
   const pill: { tone: 'wait' | 'busy' | 'done' | 'error'; text: string } | null = panelOpen ? null
     : waiting ? { tone: 'wait', text: waitConfirm ? t('waitConfirm') : t('waitQuestion') }

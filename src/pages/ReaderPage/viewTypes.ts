@@ -1,7 +1,6 @@
 import type { CSSProperties, Dispatch, RefObject, SetStateAction } from 'react';
 import type { Book, ReaderSettings } from '@/types/book';
 import type { BubbleState, SelectionParams } from '@/types/translation';
-import type { CanvasScope } from '@/services/canvasService';
 import type { ReaderEmbedded, ReaderHandle } from '@/types/reader';
 import type { ParseSource } from '@/services/parsers/base';
 import type { EpubLocation } from '@/hooks/useEpub';
@@ -19,7 +18,6 @@ export interface ReaderViewModel {
   bookMissing: boolean;             // 书不存在：index 渲染「书籍不存在」兜底，不进任何视图
   bookId: string;
   embedded: ReaderEmbedded;         // 装在哪个屏里：文档头的所在主题 / 专注开关都从这儿来
-  chatCanvasScope?: CanvasScope;
   source: ParseSource | null;       // epub 打不开时 index 走「无法打开此书」兜底
 
   // ── settings（原始值 + 更新器；非 epub 分支直接用）───────────────────────

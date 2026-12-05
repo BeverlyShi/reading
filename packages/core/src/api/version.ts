@@ -1,0 +1,30 @@
+/**
+ * 契约版本（semver）。客户端连上服务时在握手里带上自己编译时的版本，服务按下面的规则判定：
+ * - major 不同：拒绝连接（version_mismatch）。改名、删操作、改已有参数/结果的形状、改变更事件的形状都要升 major。
+ * - minor：只加东西（新操作、新的可选参数、结果里新字段、新实体种类）。服务的 minor ≥ 客户端的 minor 才放行，
+ *   这样老服务不会收到它不认识的新操作。
+ * - patch：只改说明文字。
+ *
+ * 契约合入 main 后冻结：任何改动单独开 PR，只改 packages/core/src/api/ 与对应文档，并按上面的规则升版本。
+ */
+export const API_VERSION = '1.0.0';
+
+export interface ParsedVersion {
+  major: number;
+  minor: number;
+  patch: number;
+}
+
+export function parseApiVersion(v: string): ParsedVersion | null {
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(v);
+  if (!m) return null;
+  return { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3]) };
+}
+
+/** 服务（server）能否接待按 client 版本编译的客户端 */
+export function isApiCompatible(server: string, client: string): boolean {
+  const s = parseApiVersion(server);
+  const c = parseApiVersion(client);
+  if (!s || !c) return false;
+  return s.major === c.major && s.minor >= c.minor;
+}

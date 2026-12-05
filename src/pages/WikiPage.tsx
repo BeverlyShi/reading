@@ -931,6 +931,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
       onChange={setDraft}
       document={doc.document}
       onDocumentChange={doc.setDocument}
+      onEdit={doc.onEdit}
       editorRef={editorRef}
       names={names}
       rel={rel}
