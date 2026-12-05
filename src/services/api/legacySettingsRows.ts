@@ -30,7 +30,7 @@ function assertLegacyKey(key: string): void {
   for (const prefix of Object.values(MARKER_KEYS)) {
     if (prefix.endsWith(':') ? key.startsWith(prefix) && key.length > prefix.length : key === prefix) return;
   }
-  throw new Error(`legacySettingsRows: 不允许直接读写的设置键 ${key}（客户端设置请走 getApi().call('settings.*')）`);
+  throw new Error(`legacySettingsRows: key ${key} is not allowed here (client settings go through getApi().call('settings.*'))`);
 }
 
 /** 读一行的原始文本；没有为 null */
