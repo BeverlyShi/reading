@@ -17,7 +17,6 @@ function fakePorts(books: FakeBook[], raw: Record<string, string>, progress: Rec
   const rewriteSnapshot = vi.fn(async () => {});
   const ports: YouTubeArticleRepairPorts = {
     select: async <T,>(sql: string, params: unknown[] = []): Promise<T> => {
-      if (sql.includes('FROM settings')) return (settings.has(String(params[0])) ? [{ value: settings.get(String(params[0])) }] : []) as T;
       if (sql.includes("format = 'article'")) {
         return books.filter(b => b.format === 'article' && (`${b.source_url}${b.file_path}`.includes('youtu'))) as T;
       }
@@ -33,9 +32,10 @@ function fakePorts(books: FakeBook[], raw: Record<string, string>, progress: Rec
         Object.assign(b, { format: 'transcript', source_url: params[0], file_path: params[1] });
       } else if (sql.startsWith('UPDATE reading_progress')) {
         if (progress[String(params[0])]?.startsWith('para:')) progress[String(params[0])] = null;
-      } else if (sql.startsWith('INSERT INTO settings')) settings.set(String(params[0]), String(params[1]));
-      else throw new Error(`unexpected execute ${sql}`);
+      } else throw new Error(`unexpected execute ${sql}`);
     },
+    isDone: async () => !!settings.get(YOUTUBE_ARTICLE_REPAIR_KEY),
+    markDone: async () => { settings.set(YOUTUBE_ARTICLE_REPAIR_KEY, String(Date.now())); },
     rewriteSnapshot,
     folderRoot: () => opts.root ?? null,
   };

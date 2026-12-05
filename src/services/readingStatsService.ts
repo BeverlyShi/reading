@@ -13,6 +13,7 @@
  */
 
 import { getDb } from './db';
+import { getApi } from './api';
 import { isTauri } from './env';
 
 const FLUSH_INTERVAL_MS = 15_000;
@@ -106,12 +107,9 @@ const EMPTY_STATS: ReadingStats = {
   todayIndex: 0,
 };
 
-async function getDailyGoalMinutes(db: Awaited<ReturnType<typeof getDb>>): Promise<number> {
+async function getDailyGoalMinutes(): Promise<number> {
   try {
-    const rows = await db.select<Array<{ value: string }>>(
-      "SELECT value FROM settings WHERE key = 'daily_goal_minutes'",
-    );
-    const n = Number(rows[0]?.value);
+    const n = Number(await getApi().call('settings.get', { key: 'daily_goal_minutes' }));
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_DAILY_GOAL_MINUTES;
   } catch {
     return DEFAULT_DAILY_GOAL_MINUTES;
@@ -142,7 +140,7 @@ export async function getReadingStats(): Promise<ReadingStats> {
     const todaySeconds = secByDay.get(todayStr) ?? 0;
     const todayIndex = Math.max(0, days.indexOf(todayStr));
 
-    const goalMinutes = await getDailyGoalMinutes(db);
+    const goalMinutes = await getDailyGoalMinutes();
     const todayMinutes = Math.floor(todaySeconds / 60);
     const todayGoalPct = goalMinutes > 0
       ? Math.min(100, Math.round((todaySeconds / (goalMinutes * 60)) * 100))

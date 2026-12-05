@@ -6,7 +6,7 @@
 
 import { appFetch } from './httpClient';
 import { getSiliconflowKey, SILICONFLOW_BASE_URL } from './embeddingService';
-import { getDb } from './db';
+import { getApi } from './api';
 import { isTauri } from './env';
 import { RERANK_MODEL } from './retrieval/constants';
 
@@ -35,15 +35,20 @@ export interface RerankThresholds {
 export function parseRerankThresholds(raw: string | null | undefined): RerankThresholds {
   if (!raw) return { tHigh: 0.25, tLow: 0.15 };
   try {
-    const obj = JSON.parse(raw);
-    const tHigh = typeof obj.tHigh === 'number' ? obj.tHigh : null;
-    const tLow = typeof obj.tLow === 'number' ? obj.tLow : null;
+    return thresholdsFromSetting(JSON.parse(raw));
+  } catch {
+    return { tHigh: 0.25, tLow: 0.15 };
+  }
+}
+
+/** settings.get 读到的值 → 阈值；格式错误/值越界时返回默认值 */
+export function thresholdsFromSetting(obj: unknown): RerankThresholds {
+  if (obj && typeof obj === 'object') {
+    const { tHigh, tLow } = obj as { tHigh?: unknown; tLow?: unknown };
     // 检查值范围 [0, 1]
-    if (tHigh !== null && tHigh >= 0 && tHigh <= 1 && tLow !== null && tLow >= 0 && tLow <= 1) {
+    if (typeof tHigh === 'number' && tHigh >= 0 && tHigh <= 1 && typeof tLow === 'number' && tLow >= 0 && tLow <= 1) {
       return { tHigh, tLow };
     }
-  } catch {
-    // 坏 JSON 或其他错误
   }
   return { tHigh: 0.25, tLow: 0.15 };
 }
@@ -60,13 +65,7 @@ export async function getRerankThresholds(): Promise<RerankThresholds> {
   if (cachedThresholds !== null) return cachedThresholds;
 
   try {
-    const db = await getDb();
-    const rows = await db.select<Array<{ value: string | null }>>(
-      "SELECT value FROM settings WHERE key = 'rerank_thresholds'",
-      [],
-    );
-    const value = rows.length > 0 ? rows[0].value : null;
-    cachedThresholds = parseRerankThresholds(value);
+    cachedThresholds = thresholdsFromSetting(await getApi().call('settings.get', { key: 'rerank_thresholds' }));
   } catch (e) {
     console.warn('[rerank] Failed to read threshold config; using defaults:', e);
     cachedThresholds = { tHigh: 0.25, tLow: 0.15 };
@@ -88,13 +87,8 @@ export async function getWebRerankThresholds(): Promise<RerankThresholds> {
   if (cachedWebThresholds !== null) return cachedWebThresholds;
 
   try {
-    const db = await getDb();
-    const rows = await db.select<Array<{ value: string | null }>>(
-      "SELECT value FROM settings WHERE key = 'web_rerank_thresholds'",
-      [],
-    );
-    const value = rows.length > 0 ? rows[0].value : null;
-    cachedWebThresholds = value ? parseRerankThresholds(value) : WEB_DEFAULT_THRESHOLDS;
+    const value = await getApi().call('settings.get', { key: 'web_rerank_thresholds' });
+    cachedWebThresholds = value ? thresholdsFromSetting(value) : WEB_DEFAULT_THRESHOLDS;
   } catch (e) {
     console.warn('[rerank] Failed to read web threshold config; using web defaults:', e);
     cachedWebThresholds = WEB_DEFAULT_THRESHOLDS;
