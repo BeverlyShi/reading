@@ -1,5 +1,4 @@
 import { useTranslation } from 'react-i18next';
-import type { CanvasScope } from '@/services/canvasService';
 import type { ReaderEmbedded } from '@/types/reader';
 import { useReaderPage, type TransientBook } from './useReaderPage';
 import { EpubReaderView } from './components/EpubReaderView';
@@ -14,8 +13,6 @@ import { NonEpubReaderView } from './components/NonEpubReaderView';
  */
 export function ReaderPage(props: {
   bookId: string;
-  /** 阅读栏所在画布的范围：主壳传 project 镜头，提炼落项目画布、不劫持全局范围 */
-  canvasScope?: CanvasScope;
   /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
   active?: boolean;
   /** 装在哪个屏里：所在主题、专注开关 */

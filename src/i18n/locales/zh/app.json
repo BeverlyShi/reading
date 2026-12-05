@@ -78,8 +78,7 @@
   "ai": {
     "requestTimeout": "AI 请求超时（{{seconds}} 秒无响应），请重试",
     "streamIdle": "AI 响应中断（{{seconds}} 秒未收到数据），请重试",
-    "noApiKey": "未配置 {{provider}} API Key，请在设置中填写。",
-    "jsonParseFailed": "JSON 解析失败"
+    "noApiKey": "未配置 {{provider}} API Key，请在设置中填写。"
   },
   "indexing": {
     "noTextPdf": "PDF无可解析正文，无法建立语义索引",

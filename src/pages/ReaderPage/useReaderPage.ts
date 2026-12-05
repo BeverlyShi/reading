@@ -12,7 +12,6 @@ import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingServi
 import { useNonEpubProgress } from '@/hooks/useNonEpubProgress';
 import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
-import type { CanvasScope } from '@/services/canvasService';
 import type { SelectionParams } from '@/types/translation';
 import type { Book } from '@/types/book';
 import type { ParseSource } from '@/services/parsers/base';
@@ -33,7 +32,6 @@ import { isMagazineIssueBook } from '@/services/feed/magazineFeeds';
 
 export interface UseReaderPageParams {
   bookId: string;
-  canvasScope?: CanvasScope;
   /** 正文是不是屏幕上当前这一页；false 时 Esc 让给标签页（默认 true） */
   active?: boolean;
   /** 装在哪个屏里（主题工作区的原文标签 / 专注态 / 未归类的阅读壳），见 ReaderEmbedded */
@@ -74,7 +72,7 @@ const NOOP_SAVE_PROGRESS = () => {};
  * → useEpub → useBubbleActions/useReaderReconcile（把 epub 句柄当入参传入）。
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
-export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = true, embedded, locate, onLocated, transient, startAt, onPositionChange }: UseReaderPageParams): ReaderViewModel {
+export function useReaderPage({ bookId, active = true, embedded, locate, onLocated, transient, startAt, onPositionChange }: UseReaderPageParams): ReaderViewModel {
   const storeBook    = useBookStore(s => (transient ? undefined : s.books.find(b => b.id === bookId)));
   const book         = transient?.book ?? storeBook;
   const isTransient  = !!transient;
@@ -326,7 +324,7 @@ export function useReaderPage({ bookId, canvasScope: chatCanvasScope, active = t
   });
 
   return {
-    book: book!, bookMissing: !book, bookId, embedded, chatCanvasScope, source,
+    book: book!, bookMissing: !book, bookId, embedded, source,
     readerSettings, updateSettings,
     fontFamily, fontSize, handleFontFamily, handleFontSize,
     settingsOpen, setSettingsOpen, apiKeyDraft, setApiKeyDraft, proxyTokenDraft, setProxyTokenDraft,
