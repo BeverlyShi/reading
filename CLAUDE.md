@@ -90,6 +90,7 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
 - `docs/architecture/data-model.md`
 - `docs/architecture/design-patterns.md`
 - `docs/architecture/design-spec.md`
+- `docs/architecture/knowledge-service.md`
 - `docs/architecture/mcp-relay.md`
 - `docs/architecture/outline.md`
 - `docs/architecture/reader.md`
