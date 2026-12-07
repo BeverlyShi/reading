@@ -93,7 +93,15 @@ export const LIBRARY = {
 
   'transcribe.start': command(
     '开一次转写，立即返回；cleanup 不给按用户设置，force 跳过缓存重新识别（会重新计费）',
-    Type.Object({ bookId: Id, cleanup: Type.Optional(Type.Boolean()), force: Type.Optional(Type.Boolean()) }),
+    Type.Object({
+      bookId: Id,
+      cleanup: Type.Optional(Type.Boolean()),
+      force: Type.Optional(Type.Boolean()),
+      /** 1.2：还没下载的播客，界面解析出的音频直链（服务下载到本地并用直链走云端识别，不再上传） */
+      audioUrl: Type.Optional(Type.String({ minLength: 1 })),
+      /** 1.2：界面从播放器读到的时长（毫秒），服务自己读不到时长时用它判断要不要关说话人分离 */
+      durationMs: Type.Optional(Type.Number({ minimum: 0 })),
+    }),
     Opaque<McpStartTranscriptionResult & { jobId?: string }>('McpStartTranscriptionResult & { jobId }'),
     { job: true, emits: ['job', 'book'] },
   ),

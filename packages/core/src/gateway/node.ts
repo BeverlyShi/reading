@@ -19,11 +19,13 @@ export async function readProviderKey(provider: ProviderId | ProviderInfo): Prom
   const info = typeof provider === 'string' ? PROVIDERS[provider] : provider;
   const env = process.env[info.envVar]?.trim();
   if (env) return env;
+  if (!info.keychainAccount) return undefined;
   const { getApiKey, usingHandedKeys } = await import('../keychain/index.js');
-  if (usingHandedKeys()) return getApiKey(info.keychainAccount) || undefined;
+  const account = info.keychainAccount;
+  if (usingHandedKeys()) return getApiKey(account) || undefined;
   let key = keychainCache.get(info.id);
   if (key === undefined) {
-    key = getApiKey(info.keychainAccount);
+    key = getApiKey(account);
     keychainCache.set(info.id, key);
   }
   return key || undefined;

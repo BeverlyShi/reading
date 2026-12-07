@@ -186,9 +186,6 @@
     "rootHint": "Choose a wiki folder to see your topics here.",
     "materials": "Sources"
   },
-  "relationsMigration": {
-    "failed": "Some page headers couldn't be updated. We'll try again next time you open the app."
-  },
   "knowledgeMigration": {
     "done": "Concepts and entities are now filed under topics",
     "failed": "Some concepts or entities couldn't be filed under a topic. They'll be retried next time."

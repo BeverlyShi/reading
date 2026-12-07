@@ -29,16 +29,20 @@ function salvagePartialTranslation(raw: string): TranslationResult | null {
   return { translation: text, truncated: true };
 }
 
+/**
+ * 选区翻译。经知识库服务里的模型网关，Key 不过界面：第三个参数是旧调用方（阅读页、转写页）传的 Key，已不用，
+ * 留着只为签名兼容，等那几处改成只问「有没有 Key」后删掉。
+ */
 export async function translate(
   selectedText: string,
   contextSentence: string,
-  apiKey: string,
+  _legacyApiKey?: string,
 ): Promise<TranslationResult> {
   const target = currentUiLanguage();
   const chatResult = await chatComplete('translate', [
     { role: 'system', content: buildTranslateSystemPrompt(target) },
     { role: 'user',   content: buildTranslateUserPrompt(selectedText, contextSentence, target) },
-  ], { responseFormat: 'json', maxTokens: calcMaxTokens(selectedText), temperature: 0.3, apiKey });
+  ], { responseFormat: 'json', maxTokens: calcMaxTokens(selectedText), temperature: 0.3 });
 
   const content = chatResult.content;
   if (!content) throw new Error('Empty response');

@@ -6,6 +6,7 @@
  *   新端口重新握手；服务实例变了就给订阅者补一条 resync(all)，界面整体重拉。
  * - 变更 seq 跳号（丢了批次）同样补一条 resync(all)，再把这批交给订阅者。
  * - 取消：signal 一 abort 就发 cancel，本地立即以 cancelled 拒绝。
+ * - 流式操作：服务推来的 chunk 交给这次调用的 onChunk。
  * - 反向调用：服务发来的 request（ui.*）交给 serveUi 注册的处理函数。
  */
 import type { ApiClient, CallOptions } from '../api/client.js';
@@ -46,6 +47,8 @@ interface Pending {
   resolve(v: unknown): void;
   reject(e: Error): void;
   cleanup(): void;
+  /** 流式操作的片 */
+  onChunk?: (chunk: unknown) => void;
 }
 
 interface Conn {
@@ -149,6 +152,15 @@ export function createPortApiClient(opts: PortClientOptions): PortApiClient {
         else p.reject(ApiError.from(m.error as ApiErrorShape));
         return;
       }
+      case 'chunk': {
+        const p = typeof m.id === 'number' ? c.pending.get(m.id) : undefined;
+        try {
+          p?.onChunk?.(m.data);
+        } catch (e) {
+          console.error('[api] chunk handler failed', e);
+        }
+        return;
+      }
       case 'request': {
         const id = m.id as number;
         const op = String(m.op);
@@ -211,7 +223,12 @@ export function createPortApiClient(opts: PortClientOptions): PortApiClient {
         reject(new ApiError('cancelled', '已取消'));
       };
       signal?.addEventListener('abort', onAbort, { once: true });
-      c.pending.set(id, { resolve, reject, cleanup: () => signal?.removeEventListener('abort', onAbort) });
+      c.pending.set(id, {
+        resolve,
+        reject,
+        cleanup: () => signal?.removeEventListener('abort', onAbort),
+        ...(callOpts?.onChunk ? { onChunk: callOpts.onChunk } : {}),
+      });
       c.endpoint.post({ type: 'request', id, op, args });
     });
   }

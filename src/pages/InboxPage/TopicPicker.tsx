@@ -26,6 +26,7 @@ import { Command, CommandItem, CommandList } from '@/components/ui/command';
 import { cn } from '@/lib/utils';
 import { unfiledFolderName } from '@/services/feed/feedTable';
 import type { FeedFolder } from '@/services/feed/types';
+import { YieldDragRegion } from '@/lib/dragRegionYield';
 
 /** cmdk 的值得是字符串：「未分类」与「新建」各占一个不会撞上 uuid 的值。 */
 const UNFILED_VALUE = '__unfiled__';
@@ -257,6 +258,7 @@ export function TopicPicker({
     <PopoverPrimitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger && <PopoverPrimitive.Trigger render={trigger} />}
       <PopoverPrimitive.Portal>
+        <YieldDragRegion />
         <PopoverPrimitive.Positioner
           className="isolate z-50 outline-none"
           side={side}

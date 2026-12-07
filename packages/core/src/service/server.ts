@@ -6,6 +6,7 @@
  *   - 发起方（origin）在 connect 时由撮合方（主进程）定，不信消息里的自报。
  *   - 请求：契约操作做角色 + 参数校验后交给处理函数；没实现的回 unavailable。处理函数抛的异常一律收成 ApiError。
  *   - 取消：按请求 id 触发 AbortSignal，处理函数尽力而为。
+ *   - 流式操作（OpSpec.chunk）：处理函数经 ctx.emit 推 chunk，最后照常回 reply。
  *   - 握手后订阅变更总线，批次原样推给客户端（seq 由总线统一编号）。
  *   - 反向调用：服务经 callUi 请求「界面」连接做只有界面能做的事（ops/ui.ts）。
  *
@@ -15,7 +16,7 @@
 import { assertCaller, toApiError, validateArgs, type ChangeBus, type HandlerContext, type PartialHandlers } from '../api/client.js';
 import type { ChangeMessage } from '../api/changes.js';
 import { ApiError, type HelloAck, type Origin } from '../api/protocol.js';
-import { isUiOp } from '../api/registry.js';
+import { isStreamOp, isUiOp } from '../api/registry.js';
 import { API_VERSION, isApiCompatible } from '../api/version.js';
 import type { Endpoint } from './endpoint.js';
 
@@ -170,6 +171,8 @@ export class ServerConnection {
     const ctrl = new AbortController();
     this.inflight.set(id, ctrl);
     const ctx: HandlerContext = { origin: this.origin, requestId: id, signal: ctrl.signal };
+    // 流式操作：处理函数每 emit 一片就推给客户端（同请求 id，在最终 reply 之前）；取消后不再推
+    if (isStreamOp(op)) ctx.emit = (data) => !ctrl.signal.aborted && this.post({ type: 'chunk', id, data });
     let error: string | undefined;
     try {
       const result = await this.server.run(op, args, ctx);

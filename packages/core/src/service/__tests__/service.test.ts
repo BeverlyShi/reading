@@ -63,7 +63,12 @@ describe('握手与调用', () => {
       ui_language: null,
     });
     await tick();
-    expect(seen).toHaveLength(2);
+    // 换了 wiki 根：wiki 索引跟着换根（这里的根不存在，索引清空）并发 resync(wiki)
+    await svc.wiki.ready;
+    await tick();
+    const batches = () => seen.filter((m) => m.type === 'changes');
+    expect(batches()).toHaveLength(2);
+    expect(seen.some((m) => m.type === 'resync' && m.scope === 'wiki')).toBe(true);
     const first = seen[0];
     expect(first.type).toBe('changes');
     if (first.type === 'changes') {
@@ -77,7 +82,7 @@ describe('握手与调用', () => {
     await client.call('settings.remove', { key: 'daily_goal_minutes' });
     await client.call('settings.remove', { key: 'reader_font_size' });
     await tick();
-    expect(seen).toHaveLength(3);
+    expect(batches()).toHaveLength(3);
     expect(await client.call('settings.get', { key: 'reader_font_size' })).toBeNull();
   });
 
@@ -115,7 +120,8 @@ describe('握手与调用', () => {
     const mcp = connect(svc, 'mcp');
     await expect(mcp.request('settings.set', { key: 'wiki_root', value: '/x' })).rejects.toMatchObject({ code: 'forbidden' });
     await expect(mcp.request('settings.get', { key: 'nope' })).rejects.toMatchObject({ code: 'invalid_args' });
-    await expect(mcp.request('pages.list', {})).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(mcp.request('pages.create', { kind: 'output', body: '' })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(mcp.request('jobs.list', {})).rejects.toMatchObject({ code: 'unavailable' });
     await expect(mcp.request('x.sql.select', { sql: 'SELECT 1' })).rejects.toMatchObject({ code: 'forbidden' });
   });
 

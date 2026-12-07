@@ -118,13 +118,10 @@ describe('removeBook 清理', () => {
   const sqls = () => (h.execute.mock.calls as unknown[][]).map(call => String(call[0]));
   const invoked = () => (h.invoke.mock.calls as unknown[][]).map(call => call[0]);
 
-  it('不分布局都补齐漏删：chunk_fts 行、订阅条目的已收录指向、文章图片、播客缓存', async () => {
+  it('不分布局都补齐漏删：文章图片、播客缓存；全文检索行与订阅条目的已收录指向由删书命令在服务里一并清（界面不再发 SQL）', async () => {
     h.select.mockImplementation(async () => [row({ format: 'transcript', media_path: '/cache/transcribe/ab/audio.mp3' })]);
     await removeBook('b1');
-    expect(sqls()).toEqual(expect.arrayContaining([
-      'DELETE FROM chunk_fts WHERE book_id = ?',
-      'UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?',
-    ]));
+    expect(sqls()).toEqual([]);
     expect(h.invoke).toHaveBeenCalledWith('delete_book_with_degrade', { input: { bookId: 'b1' } });
     expect(h.invoke).toHaveBeenCalledWith('remove_article_images', { bookId: 'b1' });
     expect(h.invoke).toHaveBeenCalledWith('remove_transcribe_cache', { mediaPath: '/cache/transcribe/ab/audio.mp3' });

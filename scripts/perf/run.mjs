@@ -54,6 +54,9 @@ export const BUDGETS = {
   longTasks: { label: '日常操作中超过 50ms 的长任务（次数）', budget: 0 },
   // 固定场景，暂无预算（另有任务专门处理），只记数字
   openBigPage: { label: '打开 200 节大页面（点击到整页挂上）', budget: null },
+  // 知识库服务的 wiki 索引（任务 9a），不起界面：service-index.ts
+  serviceIndexCold: { label: '服务冷启动建好索引（无头，固定测试库 117 页）', budget: 500 },
+  serviceIndexChange: { label: '外部改一页到变更批次到达（含 300ms 防抖，p95）', budget: 400 },
 };
 
 // ── 小工具 ──
@@ -227,6 +230,19 @@ async function agentScenario(out) {
   }
 }
 
+/** 服务索引场景：tsx 跑 service-index.ts（同一份固定测试库，直接起服务，不起 Electron） */
+async function serviceIndexScenario(out) {
+  log('知识库服务索引场景…');
+  const res = spawnSync('pnpm', ['--filter', '@reading/core', 'exec', 'tsx', path.join(HERE, 'service-index.ts'), '--rounds', String(ROUNDS), '--work', path.join(WORK, 'service')], {
+    cwd: REPO,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.status !== 0) throw new Error(`service-index.ts 失败：${res.stderr}`);
+  const last = res.stdout.trim().split('\n').pop();
+  out.serviceIndex = JSON.parse(last);
+}
+
 // ── 汇总 ──
 function summarize(out) {
   const lt = Object.fromEntries(Object.entries(out.longTasks).map(([k, v]) => [k, { count: v.length, perRound: r1(v.length / Math.max(1, out.rounds)), max: v.length ? Math.max(...v.map(e => e.duration)) : 0 }]));
@@ -241,19 +257,38 @@ function summarize(out) {
     coldStart: out.coldStart.length ? { ...stats(out.coldStart), value: r1(median(out.coldStart)), rendererMedian: r1(median(out.coldStartRenderer)) } : null,
     longTasks: out.rounds ? { value: r1(Object.values(out.longTasks).reduce((a, v) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
     openBigPage: out.openBigPage.length ? { ...stats(out.openBigPage), value: r1(median(out.openBigPage)), } : null,
+    ...serviceIndexSummary(out.serviceIndex),
   };
   return res;
 }
 
+function serviceIndexSummary(si) {
+  if (!si) return {};
+  const cold = si.rounds.map(r => r.cold);
+  const change = si.rounds.flatMap(r => [...r.small, ...r.big]);
+  return {
+    serviceIndexCold: { ...stats(cold), value: r1(median(cold)), buildMedian: r1(median(si.rounds.map(r => r.build))), pages: si.rounds[0]?.pages },
+    serviceIndexChange: {
+      ...stats(change),
+      value: r1(pct(change, 0.95)),
+      debounceMs: si.debounceMs,
+      // 扣掉防抖：服务自己从收到监听那一批到推出批次的时间（含读盘、解析、装配、diff）
+      processingP95: r1(pct(change, 0.95) - si.debounceMs),
+      bigPageP95: r1(pct(si.rounds.flatMap(r => r.big), 0.95)),
+    },
+  };
+}
+
 async function main() {
-  if (!flag('skip-build')) build();
+  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
+  if (!flag('skip-build') && (appScenarios.some(want) || want('agentStream'))) build();
   const out = {
     rounds: 0,
     coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], agent: [],
     longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [] },
+    serviceIndex: null,
     notes: new Set(),
   };
-  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
   if (appScenarios.some(want)) {
     log('生成固定测试库…');
     await prepareGolden(WORK);
@@ -264,6 +299,7 @@ async function main() {
     }
   }
   if (want('agentStream')) await agentScenario(out);
+  if (want('serviceIndexCold') || want('serviceIndexChange')) await serviceIndexScenario(out);
 
   const res = summarize(out);
   const meta = {

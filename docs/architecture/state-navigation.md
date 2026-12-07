@@ -284,8 +284,9 @@
     `TopicWorkspace.focus = { title, onExit }`，头部面包屑接「/ 书名 ⤢ Esc 退出」、主题名变可点（也是退出）。
     阅读器不重挂，退出就是外壳换回来。进专注时顺手 `focusPane` 那一栏。
   - **进度与重挂**：从别处进主题页（App 只渲染导航栈顶）时 `WikiPage` 重挂、从 localStorage 恢复标签后阅读器才挂上，读的是上一个实例卸载时
-    刚存的进度。为此 `bookStore.saveProgress` 先改内存再落库；`WikiPage` 挂载就调 `loadBooks` 整份重读书单，SQL 插件底下是连接池，
-    读可能早于写落定——所以 `bookStore` 记下没写完的进度写库，`loadBooks` 读库前先 `Promise.allSettled` 等它们落定（写失败也不挡读）。
+    刚存的进度。为此 `bookStore.saveProgress` 先把进度发进实体缓存再落库（`progress.save`，按资料防抖 1s）；`WikiPage` 挂载就调
+    `loadBooks` 整份重读书单，读可能早于写落定——所以 `loadBooks` 读库前先把防抖中的进度写出去，再 `Promise.allSettled` 等没写完的
+    落定（写失败也不挡读）。
   - **Esc**：嵌入阅读器在 window **捕获阶段**处理 Esc，关了选区条 / 气泡 / 目录就 `stopPropagation`，工作区的 Esc（关聚焦栏当前未钉住的标签）
     收不到这一次；专注态时链尾多一步「退出专注」，同样截断；都没有就放行，原文标签上的 Esc 与其他标签一致（关掉它）。
     工作区的 Esc 遇到 `e.defaultPrevented` 也让路：谁先用掉这次 Esc 并 `preventDefault`，工作区就不再关标签。另外，项目的抽屉 / 菜单 /
@@ -353,6 +354,8 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
 - `QuestionsPage` 保留三列学习看板，显示待学习 / 正在学习 / 阶段完成；移除正文重复标题与全局新建按钮，各列右上角以 shadcn Button / Tooltip 打开现有 InputDialog，新建直接写入对应列的旧状态值，再打开主题。卡片常驻 DropdownMenu，单选切换状态与拖动共用保存逻辑；删除使用 AlertDialog，明确删除主题文档及旧格式备份、使入链失效，但不删除书库资料，失败保留弹窗可重试。内部状态及 `questions/` 文件目录保持兼容。
 - 主题详情不渲染独立的返回 / 文件路径 / 源码切换 / 保存状态顶栏（包含读取阶段），内容直接衔接应用导航；其他 wiki 页面保留原顶栏。
 - `WikiPage` 仍持有唯一的主题文档与编辑器，通过 `useWikiDocument` 管理原生 JSON 正文、页头、自动保存和失败状态；资料关联写入 `book_ids`，与正文草稿一并安全保存。`WikiEditor` 通过 `document/onDocumentChange` 直接进出原生节点；非主题页面保持 Markdown 编辑。旧主题打开后转换并自动保存，原 Markdown 留作备份；原生未知结构报错，避免静默删减。
+- 打开页面（2026-12 任务 4b）：`WikiEditor` 先挂一篇空文档，`loadInitialDoc` 在 NodeView 就位后用 `view.updateState` 装进正文（整篇 DOM 只建一遍、不进历史、不算改动）。长正文（>2 万字）由后台线程 `workers/markdownParse.worker` 解析，界面线程同时挂编辑器，解析期间编辑器锁着；结果按「正文 + 页面名」缓存最近 6 篇（`initialEditorDoc`）。大文档首段装约 1200 个节点，其余每画完一帧续装约 2500 个（`applyInner`，不跑 appendTransaction）；没装完前凡是读写整篇的地方（用户第一下改动、`openEditorsFor`、定位、光标到末尾）先 `completeInitialLoad`，所以存盘永远不会存到半篇。正文顶层叶子块带 `content-visibility: auto`（有浮动模块时不加）。markdown 块级分词器统一经 `boundedTokenizers` 包一层，整篇解析是线性的。
+- 样式规则不要在根元素或编辑器根上用 `:has()`：页面里每插一个节点浏览器都要重判，并把整页/整排子块样式作废重算。需要「里面有没有某样东西」时，由代码在根上打属性（`editorRootFlags` 的 `data-floats` / `data-cell-selection`、`lib/dragRegionYield` 的 `data-popup-open`、拖图时的 `data-image-dragging`）。
 - 当前主题的资料栏和关系图共用 `useTopicDraftIndex` 从原生草稿生成的局部展示索引，新增/删除正文链接与修改 `book_ids` 无需等待自动保存。普通文字输入保持展示索引引用，避免重复地图布局；草稿不写入全局索引，投影期间禁止清理持久坐标，切页读取阶段不投影上一页草稿。
 - 原生主题 `/` →「自定义模块」插入 `interactiveModule`，块内粘贴 React/JSX/TSX 或 HTML 并点击「显示」，「编辑代码」可返回源码，由 React NodeView 包装隔离 iframe；源码、状态与布局沿上述 JSON 保存链路落盘。状态回流不重启 iframe，撤销/重做同步回模块；高度只更新视图。React 模块可切换文字编辑模式，文字独立写入 texts，保存确认不回灌输入区，撤销/重做继续同步；编辑模式不持久化。源码草稿实时保存，超限输入拒绝写入；只读操作不持久化，旧 Markdown 页禁止粘贴/拖入模块。运行策略与接口见 [交互容器](../实施-主题交互容器-20260908.md)。
 - `WikiReadingView` / `WikiPageShell` 提供主题左栏扩展。左栏由 `TopicSidePanel` 使用浅灰语义背景与 ScrollArea，顶部同一行放置资料 / 关系 Tabs 与收起按钮，折叠后保留展开入口。资料标签保持挂载，`TopicMaterialsRail` 基于 shadcn sidebar-11 的 SidebarMenu / Collapsible 按书名归组展示显式导入原书和正文实际引用的原书／来源／知识页，不自动带入全书来源、反向链接或仅声明的关系，支持多层用户文件夹（根不计层），每层均可放资料。根和文件夹行的＋菜单提供「导入资料 / 新建文件夹」；关联已有资料不再出现在此菜单。文件夹支持重命名、删除并上移内容，资料支持移动到任一目录或根；资料行和文件夹行支持useCardDrag 指针拖拽，拖到文件夹移入、拖到「主题资料」移回根，落点高亮且成功后展开目标；移动文件夹保留全部后代，拒绝自身/后代与同层同名目标，只读时禁用拖拽；这些操作使用 shadcn DropdownMenu / Dialog / Input。条目单行省略，完整标题在 title 提示中，资料数量按去重条目总数计算。条目预览按钮与三点操作按钮平级，原书直接阅读原文，显式导入的原书保留解除关联；仅正文引用的原书随正文链接增删，知识页保留按完整 wiki 路径插入引用。文件树不接管编辑器的 Cmd+B 快捷键。
