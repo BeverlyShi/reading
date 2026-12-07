@@ -11,6 +11,7 @@
  * 跑完调用方重读书库。不是 SQL 迁移：要解析网址、转 HTML，SQL 做不了。
  */
 import { getDb } from './db';
+import { markMigrationDone, readLegacyRow } from './api/legacySettingsRows';
 import { isTauri } from './env';
 import { htmlToPlainText } from './podcast/util';
 import { canonicalYouTubeUrl, getYouTubeVideoId } from './youtube';
@@ -31,6 +32,9 @@ interface Row {
 export interface YouTubeArticleRepairPorts {
   select: <T>(sql: string, params?: unknown[]) => Promise<T>;
   execute: (sql: string, params?: unknown[]) => Promise<unknown>;
+  /** 完成标记：读到非空 = 做过了 */
+  isDone: () => Promise<boolean>;
+  markDone: () => Promise<void>;
   /** 新布局下重写这本书的快照（老布局 / 没落盘的不调） */
   rewriteSnapshot: (book: PlaceableBook, rel: string) => Promise<void>;
   /** 当前 wiki 根且已是新布局；不是返回 null */
@@ -39,8 +43,7 @@ export interface YouTubeArticleRepairPorts {
 
 /** 改一轮，返回改过的书 id。已有完成标记直接返回空 */
 export async function repairYouTubeArticles(ports: YouTubeArticleRepairPorts): Promise<string[]> {
-  const done = await ports.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [YOUTUBE_ARTICLE_REPAIR_KEY]);
-  if (done[0]?.value) return [];
+  if (await ports.isDone()) return [];
   const rows = await ports.select<Row[]>(
     `SELECT id, file_path, title, source_url, created_at, rel_path FROM books
      WHERE format = 'article' AND (instr(source_url, 'youtu') > 0 OR instr(file_path, 'youtu') > 0)`,
@@ -69,10 +72,7 @@ export async function repairYouTubeArticles(ports: YouTubeArticleRepairPorts): P
     }
     changed.push(row.id);
   }
-  await ports.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [YOUTUBE_ARTICLE_REPAIR_KEY, String(Date.now())],
-  );
+  await ports.markDone();
   return changed;
 }
 
@@ -85,6 +85,8 @@ async function productionPorts(): Promise<YouTubeArticleRepairPorts> {
   return {
     select: (sql, params) => db.select(sql, params),
     execute: (sql, params) => db.execute(sql, params),
+    isDone: async () => !!(await readLegacyRow(YOUTUBE_ARTICLE_REPAIR_KEY)),
+    markDone: () => markMigrationDone(YOUTUBE_ARTICLE_REPAIR_KEY),
     folderRoot: folderLayoutRoot,
     rewriteSnapshot: (book, rel) => rewriteTranscriptSnapshot(folderLayoutRoot()!, book, rel),
   };

@@ -1,6 +1,7 @@
 import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
+import { getApi } from './api';
 import { saveBookPages } from './contentRawService';
 import { refreshBookText, removeBookText } from './bookTextService';
 import { getParser, hasParserFor } from './parsers';
@@ -840,49 +841,32 @@ export async function saveProgress(
 
 export async function getReaderSettings(): Promise<ReaderSettings> {
   if (!isTauri()) return { ...READER_SETTINGS_DEFAULTS };
-  const db = await getDb();
-  const rows = await db.select<Array<{ key: string; value: string }>>(
-    "SELECT key, value FROM settings WHERE key IN ('reader_font_family', 'reader_font_size')"
-  );
-  const map = Object.fromEntries(rows.map(r => [r.key, r.value]));
+  const map = await getApi().call('settings.getMany', { keys: ['reader_font_family', 'reader_font_size'] });
+  const fontFamily = map['reader_font_family'];
+  const fontSize = map['reader_font_size'];
   return {
-    fontFamily: map['reader_font_family'] ?? READER_SETTINGS_DEFAULTS.fontFamily,
-    fontSize:   map['reader_font_size'] ? Number(map['reader_font_size']) : READER_SETTINGS_DEFAULTS.fontSize,
+    fontFamily: typeof fontFamily === 'string' ? fontFamily : READER_SETTINGS_DEFAULTS.fontFamily,
+    fontSize:   typeof fontSize === 'number' && fontSize ? fontSize : READER_SETTINGS_DEFAULTS.fontSize,
   };
 }
 
 export async function saveReaderSettings(patch: Partial<ReaderSettings>): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  const pairs: [string, string][] = [];
-  if (patch.fontFamily !== undefined) pairs.push(['reader_font_family', patch.fontFamily]);
-  if (patch.fontSize   !== undefined) pairs.push(['reader_font_size',   String(patch.fontSize)]);
-  for (const [k, v] of pairs) {
-    await db.execute(
-      "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-      [k, v]
-    );
-  }
+  const api = getApi();
+  if (patch.fontFamily !== undefined) await api.call('settings.set', { key: 'reader_font_family', value: patch.fontFamily });
+  if (patch.fontSize   !== undefined) await api.call('settings.set', { key: 'reader_font_size', value: patch.fontSize });
 }
 
 // 界面语言：只存用户手动切过的显式选择，没有记录 = 跟随系统（见 src/i18n）
 export async function getUiLanguage(): Promise<UiLanguage | null> {
   if (!isTauri()) return null;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'ui_language'"
-  );
-  const value = rows[0]?.value;
+  const value = await getApi().call('settings.get', { key: 'ui_language' });
   return value === 'zh' || value === 'en' ? value : null;
 }
 
 export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('ui_language', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [lang]
-  );
+  await getApi().call('settings.set', { key: 'ui_language', value: lang });
 }
 
 /**
@@ -899,115 +883,17 @@ export async function hasExistingLibrary(): Promise<boolean> {
 }
 
 // 通用面板宽度读写（AI 对话面板、右侧画布/知识图谱面板）
-export async function getPanelWidthByKey(key: string, defaultWidth: number): Promise<number> {
+export type PanelWidthKey = 'chat_panel_width' | 'right_panel_width';
+
+export async function getPanelWidthByKey(key: PanelWidthKey, defaultWidth: number): Promise<number> {
   if (!isTauri()) return defaultWidth;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    'SELECT value FROM settings WHERE key = ?',
-    [key],
-  );
-  const v = Number(rows[0]?.value);
+  const v = Number(await getApi().call('settings.get', { key }));
   return Number.isFinite(v) && v >= 200 ? v : defaultWidth;
 }
 
-export async function savePanelWidthByKey(key: string, width: number): Promise<void> {
+export async function savePanelWidthByKey(key: PanelWidthKey, width: number): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [key, String(Math.round(width))],
-  );
-}
-
-// BEV-144：画布删除簇「以后不再提示」偏好——勾选后后续删除簇直接执行、不再弹确认框（全局，单用户）
-export async function getCanvasSkipDeleteConfirm(): Promise<boolean> {
-  if (!isTauri()) return false;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'canvas_skip_delete_cluster_confirm'"
-  );
-  return rows[0]?.value === 'true';
-}
-
-export async function saveCanvasSkipDeleteConfirm(skip: boolean): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('canvas_skip_delete_cluster_confirm', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [skip ? 'true' : 'false']
-  );
-}
-
-// BEV-185：内容库「分组方式」偏好——单视图 + 「按主题分组/不分组」开关。
-// 默认按主题分组（主题是核心组织维度）；用户手动选择后持久化、跨会话恢复（优先于默认）。
-export type LibraryGroupMode = 'grouped' | 'flat';
-
-export async function getLibraryGroupMode(): Promise<LibraryGroupMode> {
-  if (!isTauri()) return 'grouped';
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'library_group_mode'"
-  );
-  return rows[0]?.value === 'flat' ? 'flat' : 'grouped';
-}
-
-export async function saveLibraryGroupMode(mode: LibraryGroupMode): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('library_group_mode', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [mode]
-  );
-}
-
-// BEV-185：分组态下各主题分组的折叠状态——存折叠（collapsed）的分组键数组。
-// 键 = topic.id；「未归类」分组用 '__none__'（与 TopicsView 的 UNCLASSIFIED 对齐）。
-export async function getLibraryCollapsedTopics(): Promise<string[]> {
-  if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'library_collapsed_topics'"
-  );
-  try {
-    const parsed = JSON.parse(rows[0]?.value ?? '[]');
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : [];
-  } catch {
-    return [];
-  }
-}
-
-export async function saveLibraryCollapsedTopics(ids: string[]): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('library_collapsed_topics', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [JSON.stringify(ids)]
-  );
-}
-
-// 阅读栏摆放偏好（阅读栏改版）：贴边 / 浮窗 + 浮窗几何，整份存一行 JSON。
-// 形态与位置跨会话记住——用户上次把阅读栏摆哪、多大，下次打开还在那儿。
-// 校验/夹取一律交给 readerPlacement.normalizePlacement（那边有容器尺寸，这里只管存取原样）。
-export async function getReaderPlacementRaw(): Promise<unknown> {
-  if (!isTauri()) return null;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    "SELECT value FROM settings WHERE key = 'reader_placement'"
-  );
-  try {
-    return rows[0]?.value ? JSON.parse(rows[0].value) : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function saveReaderPlacementRaw(placement: unknown): Promise<void> {
-  if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    "INSERT INTO settings (key, value) VALUES ('reader_placement', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-    [JSON.stringify(placement)]
-  );
+  await getApi().call('settings.set', { key, value: Math.round(width) });
 }
 
 // ── 主题组织（BEV-159 / C）─────────────────────────────────────────────────

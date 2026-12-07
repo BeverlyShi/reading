@@ -28,10 +28,12 @@ import ReactDOM from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import App from "./App";
 import { installGlobalErrorHandlers } from "@/services/errorLogSink";
+import { installLongTaskProbe } from "@/services/longTaskProbe";
 import AppErrorBoundary from "@/components/AppErrorBoundary";
 
-// 安装全局错误处理器（开发态激活）
+// 全局错误处理器与长任务探针：记进本地诊断日志（正式版也记，设置里可导出）
 installGlobalErrorHandlers();
+installLongTaskProbe();
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
