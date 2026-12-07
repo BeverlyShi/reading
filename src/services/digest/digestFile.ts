@@ -15,9 +15,6 @@ import { listTree, readFile, writeFile } from '@/services/wiki/wikiService';
 
 export const DIGEST_DIR = 'digests';
 
-/** app 落盘后 / MCP 经 app 写入后广播：订阅页的速递据此重读（detail.date = 写的是哪天） */
-export const DIGEST_WRITTEN_EVENT = 'reading:digest-written';
-
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export interface DigestMeta {

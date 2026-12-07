@@ -20,6 +20,8 @@ import {
 import type { SqlExecutor } from '@reading/core/db';
 import { createBridgeApiClient, createSettingsHandlers } from '@reading/core/service';
 import { getDb } from '@/services/db';
+import { createFeedHandlers } from './feedHandlers';
+import { installLegacyBridges } from './legacyBridges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
 const SERVICE_DOMAINS = ['settings', 'system'] as const;
@@ -35,6 +37,8 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
   return {
     // 没有服务进程时，搬进服务的领域也在进程内跑同一份实现
     ...(withServiceDomains ? createSettingsHandlers(uiDb, bus) : {}),
+    // 订阅与速递（任务 13）
+    ...createFeedHandlers(bus),
   };
 }
 
@@ -60,7 +64,10 @@ function build(): ApiClient {
 }
 
 export function getApi(): ApiClient {
-  client ??= build();
+  if (!client) {
+    client = build();
+    installLegacyBridges(client);
+  }
   return client;
 }
 

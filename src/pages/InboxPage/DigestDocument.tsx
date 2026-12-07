@@ -7,7 +7,7 @@
  *
  * 自动保存只认用户真的动过手（键盘、粘贴、剪切、拖放）：编辑器挂载时 Markdown 往返可能把正文规整一遍，
  * 那不算用户编辑，不能因此把 edited_by_user 置 true、挡住 agent 下次重跑。停笔 800ms 落盘，离开时补存。
- * 磁盘上被 MCP 重写（收到 reading:digest-written，或窗口重新聚焦）且本地没有没存的改动时，原地换成新内容。
+ * 磁盘上被 MCP 重写（收到 digest 变更，或窗口重新聚焦）且本地没有没存的改动时，原地换成新内容。
  *
  * 没有这一天的文件时分三种：从没生成过（开启引导）、今天还没生成（指向最近一份）、往期这天没有生成。
  *
@@ -30,10 +30,12 @@ import { usePageReview, type PageReview } from '@/components/wiki/usePageReview'
 import { WikiEditor } from '@/components/wiki/WikiEditor';
 import type { OpenPeek } from '@/components/wiki/peekContext';
 import {
-  DIGEST_WRITTEN_EVENT, digestRel, localDate, monthDayLabel, readDigest, saveEditedDigest, type DigestDoc,
+  digestRel, localDate, monthDayLabel, readDigest, saveEditedDigest, type DigestDoc,
 } from '@/services/digest/digestFile';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import type { WikiNameIndex } from '@/services/wiki/pageView';
+import { getApi } from '@/services/api';
+import { onEntityChanges } from '@/services/api/onChanges';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { LoadingVeil } from '@/components/LoadingVeil';
@@ -161,15 +163,13 @@ export function DigestDocument({
 
   // MCP 写了这一天 / 窗口重新聚焦：没有没存的改动就重读
   useEffect(() => {
-    const onWritten = (e: Event) => {
-      const written = (e as CustomEvent<{ date?: string }>).detail?.date;
-      if (!written || written === date) void load({ quiet: true });
-    };
+    const offChanges = onEntityChanges(getApi(), ['digest'], changes => {
+      if (!changes || changes.some(c => c.key === date)) void load({ quiet: true });
+    });
     const onFocus = () => { void load({ quiet: true }); };
-    window.addEventListener(DIGEST_WRITTEN_EVENT, onWritten);
     window.addEventListener('focus', onFocus);
     return () => {
-      window.removeEventListener(DIGEST_WRITTEN_EVENT, onWritten);
+      offChanges();
       window.removeEventListener('focus', onFocus);
     };
   }, [date, load]);
