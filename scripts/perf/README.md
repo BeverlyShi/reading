@@ -81,7 +81,8 @@ xvfb-run -a pnpm perf          # Linux 无显示器（云端容器）
 
 `.github/workflows/perf-nightly.yml` 在 main 上每晚（新加坡时间凌晨 3 点）跑一次 `xvfb-run -a pnpm perf`，也可以在 Actions 页面手动触发。
 结果写进运行摘要，并存成产物 `perf-result`（保留 90 天）。每个指标和前 7 次成功运行的中位数比，慢 20% 以上标 🔴、
-在运行页上打一条警告（`.github/scripts/perf-nightly-report.mjs`）。只报告、不拦合入，指标变慢不会让运行变红。
+在运行页上打一条警告（`.github/scripts/perf-nightly-report.mjs`）。
+历史只取同一分支上的运行：每晚的都在 main 上，手动在别的分支上跑只和那个分支以前的运行比，不混进 main 的历史。只报告、不拦合入，指标变慢不会让运行变红。
 GitHub 托管机器（2 核）比上表的基线机器慢，CPU 型号也不固定：同型号历史够 3 次只和同型号比，绝对值不要和上表比。
 
 ## 和诊断日志的关系
