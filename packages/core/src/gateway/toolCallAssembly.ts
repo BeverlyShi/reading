@@ -8,7 +8,7 @@
  * index 的分片会交错到达。本模块按 index 归槽累积，流结束后一次性产出 LlmToolCall[]。
  */
 
-import type { LlmToolCall, ToolCallDelta } from './types';
+import type { LlmToolCall, ToolCallDelta } from './types.js';
 
 interface Slot {
   id: string;

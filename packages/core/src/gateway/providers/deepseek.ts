@@ -1,13 +1,17 @@
 /**
- * llm/providers/deepseek.ts — DeepSeek 适配器（唯一知道 DeepSeek 请求/响应格式的地方）
+ * gateway/providers/deepseek.ts — DeepSeek 适配器（唯一知道 DeepSeek 对话请求/响应格式的地方）
+ * 与 DeepSeek 的地址（对话、工具接口 core/deepseek 共用）。
  */
 
 import type {
   ChatOptions, ChatResult, LlmMessage, LlmToolCall, LlmUsage, ProviderAdapter, StreamDelta,
   ToolCallDelta,
-} from '../types';
+} from '../types.js';
 
-const API_URL = 'https://api.deepseek.com/chat/completions';
+export const DEEPSEEK_BASE_URL = 'https://api.deepseek.com';
+const API_URL = `${DEEPSEEK_BASE_URL}/chat/completions`;
+/** 联网搜索、读网页、识字三个工具接口的前缀（见 core/deepseek） */
+export const DEEPSEEK_TOOLS_BASE_URL = `${DEEPSEEK_BASE_URL}/v1/tools`;
 
 /** 流式 tool_call 分片原始形状（OpenAI 兼容）：id/function.name 只在首片出现 */
 interface DeepSeekToolCallDelta {
