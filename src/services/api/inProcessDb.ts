@@ -7,5 +7,5 @@
 import type { SqlExecutor } from '@reading/core/db';
 
 export function inProcessDb(): Promise<SqlExecutor> {
-  return Promise.reject(new Error('没有知识库服务：界面没有自己的数据库连接（测试请 mock @/services/api/inProcessDb）'));
+  return Promise.reject(new Error('No knowledge service: the UI has no database connection of its own (tests: mock @/services/api/inProcessDb)'));
 }
