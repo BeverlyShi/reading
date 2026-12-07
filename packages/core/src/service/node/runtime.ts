@@ -38,6 +38,7 @@ import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { DailyBackup, prunePreMigrationBackups, vacuumBackup } from './backups.js';
 import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
+import { DataDoctor } from './doctor/index.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 import { createWikiHandlers } from './wikiHandlers.js';
@@ -86,6 +87,11 @@ export interface KnowledgeServiceOptions {
    * 其余是计时（测试缩短）。schema 迁移前的备份不受这里开关：库是文件就一定先备份。
    */
   backups?: { daily?: boolean; firstDelayMs?: number; idleMs?: number; intervalMs?: number };
+  /**
+   * 数据体检（任务 A3，默认开）：意图日志恢复了东西、schema 迁移、内容迁移改了页面之后在后台跑一次，每周空闲时一次。
+   * false = 不自动跑（测试自己调 service.doctor.run）
+   */
+  doctor?: boolean;
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -115,15 +121,15 @@ async function migrateSchema(
   repo: Repository,
   note: (r: DiagRecord) => void,
   backupDir: string | null,
-): Promise<void> {
-  await repo.exclusive(async (ex) => {
+): Promise<boolean> {
+  return repo.exclusive(async (ex) => {
     const from = await schemaVersion(ex);
     const latest = latestSchemaVersion();
     if (from > latest) {
       note({ kind: 'schema-newer', from, latest });
-      return;
+      return false;
     }
-    if (from === latest) return;
+    if (from === latest) return false;
     if (from > 0 && backupDir) {
       const tb = performance.now();
       let file: string;
@@ -140,6 +146,8 @@ async function migrateSchema(
     const t0 = performance.now();
     await migrate(ex);
     note({ kind: 'schema-migrated', from, to: await schemaVersion(ex), ms: Math.round(performance.now() - t0) });
+    // 新装（从 0 建表）不算迁移：没有旧数据可对账
+    return from > 0;
   });
 }
 
@@ -158,6 +166,8 @@ export interface KnowledgeService {
   transcribe: TranscribeService;
   /** 每日备份（测试里 runOnce / idle） */
   dailyBackup: DailyBackup;
+  /** 数据体检（任务 A3） */
+  doctor: DataDoctor;
   isReady(): boolean;
   close(): void;
 }
@@ -302,6 +312,7 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   let wiki: WikiIndexService | null = null;
   /** 最近一次有请求的时间（每日备份挑空闲时跑） */
   let lastActivity = Date.now();
+  let doctor: DataDoctor | null = null;
 
   const settings = settingsRepo(repo.db);
   const readKey = opts.models?.readKey ?? (async (provider: ProviderInfo) => {
@@ -339,13 +350,15 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     ...createLibraryHandlers(repo.db, bus),
   };
 
+  const extensions = legacyExtensions(repo, note, opts.diag, (sql, params) => wiki?.noteDbWrite(sql, params));
   const server = new ServiceServer({
     handlers,
     bus,
-    extensions: legacyExtensions(repo, note, opts.diag, (sql, params) => wiki?.noteDbWrite(sql, params)),
+    extensions,
     isReady: () => ready,
     onCall: (r) => {
       lastActivity = Date.now();
+      doctor?.noteActivity();
       // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
       if (r.op.startsWith('x.sql.') || r.op.startsWith('x.diag.')) return;
       if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict' && !r.op.startsWith('x.')) {
@@ -356,9 +369,10 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     },
   });
 
+  let schemaMigrated = false;
   if (opts.migrate !== false) {
     try {
-      await migrateSchema(repo, note, opts.dbFile === ':memory:' ? null : preMigrationBackupsDir(dataDir));
+      schemaMigrated = await migrateSchema(repo, note, opts.dbFile === ':memory:' ? null : preMigrationBackupsDir(dataDir));
     } catch (e) {
       // 迁移前备份失败（MigrationBackupError）或迁移本身失败：关库抛出，一条后续都不做。
       // 进程入口见到 MigrationBackupError 就起 startBlockedService，不退出重启
@@ -406,8 +420,24 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     ...opts.transcribe,
   });
   Object.assign(handlers, createTranscribeHandlers(transcribe));
+  // 数据体检（任务 A3）：只读为主，自动修复限派生物与垃圾；结果写诊断日志，不打扰用户
+  const dataDoctor = new DataDoctor({ db: repo.db, exclusive: repo.exclusive, dataDir, wiki: wikiIndex, note });
+  doctor = dataDoctor;
+  const autoDoctor = opts.doctor !== false;
+  const runDoctor = (reason: 'recovery' | 'schema-migration' | 'content-migration') => {
+    if (autoDoctor) void dataDoctor.run(reason).catch((e: unknown) => note({ kind: 'doctor-failed', reason, error: String(e) }));
+  };
+  // 内部查询口（设置页那一行由任务 B6 接）：给上一份报告；run 为真时现跑一次
+  extensions['x.doctor.report'] = {
+    callers: ['ui', 'service'],
+    handler: async (a) => ((a as { run?: unknown } | null)?.run === true ? dataDoctor.run('manual') : dataDoctor.lastReport()),
+  };
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
+  // 恢复过意图（补完或回滚了上次崩在半路的命令）、迁过 schema：对一次账
+  if (outcomes.length > 0) runDoctor('recovery');
+  else if (schemaMigrated) runDoctor('schema-migration');
+  if (autoDoctor) dataDoctor.startWeekly();
 
   const dailyOn = opts.backups?.daily ?? !opts.dbFile;
   const daily = new DailyBackup({
@@ -424,10 +454,15 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   const migrator = new ContentMigrator({ db: repo.db, intents, bus, note });
   let unsubscribeRoot = () => {};
   if (opts.contentMigrations !== false) {
-    void migrator.schedule();
+    // 内容迁移改了页面：对一次账
+    const migrate = () =>
+      void migrator.schedule().then(() => {
+        if ((migrator.lastResult?.changed.length ?? 0) > 0) runDoctor('content-migration');
+      });
+    migrate();
     // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
     unsubscribeRoot = bus.subscribe((m) => {
-      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) void migrator.schedule();
+      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) migrate();
     });
   }
 
@@ -441,10 +476,12 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     migrator,
     transcribe,
     dailyBackup: daily,
+    doctor: dataDoctor,
     isReady: () => ready,
     close() {
       ready = false;
       daily.close();
+      dataDoctor.close();
       // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去
       wikiWrites.close();
       transcribe.close();
