@@ -43,6 +43,8 @@ function sameShallow(a: unknown, b: unknown): boolean {
   return false;
 }
 
+const EMPTY_TREE: unknown[] = [];
+
 export function createDataHooksMock(get: () => DataMockState) {
   const snap = (): EntitySnapshot => {
     const s = get();
@@ -106,6 +108,7 @@ export function createDataHooksMock(get: () => DataMockState) {
     useWikiStructure: () => indexState().index,
     getWikiStructure: () => indexState().index,
     useWikiWatch: () => {},
+    useWikiTreeStructure: () => (get().tree as unknown[] | undefined) ?? EMPTY_TREE,
   };
 }
 
@@ -128,6 +131,7 @@ function filled(index: any): WikiIndex {
 export async function fromMockedStores() {
   const bookMod: any = await import('@/stores/bookStore');
   const wikiMod: any = await import('@/stores/wikiIndexStore');
+  const treeMod: any = await import('@/stores/wikiStore');
   // 真 store（没被 mock）有 subscribe：直接读 getState，别在渲染里调真 hook（hook 数会对不上）
   const pick = (store: any, fn: (s: any) => unknown): any => {
     if (typeof store?.subscribe === 'function') return fn(store.getState());
@@ -147,6 +151,7 @@ export async function fromMockedStores() {
       booksLoaded: pick(bs, s => s?.loaded) ?? true,
       index: index && index.byRel ? filled(index) : undefined,
       indexedRoot: pick(ws, s => s?.indexedRoot) ?? null,
+      tree: pick(treeMod.useWikiStore, s => s?.tree),
       attribution: pick(ws, s => s?.attribution) ?? wikiHook?.attribution,
       reviewStates: pick(ws, s => s?.reviewStates) ?? wikiHook?.reviewStates,
     };

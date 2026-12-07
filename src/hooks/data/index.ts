@@ -242,6 +242,30 @@ export function useWikiStructure(): WikiIndex {
 /** 不订阅、现取结构视图（与 useWikiStructure 同一个对象） */
 export { getStructure as getWikiStructure };
 
+/**
+ * 文件树的「结构视图」：只在条目（路径、是不是目录）增删改名时给新数组。
+ * 保存一页后文件监听会重列树，那一页的修改时间变了、数组跟着换——用不到修改时间的组件（主题树、模块认主题）不该为此重渲。
+ */
+type Tree = ReturnType<typeof useWikiStore.getState>['tree'];
+let structuralTree: Tree | null = null;
+function sameTreeShape(a: Tree, b: Tree): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i].relPath !== b[i].relPath || a[i].isDir !== b[i].isDir) return false;
+  return true;
+}
+function getTreeStructure(): Tree {
+  const tree = useWikiStore.getState().tree;
+  if (structuralTree === null || (tree !== structuralTree && !sameTreeShape(structuralTree, tree))) structuralTree = tree;
+  return structuralTree;
+}
+const subscribeTree = (fn: () => void) => useWikiStore.subscribe(fn);
+
+/** 文件树，只在结构变了才给新值（修改时间变了不算）。要修改时间的读 useWikiStore(s => s.tree) */
+export function useWikiTreeStructure(): Tree {
+  return useSyncExternalStore(subscribeTree, getTreeStructure, getTreeStructure);
+}
+
 export interface WikiWatchState {
   root: string | null;
   tree: ReturnType<typeof useWikiStore.getState>['tree'];
