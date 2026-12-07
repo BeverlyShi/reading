@@ -25,7 +25,7 @@ import {
   resolveBackup,
 } from '../node/restore.js';
 import { startKnowledgeService, type KnowledgeService } from '../node/runtime.js';
-import { WriteLog, pickPaths, writeName } from '../node/writeLog.js';
+import { pickPaths, writeName } from '../node/writeLog.js';
 
 let dataDir: string;
 const dbFile = () => path.join(dataDir, 'reading-sby.db');
@@ -207,16 +207,14 @@ describe('写入流水', () => {
     const ui = connect(svc);
     await ui.call('settings.set', { key: 'ui_language', value: 'en' });
     await ui.call('system.info', {});
-    await ui.request('x.sql.execute', { sql: "INSERT OR REPLACE INTO settings (key, value) VALUES ('k', '\"secret text\"')", params: [] });
-    await ui.request('x.sql.execute', { sql: "UPDATE settings SET value = '1' WHERE key = 'k'", params: [] });
-    await ui.request('x.sql.select', { sql: 'SELECT * FROM settings', params: [] });
+    await ui.call('settings.legacySet', { key: 'deepseek_api_key', value: 'secret text' });
+    await ui.call('settings.legacyGet', { key: 'deepseek_api_key' });
     svc.close();
     const writes = notes.filter((n) => n.kind === 'write');
     expect(writes).toContainEqual(expect.objectContaining({ name: 'settings.set', origin: 'ui', ok: true }));
     expect(writes.some((w) => w.name === 'system.info')).toBe(false);
-    expect(writes).toContainEqual(expect.objectContaining({ via: 'sql', name: 'INSERT settings', origin: 'ui', n: 1 }));
-    expect(writes).toContainEqual(expect.objectContaining({ via: 'sql', name: 'UPDATE settings', n: 1 }));
-    expect(writes.some((w) => w.name === 'SELECT settings')).toBe(false);
+    expect(writes).toContainEqual(expect.objectContaining({ name: 'settings.legacySet', origin: 'ui', ok: true }));
+    expect(writes.some((w) => w.name === 'settings.legacyGet')).toBe(false);
     expect(JSON.stringify(writes)).not.toContain('secret');
     expect(JSON.stringify(writes)).not.toContain('"en"');
   });
@@ -229,21 +227,7 @@ describe('写入流水', () => {
     expect(writeName({ op: 'pages.write' })).toBe('pages.write');
     expect(writeName({ op: 'pages.get' })).toBeNull();
     expect(writeName({ op: 'models.complete' })).toBeNull();
-    expect(writeName({ op: 'x.cmd', args: { cmd: 'delete_book_with_degrade' } })).toBe('x.cmd:delete_book_with_degrade');
-    expect(writeName({ op: 'x.sql.execute' })).toBeNull();
-  });
-
-  it('裸 SQL 写按表与发起方并条', () => {
-    const notes: DiagRecord[] = [];
-    const log = new WriteLog((r) => notes.push(r), 10_000);
-    for (let i = 0; i < 5; i++) log.noteSql('UPDATE books SET x = 1', 'ui', i !== 2);
-    log.noteSql('UPDATE books SET x = 1', 'service', true);
-    log.noteSql('select 1', 'ui', true);
-    expect(notes).toEqual([]);
-    log.flush();
-    expect(notes).toEqual([
-      { kind: 'write', via: 'sql', name: 'UPDATE books', origin: 'ui', n: 5, failed: 1 },
-      { kind: 'write', via: 'sql', name: 'UPDATE books', origin: 'service', n: 1 },
-    ]);
+    expect(writeName({ op: 'x.shell.photos.insert' })).toBe('x.shell.photos.insert');
+    expect(writeName({ op: 'x.shell.photos.files' })).toBeNull();
   });
 });

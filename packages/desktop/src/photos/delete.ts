@@ -8,15 +8,17 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { registerCommand } from '../commands';
-import { dbExecute, dbSelect } from '../db';
+import { shellOp } from '../shell';
 import { assertAlbumId } from './importJob';
 import { albumDir, albumWikiDir } from './paths';
 
-interface PhotoFileRow {
+/** 照片的文件位置（同 core/service/node/shellOps.ts 的 ShellPhotoFiles） */
+interface ShellPhotoFiles {
   id: string;
-  file_path: string;
-  thumb_path: string | null;
-  live_video_path: string | null;
+  filePath: string;
+  thumbPath: string | null;
+  sourcePath: string;
+  liveVideoPath: string | null;
 }
 
 /** 解析后落在照片集目录里面才删，越界的路径一律不碰 */
@@ -29,25 +31,18 @@ export async function deletePhotos(albumId: string, photoIds: string[]): Promise
   assertAlbumId(albumId);
   const ids = [...new Set(photoIds.filter(id => typeof id === 'string' && id.length > 0))];
   if (ids.length === 0) return { deleted: 0 };
-  const marks = ids.map(() => '?').join(', ');
-  const rows = await dbSelect<PhotoFileRow[]>(
-    `SELECT id, file_path, thumb_path, live_video_path FROM photos WHERE album_id = ? AND id IN (${marks})`,
-    [albumId, ...ids],
-  );
+  const rows = await shellOp<ShellPhotoFiles[]>('x.shell.photos.files', { albumId, ids });
   if (rows.length === 0) return { deleted: 0 };
 
   // 数据目录里的相册（缩略图、老布局的正片）与 wiki 里的相册文件夹（主题即文件夹布局的正片）
   const wikiDir = await albumWikiDir(albumId);
   const roots = [path.resolve(albumDir(albumId)), ...(wikiDir ? [path.resolve(wikiDir)] : [])];
-  const files = rows.flatMap(r => [r.file_path, r.thumb_path, r.live_video_path])
+  const files = rows.flatMap(r => [r.filePath, r.thumbPath, r.liveVideoPath])
     .filter((p): p is string => !!p && roots.some(root => insideAlbum(root, p)));
   await Promise.all(files.map(p => fs.rm(p, { force: true }).catch(() => {})));
 
   const found = rows.map(r => r.id);
-  await dbExecute(
-    `DELETE FROM photos WHERE album_id = ? AND id IN (${found.map(() => '?').join(', ')})`,
-    [albumId, ...found],
-  );
+  await shellOp('x.shell.photos.delete', { albumId, ids: found });
   return { deleted: found.length };
 }
 

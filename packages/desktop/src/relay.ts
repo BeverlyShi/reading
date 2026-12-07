@@ -20,7 +20,7 @@ import { getAppDataDir } from '@reading/core/paths';
 import { mcpToolContent } from '@reading/core/tools/toolImages';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
-import { dbSelect } from './db';
+import { serviceApi } from './shell';
 import { emit } from './ipc';
 import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage, type ToolReply } from './toolDispatch';
 
@@ -290,8 +290,7 @@ export async function startRelay(): Promise<void> {
     return;
   }
   try {
-    const rows = await dbSelect<Array<{ value: string }>>("SELECT value FROM settings WHERE key = 'ui_language'");
-    langEn = rows[0]?.value === 'en';
+    langEn = (await serviceApi().call('settings.get', { key: 'ui_language' })) === 'en';
   } catch {
     // 库还没就绪，界面起来后会调 relay_set_lang 校正
   }

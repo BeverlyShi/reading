@@ -216,9 +216,9 @@ describe('外部改盘 → 按页增量的变更批次', () => {
     await fs.rm(path.join(wikiRoot, '写作方法'), { recursive: true });
     await until(() => all().some((c) => c.entity === 'topic' && c.op === 'remove' && c.key === '写作方法/主题.md'));
 
-    // 5. 原文挪了位置（界面经裸 SQL 改 books.rel_path）→ 主题页的 bookIds 变
-    const ui = connect(s);
-    await ui.request('x.sql.execute', { sql: "UPDATE books SET rel_path = '城市规划/某书.pdf' WHERE id = 'b1'" });
+    // 5. 原文挪了位置（服务里书库的写改了 rel_path 并通知索引，同 books.patch / x.shell.* 的接法）→ 主题页的 bookIds 变
+    await s.repo.db.execute("UPDATE books SET rel_path = '城市规划/某书.pdf' WHERE id = 'b1'");
+    s.wiki.noteDbWrite('UPDATE books SET rel_path = ?', []);
     await until(() => all().some((c) => c.entity === 'page' && c.key === '城市规划/主题.md' && c.op === 'upsert' && c.data.bookIds.includes('b1')));
 
     // 全部批次合 schema、seq 连续、发起方是 watcher

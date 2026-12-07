@@ -122,7 +122,10 @@ describe('握手与调用', () => {
     await expect(mcp.request('settings.get', { key: 'nope' })).rejects.toMatchObject({ code: 'invalid_args' });
     await expect(mcp.request('pages.create', { kind: 'output', body: '' })).rejects.toMatchObject({ code: 'forbidden' });
     await expect(mcp.request('jobs.list', {})).resolves.toEqual([]);
-    await expect(mcp.request('x.sql.select', { sql: 'SELECT 1' })).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(mcp.request('x.shell.photos.scanState', {})).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(connect(svc, 'ui').request('x.shell.photos.scanState', {})).rejects.toMatchObject({ code: 'forbidden' });
+    // 裸 SQL 通道已删（架构 v2 任务 B5）
+    await expect(connect(svc, 'service').request('x.sql.select', { sql: 'SELECT 1' })).rejects.toMatchObject({ code: 'unknown_op' });
   });
 
   it('system.info 与 system.backup', async () => {
@@ -169,30 +172,7 @@ describe('界面删裸 SQL 通道后补的操作（架构 v2 任务 B5）', () =
   });
 });
 
-describe('过渡期老通道', () => {
-  it('裸 SQL（$1 占位符）与原 Tauri 数据命令', async () => {
-    const client = connect(svc);
-    expect(await client.request('x.sql.load', { url: 'sqlite:reading-sby.db' })).toBe(true);
-    await client.request('x.sql.execute', { sql: 'INSERT INTO settings (key, value) VALUES ($1, $2)', params: ['k1', 'v1'] });
-    expect(await client.request('x.sql.select', { sql: 'SELECT value FROM settings WHERE key = $1', params: ['k1'] })).toEqual([
-      { value: 'v1' },
-    ]);
-    // 批写：CAS 不中整批回滚
-    await expect(
-      client.request('x.cmd', {
-        cmd: 'db_execute_batch',
-        args: {
-          statements: [
-            { sql: 'INSERT INTO settings (key, value) VALUES (?, ?)', params: ['k2', 'v2'] },
-            { sql: 'UPDATE settings SET value = ? WHERE key = ?', params: ['x', 'missing'], expected_rows: 1 },
-          ],
-        },
-      }),
-    ).rejects.toThrow(/CAS/);
-    expect(await client.request('x.sql.select', { sql: "SELECT COUNT(*) AS n FROM settings WHERE key = 'k2'" })).toEqual([{ n: 0 }]);
-    await expect(client.request('x.cmd', { cmd: 'wiki_read_file', args: {} })).rejects.toMatchObject({ code: 'unknown_op' });
-  });
-
+describe('仓储', () => {
   it('rewritePlaceholders 跳过引号里的 $', () => {
     expect(rewritePlaceholders("SELECT '$1', $1, \"$2\" FROM t WHERE a = $2")).toBe("SELECT '$1', ?1, \"$2\" FROM t WHERE a = ?2");
   });
@@ -220,7 +200,7 @@ describe('连接生命周期', () => {
       if ((m as { type: string }).type === 'hello') a.post({ type: 'hello-ack', apiVersion: '1.0.0', seq: 0, instance: 'old' });
     });
     await silent.ready();
-    const hanging = silent.request('x.sql.select', { sql: 'SELECT 1' });
+    const hanging = silent.request('system.info', {});
     // 旧实例还开着、同一目录起新实例（模拟重启）：真实场景里旧进程已死、锁会被接管，这里跳过实例锁
     const svc2 = await start({ lock: false });
     const resyncs: ChangeMessage[] = [];

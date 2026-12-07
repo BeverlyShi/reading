@@ -17,7 +17,7 @@ import path from 'node:path';
 import { extOf, isRawExt } from '@reading/core/photos/scanPlan';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
-import { dbExecute, dbSelect, executeBatch, type BatchStatement } from '../db';
+import { shellOp } from '../shell';
 import { emit } from '../ipc';
 import { readPhotoMeta } from './exif';
 import { IMAGE_CONCURRENCY, convertAndThumb, runPool } from './images';
@@ -36,10 +36,24 @@ export function assertAlbumId(albumId: string): void {
   if (!UUID_RE.test(albumId)) throw new Error(tr(`照片集 id 不合法：${albumId}`, `Invalid photo set id: ${albumId}`));
 }
 
-const INSERT_SQL = `INSERT INTO photos
-  (id, album_id, file_path, thumb_path, source_path, file_name, size_bytes, width, height,
-   taken_at, lat, lng, camera, live_video_path, created_at)
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+/** 照片一行（同 core/service/node/shellOps.ts 的 ShellPhotoRow） */
+interface PhotoRow {
+  id: string;
+  albumId: string;
+  filePath: string;
+  thumbPath: string | null;
+  sourcePath: string;
+  fileName: string;
+  sizeBytes: number;
+  width: number | null;
+  height: number | null;
+  takenAt: number | null;
+  lat: number | null;
+  lng: number | null;
+  camera: string | null;
+  liveVideoPath: string | null;
+  createdAt: number;
+}
 
 export async function importPhotos(args: {
   jobId: string;
@@ -65,7 +79,7 @@ export async function importPhotos(args: {
   let done = 0;
   let imported = 0;
   const failed: Array<{ path: string; error: string }> = [];
-  let pending: BatchStatement[] = [];
+  let pending: PhotoRow[] = [];
   let flushing: Promise<void> = Promise.resolve();
 
   /** 攒够一批就落库；落库串行，失败的那批照片记进 failed */
@@ -75,11 +89,11 @@ export async function importPhotos(args: {
     pending = [];
     flushing = flushing.then(async () => {
       try {
-        await executeBatch(batch);
+        await shellOp('x.shell.photos.insert', { rows: batch });
         imported += batch.length;
       } catch (e) {
         const error = e instanceof Error ? e.message : String(e);
-        for (const st of batch) failed.push({ path: String(st.params[4]), error });
+        for (const row of batch) failed.push({ path: row.sourcePath, error });
       }
     });
   };
@@ -101,11 +115,9 @@ export async function importPhotos(args: {
         livePath = await fs.copyFile(liveSrc, live).then(() => live, () => null);
       }
       pending.push({
-        sql: INSERT_SQL,
-        params: [
-          photoId, albumId, full, hasThumb ? thumb : null, src, path.basename(src), st.size,
-          meta.width, meta.height, meta.takenAt, meta.lat, meta.lng, meta.camera, livePath, Date.now(),
-        ],
+        id: photoId, albumId, filePath: full, thumbPath: hasThumb ? thumb : null, sourcePath: src, fileName: path.basename(src),
+        sizeBytes: st.size, width: meta.width, height: meta.height, takenAt: meta.takenAt, lat: meta.lat, lng: meta.lng,
+        camera: meta.camera, liveVideoPath: livePath, createdAt: Date.now(),
       });
       flush();
     } catch (e) {
@@ -142,10 +154,10 @@ export async function movePhotoAlbumIntoWiki(albumId: string): Promise<{ moved: 
   if (!wikiDir) return { moved: 0 };
   const dataDir = path.resolve(albumDir(albumId));
   const inData = (p: string | null): p is string => !!p && path.dirname(path.resolve(p)) === dataDir;
-  const rows = await dbSelect<Array<{ id: string; file_path: string; source_path: string; live_video_path: string | null }>>(
-    'SELECT id, file_path, source_path, live_video_path FROM photos WHERE album_id = ? ORDER BY taken_at, created_at',
-    [albumId],
-  );
+  const rows = (await shellOp<Array<{ id: string; filePath: string; sourcePath: string; liveVideoPath: string | null }>>(
+    'x.shell.photos.files',
+    { albumId },
+  )).map(r => ({ id: r.id, file_path: r.filePath, source_path: r.sourcePath, live_video_path: r.liveVideoPath }));
   await fs.mkdir(wikiDir, { recursive: true });
   const used = new Set<string>();
   const exists = (name: string) => fs.stat(path.join(wikiDir, name)).then(() => true, () => false);
@@ -175,10 +187,10 @@ export async function movePhotoAlbumIntoWiki(albumId: string): Promise<{ moved: 
       updates.push(['live_video_path', to]);
     }
     if (updates.length === 0) continue;
-    await dbExecute(
-      `UPDATE photos SET ${updates.map(([col]) => `${col} = ?`).join(', ')} WHERE id = ?`,
-      [...updates.map(([, value]) => value), row.id],
-    );
+    await shellOp('x.shell.photos.setPaths', {
+      id: row.id,
+      ...Object.fromEntries(updates.map(([col, value]) => [col === 'file_path' ? 'filePath' : 'liveVideoPath', value])),
+    });
     moved++;
   }
   return { moved };

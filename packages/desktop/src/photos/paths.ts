@@ -11,7 +11,7 @@
 
 import path from 'node:path';
 import { getAppDataDir } from '@reading/core/paths';
-import { dbSelect } from '../db';
+import { serviceApi } from '../shell';
 
 export function photosDir(): string {
   return path.join(getAppDataDir(), 'photos');
@@ -27,14 +27,13 @@ export function thumbsDir(albumId: string): string {
 
 /** app 选的 wiki 根（settings.wiki_root，同 src/services/wiki/wikiService.getWikiRoot） */
 export async function wikiRootFromDb(): Promise<string | null> {
-  const rows = await dbSelect<Array<{ value: string | null }>>('SELECT value FROM settings WHERE key = ?', ['wiki_root']);
-  return rows[0]?.value || null;
+  const root = await serviceApi().call('settings.get', { key: 'wiki_root' });
+  return typeof root === 'string' && root ? root : null;
 }
 
 /** 相册文件夹在 wiki 里的绝对路径（照片集已落盘且选了 wiki 根才有），否则 null */
 export async function albumWikiDir(albumId: string): Promise<string | null> {
-  const rows = await dbSelect<Array<{ rel_path: string | null }>>('SELECT rel_path FROM books WHERE id = ?', [albumId]);
-  const rel = rows[0]?.rel_path;
+  const rel = (await serviceApi().call('books.get', { id: albumId }))?.relPath;
   if (!rel) return null;
   const root = await wikiRootFromDb();
   if (!root) return null;
