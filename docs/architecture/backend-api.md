@@ -177,6 +177,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `files.delete` | 改·原子 | ui/agent/service | 删一批东西：资料没有别的主题在用才真删；文件夹不空要 withContents |
 | `files.addAliases` | 改 | ui/agent/service | 在 destDir 放这几份资料的替身 |
 | `files.removeAliases` | 改 | ui/agent/service | 删替身，资料本身不动 |
+| `files.reconcile` | 改·原子 | ui/agent | 外部改动（访达、助手 bash）之后对账：认挪动 / 改名 / 增删，盘与库的收尾一个事务做完，返回计划与改写了的页（1.6.0，架构 v2 · W2） |
 | `files.import` | 改·长任务 | ui/agent/service | 从外部导入进 destDir：网址、本机文件 / 文件夹、订阅条目。去重同界面；waitMs 内导不完的转后台（结局里 status=background，进度走 job） |
 | `books.list` | 查 | 全部 | 全部资料的元数据（不含封面、目录、进度） |
 | `books.get` | 查 | 全部 | 按 id 取一份资料 |

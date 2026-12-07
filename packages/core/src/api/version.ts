@@ -7,10 +7,11 @@
  *
  * 契约合入 main 后冻结：任何改动单独开 PR，只改 packages/core/src/api/ 与对应文档，并按上面的规则升版本。
  */
-export const API_VERSION = '1.5.0';
+export const API_VERSION = '1.6.0';
 
 /*
  * 版本记录
+ * - 1.6.0：加 files.reconcile（架构 v2 · W2：外部改动的对账从界面搬进服务，内置助手跑完 bash 也调它）。
  * - 1.5.0：订阅整体搬进服务（架构 v2 任务 B2）：feeds.add、feeds.refresh、feeds.setItemSaved、feeds.unseenCount；
  *   feeds.items 加可选 orderBy；feeds.update 的 patch 加可选 url；设置登记 rsshub_instance。
  * - 1.4.1：只改说明——models.usage 的总计改为全部历史（任务 B6 按天落库）。

@@ -5,6 +5,8 @@ import type { McpAliasOutcome, McpDeleteOutcome, McpMoveOutcome, McpPlacedImport
 import { command, query } from '../op.js';
 import { DirRel, Id, Opaque, Rel, WikiEntry } from '../schema.js';
 
+const RelMoveT = Type.Object({ from: Rel, to: Rel });
+
 const FileEntry = Type.Object({
   kind: Type.Union([Type.Literal('book'), Type.Literal('page'), Type.Literal('folder'), Type.Literal('alias')]),
   rel: Rel,
@@ -46,6 +48,32 @@ export const FILES = {
     Type.Object({ entries: Type.Array(FileEntry, { minItems: 1 }), withContents: Type.Boolean() }),
     Opaque<McpDeleteOutcome[]>('McpDeleteOutcome[]'),
     { atomic: true, emits: ['entry', 'page', 'backlinks', 'book'] },
+  ),
+  'files.reconcile': command(
+    '1.6.0：外部改动（访达、内置助手的 bash、外部客户端直接改盘）之后对账：按 paths（盘上动过的 rel）认出挪动 / 改名 / 新增 / 删除，' +
+      '把盘与库那一侧的收尾（状态改键、原文位置、改链接、主题改名 / 删 / 收养、主题介绍状态同步、原文指纹）作为一个事务做完，' +
+      '返回认出的计划与改写了的页，界面据此做自己那份（界面状态改键、通知重读、导入新放进来的原文、提示文件不见了）。' +
+      'known = 改动之前调用方知道的文件与文件夹（不给就按服务的索引）。同一批改动先后被两方对账只做一次。只在新布局下做事',
+    Type.Object({
+      paths: Type.Array(Rel),
+      known: Type.Optional(Type.Object({ files: Type.Array(Rel), dirs: Type.Array(Rel) })),
+    }),
+    Type.Object({
+      moves: Type.Array(RelMoveT),
+      renames: Type.Array(RelMoveT),
+      imports: Type.Array(Rel),
+      missingBooks: Type.Array(Type.Object({ id: Id, title: Type.String(), rel: Rel })),
+      removed: Type.Array(Rel),
+      modifiedPages: Type.Array(Rel),
+      addedPages: Type.Array(Rel),
+      newTopics: Type.Array(Type.String()),
+      removedTopics: Type.Array(Type.String()),
+      /** 收尾改写了的页（当前位置） */
+      rewritten: Type.Array(Rel),
+      /** 有增删挪：界面全量刷新树 */
+      structural: Type.Boolean(),
+    }),
+    { callers: ['ui', 'agent'], emits: ['entry', 'page', 'backlinks', 'topic', 'book'] },
   ),
   'files.addAliases': command(
     '在 destDir 放这几份资料的替身',

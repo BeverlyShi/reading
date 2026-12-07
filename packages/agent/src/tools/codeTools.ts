@@ -9,7 +9,7 @@
  *    后台会话没有 edit，write 只能新建文件（guard.ts 先拦一道，这里再拦一道）；
  *  - bash：只在对话里给，工作目录是 wiki 根目录（Pi 默认用会话目录，这里在 spawnHook 里再钉一次）；
  *    macOS 上包进沙箱（见 sandbox.ts），缓存目录指进工作区，免得 npm / pip 往家目录写被拦。
- *    跑完对一遍主题文件夹，删了、改名了、新建了就在结果后面说一句（topicAware）。
+ *    跑完列一遍 wiki 目录，有变化就请服务对账（挪动改键、改反链、主题收尾），做了什么附在结果后面（topicAware、bashReconcile.ts）。
  *
  * 和 guard.ts 的拦截是两道关：拦截按模型给的参数判断，这里按真正要动的绝对路径判断。
  */
@@ -32,7 +32,17 @@ import type { Lang } from '../prompt.js';
 import { wrapInSandbox } from '../sandbox.js';
 import { pageChangesOf, topicChange, type ToolOverride, type WenjiToolDetails } from './tools.js';
 import { bashTopicNote, isNewTopic, topicFolders, topicWriteNote } from './topicNote.js';
-import { createWikiWriter, ReadVersions, textHash, unreadText, wikiPageRel, type WikiWriter } from './wikiWriter.js';
+import { changedPaths, reconcileBash, reconcileNote, snapshotTree } from './bashReconcile.js';
+import {
+  createWikiWriter,
+  ReadVersions,
+  textHash,
+  unreadText,
+  wikiPageRel,
+  wikiServiceClient,
+  type ServiceClient,
+  type WikiWriter,
+} from './wikiWriter.js';
 
 export interface CodeToolFactories {
   createBashToolDefinition: typeof CreateBash;
@@ -54,6 +64,8 @@ export interface CodeToolOptions {
   versions?: ReadVersions;
   /** wiki 页面的落盘口；不给 = createWikiWriter（有服务端口走服务，否则直写） */
   writer?: WikiWriter;
+  /** bash 之后对账用的服务端口；不给 = host 登记的（wikiServiceClient），null = 不对账（测试） */
+  reconcileClient?: ServiceClient | null;
   /** 换掉一次调用的执行（评测台 dry 模式拦写入） */
   override?: ToolOverride;
   lang?: Lang;
@@ -146,8 +158,9 @@ function wikiAware(def: ToolDefinition, opts: CodeToolOptions, notes: CheckNotes
 }
 
 /**
- * bash 的外层：命令前后对一遍主题文件夹，删了、改名了、新建了就在结果后面说一句（见 topicNote.bashTopicNote）。
- * 命令报错时变化也可能已经发生（rm 成功、后面一步失败），说明照样附在报错后面。
+ * bash 的外层：命令前后各列一遍 wiki 目录，有变化就请服务对账（files.reconcile：认挪动、改反链、主题收尾、原文位置），
+ * 做了什么附在结果后面（见 bashReconcile）。没有服务端口、目录太大、服务没响应时退回只对主题文件夹（topicNote.bashTopicNote）。
+ * 命令报错时变化也可能已经发生（rm 成功、后面一步失败），对账与说明照样做、附在报错后面。
  */
 function topicAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
   const inner = def.execute.bind(def);
@@ -155,17 +168,30 @@ function topicAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition 
     ...def,
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const wiki = realPathLoose(opts.wikiRoot);
-      const before = topicFolders(wiki);
-      const note = () => bashTopicNote(before, topicFolders(wiki), opts.lang);
+      const topicsBefore = topicFolders(wiki);
+      const client = opts.reconcileClient === undefined ? wikiServiceClient() : opts.reconcileClient;
+      const treeBefore = client ? snapshotTree(wiki) : null;
+      const note = async (): Promise<string> => {
+        if (treeBefore) {
+          const treeAfter = snapshotTree(wiki);
+          if (treeAfter) {
+            const paths = changedPaths(treeBefore, treeAfter);
+            if (paths.length === 0) return '';
+            const result = await reconcileBash(client, treeBefore, paths);
+            if (result) return reconcileNote(result, topicsBefore, opts.lang);
+          }
+        }
+        return bashTopicNote(topicsBefore, topicFolders(wiki), opts.lang);
+      };
       let result: Awaited<ReturnType<typeof inner>>;
       try {
         result = await inner(toolCallId, params, signal, onUpdate, ctx);
       } catch (e) {
-        const extra = note();
+        const extra = await note();
         if (!extra) throw e;
         throw new Error(`${e instanceof Error ? e.message : String(e)}\n\n${extra}`);
       }
-      const extra = note();
+      const extra = await note();
       return extra ? { ...result, content: [...result.content, { type: 'text' as const, text: extra }] } : result;
     },
   } as ToolDefinition;

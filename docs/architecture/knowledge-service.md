@@ -293,7 +293,16 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
   再 `pages.write`（`commit: false`，停笔统一提交）。会话记「读过的版本」（read 读 wiki 页面、edit 读原文、写成功各记一笔）：
   edit 带它这次读到的指纹；write 覆盖已有页面必须读过、带表里的指纹，没读过就拒绝；新建不带指纹，发出前确认盘上没有
   （服务那边 null 是明知覆盖）。格式检查与速递规范化在落盘前做，只写一次。服务重启拿到 unavailable 等 1 秒重试一次，
-  不退回直写；断线前其实已写进去的当写成。命令行、评测台没有服务端口，直写，但同样守指纹。bash 的挪 / 删仍直接动盘（W2 改成事后对账进服务）。
+  不退回直写；断线前其实已写进去的当写成。命令行、评测台没有服务端口，直写，但同样守指纹。bash 的挪 / 删仍直接动盘，事后对账（下一条）。
+- **外部改动对账 `files.reconcile`**（架构 v2 · W2）：访达、助手 bash、外部客户端直接动了盘之后，盘与库那一侧的收尾在服务里
+  一个事务做完——认改动（`core/wikiWrite/externalChanges.ts` 的 planExternalChanges，原在界面）、状态改键 / 原文位置 / 写死路径的
+  引用（Planner.relocate `onDisk`）、`[[旧名]]` 改新名、主题文件夹改名 / 删除 / 新冒出来的收养、主题介绍状态同步、原文指纹
+  （`core/wikiWrite/externalReconcile.ts` 规划，`core/service/node/externalReconcile.ts` 端口与 ReconciledMemory）。
+  「改动之前」的索引：服务监听每批先记下应用前的索引（保留 30 秒，`WikiIndexService.indexBefore`），调用方另给它知道的文件与文件夹。
+  两个调用方：助手每条 bash 前后各列一遍 wiki 目录（跳过隐藏目录，超过 2 万条不列），有变化就调，结果摘要附在命令结果后告诉模型
+  （`packages/agent/src/tools/bashReconcile.ts`）；界面监听收到 wikiFs 批次也调，再只做界面自己那份（界面状态改键、刷新树、
+  通知开着的页、导入新放进来的原文、提示文件不见了）。同一批改动先后被两方对账只做一次（ReconciledMemory 记 60 秒）。
+  编辑者归属仍由监听按指纹判（没人认领的改动算 AI），「没人认领的算用户」要等 W3 有了每轮边界再做。
 - **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
   动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。
 - **从界面搬来的纯规则**（界面原位置再导出，一份代码）：审查引擎 `core/review/`、名字解析 `wikiIndex/names.ts`、
