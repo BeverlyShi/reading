@@ -28,6 +28,7 @@ import {
   wikiSeed,
   wikiWriteFile,
 } from '../index.js';
+import { freshClaudeMd } from '../claudeMd.js';
 import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN, withoutKnowledgeRules } from '../seed.js';
 
 const TOPIC_DOCUMENT =
@@ -253,7 +254,7 @@ describe('播种', () => {
     const fresh = fs.mkdtempSync(path.join(os.tmpdir(), 'wiki-seed-v2-'));
     roots.push(fresh);
     await wikiSeed(fresh, null);
-    expect(fs.readFileSync(path.join(fresh, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE);
+    expect(fs.readFileSync(path.join(fresh, 'CLAUDE.md'), 'utf8')).toBe(freshClaudeMd('zh'));
     expect(fs.existsSync(path.join(fresh, '待整理/.gitkeep'))).toBe(true);
     expect(fs.existsSync(path.join(fresh, '.gitignore'))).toBe(true);
     for (const dir of ['questions', 'sources', 'excerpts', 'concepts', 'entities']) {
@@ -263,7 +264,7 @@ describe('播种', () => {
     // 迁移后的根：老目录还剩一个没删（里面有用户自己的东西），明说 v2 也不会再长出别的老目录
     const migrated = topicRoot();
     await wikiSeed(migrated, 'en', 'v2');
-    expect(fs.readFileSync(path.join(migrated, 'CLAUDE.md'), 'utf8')).toBe(SEED_CLAUDE_EN);
+    expect(fs.readFileSync(path.join(migrated, 'CLAUDE.md'), 'utf8')).toBe(freshClaudeMd('en'));
     expect(fs.existsSync(path.join(migrated, 'sources'))).toBe(false);
   });
 

@@ -36,6 +36,7 @@ import {
   touchedRels,
   txnIsEmpty,
   userEditStatements,
+  isSourceSnapshotText,
   WriteRuleError,
   type PageStateRow,
   type PlanContext,
@@ -209,6 +210,10 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
         const currentHash = current === null ? null : await hashText(current);
         if (baseHash !== null && currentHash !== baseHash) {
           throw new ApiError('conflict', message(await lang(), 'conflict', { rel }), { rel, hash: currentHash });
+        }
+        // AI 不改原文快照（规范 r:08，R2）
+        if (whoOf(ctx) === 'ai' && current !== content && isSourceSnapshotText(rel, current)) {
+          throw new ApiError('precondition_failed', message(await lang(), 'aiSourceWrite', { rel }), { rel });
         }
         if (current !== content) {
           const [row] = await db.select<PageStateRow[]>(

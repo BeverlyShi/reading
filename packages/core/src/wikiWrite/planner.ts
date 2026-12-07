@@ -15,7 +15,7 @@
 import type { WikiIndex } from '../wikiIndex/build.js';
 import { excerptRelForSource } from '../wikiIndex/layout.js';
 import { rewritePathRefsInText } from './linkRewrite.js';
-import type { WriteLang } from './messages.js';
+import { fail, isSourceSnapshotText, type WriteLang } from './messages.js';
 import {
   aiEditStatements,
   appRewriteStatements,
@@ -240,6 +240,8 @@ export class Planner {
   async write(rel: string, after: string, kind: WriteKind, opts: { transform?: (text: string) => string; soft?: boolean } = {}): Promise<boolean> {
     const before = await this.read(rel);
     if (before === after) return false;
+    // AI 不改原文快照（规范 r:08）：整条命令失败，文字给模型看
+    if (kind === 'ai' && !this.created.has(rel) && isSourceSnapshotText(rel, before)) fail(this.ctx.lang, 'aiSourceWrite', { rel });
     const created = this.created.get(rel);
     if (created) {
       created.content = after;
