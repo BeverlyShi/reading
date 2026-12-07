@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { ConnectClaudeSection } from '@/components/ConnectClaudeSection';
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
+import { DataSection } from '@/components/DataSection';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
@@ -313,6 +314,13 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           <div className="pt-4 border-t">
             <ExtensionImportSection />
           </div>
+
+          {/* 数据：体检结果、模型用量、从备份恢复（只在桌面版），不参与本弹窗的保存/取消 */}
+          {isTauri() && (
+            <div className="pt-4 border-t">
+              <DataSection />
+            </div>
+          )}
 
           {/* 关于：版本与手动查更新（自动检查在启动 8 秒后跑一次，见 useUpdateCheck） */}
           <div className="pt-4 border-t">

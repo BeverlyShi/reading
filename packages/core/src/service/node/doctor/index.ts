@@ -18,7 +18,7 @@ import { CHECKS, type CheckContext, type CheckId, type CheckResult } from './che
 
 export { CHECKS, isWriteTempName, type CheckId, type CheckResult } from './checks.js';
 
-export type DoctorReason = 'recovery' | 'schema-migration' | 'content-migration' | 'weekly' | 'manual' | 'test';
+export type DoctorReason = 'recovery' | 'schema-migration' | 'content-migration' | 'weekly' | 'restore' | 'manual' | 'test';
 
 export interface DoctorReport {
   at: number;

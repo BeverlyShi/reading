@@ -30,6 +30,8 @@ setHandedKeys({});
 const parentPort = process.parentPort;
 /** 数据目录被别的活进程锁着：告诉主进程（它弹窗问用户），以这个退出码退，主进程据此不再重启 */
 export const EXIT_DATA_LOCKED = 3;
+/** 要求主进程马上重启本服务（从备份恢复：换库文件在下次启动、开库之前做，见 core 的 service/node/restore.ts） */
+export const EXIT_RESTART = 4;
 
 const appPid = Number(process.env.WENJI_APP_PID) || undefined;
 const appVersion = process.env.WENJI_APP_VERSION ?? '0.0.0';
@@ -38,6 +40,13 @@ const started = startKnowledgeService({
   diag,
   // 等 5 秒：开发版重启窗口、服务崩了重拉时，上一个服务进程可能还在收尾放锁
   lock: { waitMs: 5_000, ...(appPid ? { appPid } : {}) },
+  // 从备份恢复：关库（放锁、WAL 落盘）后以 EXIT_RESTART 退出，主进程立刻重拉
+  requestRestart: () => {
+    void started
+      .then(s => s.close())
+      .then(() => diag.flush())
+      .finally(() => process.exit(EXIT_RESTART));
+  },
 });
 
 /**

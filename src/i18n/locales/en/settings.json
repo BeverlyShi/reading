@@ -63,5 +63,34 @@
     "help": "This token is for the browser extension (see extension/README.md). It is separate from \"Connect Claude\" above, which uses the pairing code instead. The legacy Claude Desktop .mcpb extension (being phased out) also takes this token.",
     "unavailable": "Connection info unavailable: {{error}}",
     "loading": "Loading…"
+  },
+  "data": {
+    "heading": "Data",
+    "doctorLoading": "Loading…",
+    "doctorNever": "Data check: not run yet",
+    "doctorRunning": "Data check: checking…",
+    "doctorOk": "Data check: all good as of {{when}}",
+    "doctorIssues_one": "Data check: found {{count}} inconsistency on {{when}}. Export diagnostics for details.",
+    "doctorIssues_other": "Data check: found {{count}} inconsistencies on {{when}}. Export diagnostics for details.",
+    "doctorRun": "Check now",
+    "doctorFailed": "Check failed. Try again later.",
+    "usage": "Model usage: {{today}} tokens today, {{month}} tokens in the last 30 days ({{calls}} calls)",
+    "restore": "Restore from backup",
+    "restoreHint": "Roll your library, settings and reading progress back to a backup. Page files are not touched.",
+    "restoreTitle": "Restore from backup",
+    "restoreConfirm": "Restore your data to the {{kind}} from {{when}}?\n\nYour current data is saved first under \"Before restore\", so you can restore it back. The app reloads afterwards.",
+    "restoreOk": "Restore",
+    "restoreOne": "Restore",
+    "restoring": "Restoring. The app will reload in a moment.",
+    "restoreFailed": "Couldn't restore: {{reason}}",
+    "noBackups": "No backups yet",
+    "lastRestoreOk": "Restored from a {{kind}}. Your previous data is saved under \"Before restore\" if you want it back.",
+    "lastRestoreFailed": "The last restore didn't go through. Your data is unchanged: {{reason}}",
+    "kind": {
+      "manual": "manual backup",
+      "daily": "daily backup",
+      "pre-migration": "pre-upgrade backup",
+      "pre-restore": "before-restore backup"
+    }
   }
 }

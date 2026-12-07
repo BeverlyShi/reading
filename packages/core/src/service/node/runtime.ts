@@ -22,6 +22,7 @@ import {
 import { backfillChunkFts, searchChunksFts } from '../../fts/index.js';
 import { acquireDataDirLock } from '../../db/lock.js';
 import { migrate } from '../../db/migrate.js';
+import { dbPath as defaultDbPath } from '../../paths.js';
 import { latestSchemaVersion } from '../../db/node.js';
 import type { SqlExecutor } from '../../db/types.js';
 import type { GatewayDeps } from '../../gateway/gateway.js';
@@ -33,6 +34,7 @@ import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/ind
 import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
 import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createModelService } from '../models.js';
+import { createUsageStore } from '../modelUsage.js';
 import { createSettingsHandlers, settingsRepo } from '../settings.js';
 import { createLibraryHandlers } from '../library.js';
 import { createSystemHandlers } from '../system.js';
@@ -42,6 +44,8 @@ import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { DataDoctor } from './doctor/index.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
+import { applyPendingRestore, lastRestore, listAllBackups, prepareRestore, RestoreError } from './restore.js';
+import { WriteLog } from './writeLog.js';
 import { createWikiHandlers } from './wikiHandlers.js';
 import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
@@ -102,6 +106,11 @@ export interface KnowledgeServiceOptions {
    * false = 不自动跑（测试自己调 service.doctor.run）
    */
   doctor?: boolean;
+  /**
+   * 从备份恢复（任务 B6）：x.backup.restore 备好之后调它让宿主重启服务（换库文件在下次启动、开库之前做）。
+   * 不给（测试、无头）就只落待办，下次启动时生效。
+   */
+  requestRestart?: () => void;
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -223,7 +232,13 @@ function legacyCommands(repo: Repository, onWrite: DbWriteHook): Record<ServiceC
   };
 }
 
-function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag: DiagLog | undefined, onWrite: DbWriteHook): ExtensionOps {
+function legacyExtensions(
+  repo: Repository,
+  note: (r: DiagRecord) => void,
+  diag: DiagLog | undefined,
+  onWrite: DbWriteHook,
+  writes: WriteLog,
+): ExtensionOps {
   const commands = legacyCommands(repo, onWrite);
   const sqlArgs = (a: unknown) => {
     const { sql, params } = (a ?? {}) as { sql?: unknown; params?: unknown };
@@ -265,9 +280,16 @@ function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag:
     },
     'x.sql.execute': {
       callers,
-      handler: async (a) => {
+      handler: async (a, ctx) => {
         const { sql, params } = sqlArgs(a);
-        const out = await timedSql(sql, () => repo.db.execute(sql, params));
+        let out: unknown;
+        try {
+          out = await timedSql(sql, () => repo.db.execute(sql, params));
+        } catch (e) {
+          writes.noteSql(sql, ctx.origin, false);
+          throw e;
+        }
+        writes.noteSql(sql, ctx.origin, true);
         onWrite(sql, params);
         return out;
       },
@@ -337,6 +359,9 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
 
 async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise<KnowledgeService> {
   const note = (r: DiagRecord) => void opts.diag?.write({ src: 'service', ...r });
+  // 上次在设置页选了「从备份恢复」：开库之前换库文件（任务 B6，见 restore.ts）
+  const restored = opts.dbFile === ':memory:' ? null : await applyPendingRestore(dataDir, opts.dbFile ?? defaultDbPath(dataDir));
+  if (restored) note({ kind: restored.ok ? 'restore' : 'restore-failed', backupKind: restored.kind, backup: restored.name, preRestore: restored.preRestore, ...(restored.error ? { error: restored.error } : {}) });
   const repo = openRepository({ dataDir, ...(opts.dbFile ? { file: opts.dbFile } : {}) });
   const bus = new ChangeBus(randomUUID());
   const intents = new IntentLog({
@@ -360,14 +385,17 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     const raw = await settings.getRaw([provider.legacySettingsKey]).catch(() => new Map<string, string>());
     return raw.get(provider.legacySettingsKey)?.trim() || undefined;
   });
+  const usageStore = createUsageStore(repo.db);
   const models = createModelService({
+    store: usageStore,
     fetch: opts.models?.fetch ?? ((url, init) => fetch(url, init)),
     readKey,
     lang: async () => ((await settings.get('ui_language')) === 'en' ? 'en' : 'zh'),
     warn: (message) => note({ kind: 'model-warn', message }),
   });
-  // 每次模型调用记一笔元信息（任务、模型、token、耗时、成败），不记正文
-  models.usage.subscribe((r) =>
+  // 每次模型调用记一笔元信息（任务、模型、token、耗时、成败），不记正文；并按天累加进 model_usage_daily（任务 B6）
+  models.usage.subscribe((r) => {
+    void usageStore.add(r).catch((e: unknown) => note({ kind: 'model-usage-save-failed', error: e instanceof Error ? e.message : String(e) }));
     note({
       kind: 'model-call',
       source: r.source,
@@ -377,8 +405,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
       ms: Math.round(r.ms),
       ok: r.ok,
       ...(r.error ? { error: r.error.slice(0, 120) } : {}),
-    }),
-  );
+    });
+  });
 
   const handlers: PartialHandlers = {
     ...createSettingsHandlers(repo.db, bus),
@@ -388,7 +416,9 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     ...createLibraryHandlers(repo.db, bus),
   };
 
-  const extensions = legacyExtensions(repo, note, opts.diag, (sql, params) => wiki?.noteDbWrite(sql, params));
+  // 写入流水（任务 B6）：每个写操作记操作名、发起方、路径、结局，不记正文
+  const writes = new WriteLog(note);
+  const extensions = legacyExtensions(repo, note, opts.diag, (sql, params) => wiki?.noteDbWrite(sql, params), writes);
   const server = new ServiceServer({
     handlers,
     bus,
@@ -397,6 +427,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     onCall: (r) => {
       lastActivity = Date.now();
       doctor?.noteActivity();
+      writes.noteCall(r);
       // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
       if (r.op.startsWith('x.sql.') || r.op.startsWith('x.diag.')) return;
       if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict' && !r.op.startsWith('x.')) {
@@ -464,7 +495,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   const dataDoctor = new DataDoctor({ db: repo.db, exclusive: repo.exclusive, dataDir, wiki: wikiIndex, note });
   doctor = dataDoctor;
   const autoDoctor = opts.doctor !== false;
-  const runDoctor = (reason: 'recovery' | 'schema-migration' | 'content-migration') => {
+  const runDoctor = (reason: 'recovery' | 'schema-migration' | 'content-migration' | 'restore') => {
     if (autoDoctor) void dataDoctor.run(reason).catch((e: unknown) => note({ kind: 'doctor-failed', reason, error: String(e) }));
   };
   // 内部查询口（设置页那一行由任务 B6 接）：给上一份报告；run 为真时现跑一次
@@ -472,10 +503,43 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     callers: ['ui', 'service'],
     handler: async (a) => ((a as { run?: unknown } | null)?.run === true ? dataDoctor.run('manual') : dataDoctor.lastReport()),
   };
+  // 从备份恢复（任务 B6，设置页用；契约放宽后再进 system.*）
+  extensions['x.backup.list'] = {
+    callers: ['ui', 'service'],
+    handler: async () => ({ backups: await listAllBackups(dataDir), lastRestore: await lastRestore(dataDir) }),
+  };
+  extensions['x.backup.restore'] = {
+    callers: ['ui', 'service'],
+    handler: async (a) => {
+      if (opts.dbFile === ':memory:') throw new ApiError('unavailable', '内存库不能恢复');
+      const { kind, name } = (a ?? {}) as { kind?: unknown; name?: unknown };
+      let r: { preRestore: string; schemaVersion: number };
+      try {
+        r = await prepareRestore({ dataDir, exclusive: repo.exclusive, kind, name });
+      } catch (e) {
+        if (e instanceof RestoreError) throw new ApiError('invalid_args', e.message);
+        throw e;
+      }
+      note({ kind: 'restore-requested', backupKind: String(kind), backup: String(name), preRestore: r.preRestore, schemaVersion: r.schemaVersion });
+      // 回执先送出去，再让宿主重启服务（换库在下次启动、开库之前）
+      const restarting = !!opts.requestRestart;
+      if (opts.requestRestart) setTimeout(opts.requestRestart, 300);
+      return { preRestore: r.preRestore, restarting };
+    },
+  };
+  // 模型用量按天（设置页那一行）：契约的 models.usage 给总计
+  extensions['x.models.usageByDay'] = {
+    callers: ['ui', 'service'],
+    handler: async (a) => {
+      const days = Number((a as { days?: unknown } | null)?.days ?? 30);
+      return usageStore.byDay(Number.isFinite(days) ? Math.min(366, Math.max(1, Math.floor(days))) : 30);
+    },
+  };
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
-  // 恢复过意图（补完或回滚了上次崩在半路的命令）、迁过 schema：对一次账
-  if (outcomes.length > 0) runDoctor('recovery');
+  // 恢复过意图（补完或回滚了上次崩在半路的命令）、迁过 schema、刚从备份恢复：对一次账
+  if (restored?.ok) runDoctor('restore');
+  else if (outcomes.length > 0) runDoctor('recovery');
   else if (schemaMigrated) runDoctor('schema-migration');
   if (autoDoctor) dataDoctor.startWeekly();
 
@@ -538,6 +602,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     isReady: () => ready,
     close() {
       ready = false;
+      writes.close();
       daily.close();
       dataDoctor.close();
       // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去

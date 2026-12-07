@@ -63,5 +63,33 @@
     "help": "这个 token 给浏览器插件用（见 extension/README.md），和上面的「连接 Claude」不是一回事——连 Claude 用配对码，不用它。旧的 Claude 桌面版 .mcpb 扩展（过渡中）也填这个 token。",
     "unavailable": "连接信息不可用：{{error}}",
     "loading": "读取中……"
+  },
+  "data": {
+    "heading": "数据",
+    "doctorLoading": "正在读取…",
+    "doctorNever": "数据体检：还没跑过",
+    "doctorRunning": "数据体检：正在检查…",
+    "doctorOk": "数据体检：{{when}} 检查过，一切正常",
+    "doctorIssues_other": "数据体检：{{when}} 发现 {{count}} 处数据不一致，导出诊断日志可看详情",
+    "doctorRun": "现在检查",
+    "doctorFailed": "检查失败，稍后再试",
+    "usage": "模型用量：今天 {{today}} tokens，近 30 天 {{month}} tokens（{{calls}} 次调用）",
+    "restore": "从备份恢复",
+    "restoreHint": "把书库、设置、阅读进度等数据恢复到某次备份时的样子。页面文件不受影响。",
+    "restoreTitle": "从备份恢复",
+    "restoreConfirm": "要把数据恢复到 {{when}} 的{{kind}}吗？\n\n恢复前会先把现在的数据另存一份，列在「恢复前」里，想反悔可以再恢复回来。恢复后 app 会重新载入。",
+    "restoreOk": "恢复",
+    "restoreOne": "恢复",
+    "restoring": "正在恢复，马上重新载入",
+    "restoreFailed": "没能恢复：{{reason}}",
+    "noBackups": "还没有备份",
+    "lastRestoreOk": "已从{{kind}}恢复。恢复前的数据在「恢复前」备份里，可以再恢复回来。",
+    "lastRestoreFailed": "上次恢复没有成功，数据保持原样：{{reason}}",
+    "kind": {
+      "manual": "手动备份",
+      "daily": "每日备份",
+      "pre-migration": "升级前备份",
+      "pre-restore": "恢复前备份"
+    }
   }
 }
