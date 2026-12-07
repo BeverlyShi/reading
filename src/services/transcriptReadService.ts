@@ -3,7 +3,6 @@
  * 与 transcriptionService（写侧/管线）分开，且 groupIntoBlocks 为纯函数便于单测。
  */
 import { isDesktop } from './env';
-import { getDb } from './db';
 import { familyKey } from '@reading/core/api';
 import { getApi } from './api';
 
@@ -109,52 +108,11 @@ export function groupIntoParagraphs(segments: TranscriptSegmentInput[]): Transcr
 
 async function loadSegmentRows(bookId: string): Promise<TranscriptSegmentInput[]> {
   if (!isDesktop()) return [];
-  const db = await getDb();
-  const rows = await db.select<
-    Array<{ idx: number; start_ms: number; end_ms: number; text: string; clean_text: string | null; paragraph: number | null; speaker_id: number | null }>
-  >(
-    'SELECT idx, start_ms, end_ms, text, clean_text, paragraph, speaker_id FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
-    [bookId],
-  );
-  return rows.map(r => ({
-    idx: r.idx,
-    startMs: r.start_ms,
-    endMs: r.end_ms,
-    text: r.text,
-    cleanText: r.clean_text,
-    paragraph: r.paragraph,
-    speakerId: r.speaker_id,
-  }));
+  return getApi().call('books.transcriptRows', { id: bookId });
 }
 
 export async function loadTranscriptParagraphs(bookId: string): Promise<TranscriptParagraph[]> {
   return groupIntoParagraphs(await loadSegmentRows(bookId));
-}
-
-export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBlock[]> {
-  return groupIntoBlocks(await loadSegmentRows(bookId));
-}
-
-/**
- * BEV-250：用引文回查转写时间码（毫秒）。供「看原文·进原书这一处」在节点来源没有时间码哨兵
- * （旧 AI 节点 cfi=null）时的兜底——引文即 chunk 文本，按文本前缀命中 paragraph_chunks，
- * 读其 cfi_start（格式 `t:<ms>`）。命中不到返回 null。
- */
-export async function findTranscriptMsByQuote(bookId: string, quote: string): Promise<number | null> {
-  if (!isDesktop()) return null;
-  const q = quote.trim();
-  if (!q) return null;
-  const db = await getDb();
-  const head = q.slice(0, 16); // 用前段做前缀匹配，容忍清洗/截断带来的尾部差异
-  const rows = await db.select<Array<{ cfi_start: string | null }>>(
-    `SELECT cfi_start FROM paragraph_chunks
-       WHERE book_id = ? AND cfi_start LIKE 't:%'
-         AND (text = ? OR text LIKE ? OR ? LIKE text || '%')
-     ORDER BY seq ASC LIMIT 1`,
-    [bookId, q, head + '%', q],
-  );
-  const m = /^t:(\d+)/.exec(rows[0]?.cfi_start ?? '');
-  return m ? Number(m[1]) : null;
 }
 
 // ── 播放进度（红线②：用播放时间，不套 CFI）——走 settings 表，免迁移 ──────────────

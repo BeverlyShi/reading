@@ -6,3 +6,4 @@ export * from './messages.js';
 export * from './naming.js';
 export * from './planner.js';
 export * from './txn.js';
+export * from './localChanges.js';

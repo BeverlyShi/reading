@@ -7,8 +7,7 @@
  * DB 部分照 pageAttribution.test.ts 的做法接真 sqlite 跑生产迁移。
  */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { DatabaseSync } from 'node:sqlite';
-import { migrate, type BatchStatement } from '@/services/db';
+import { makeSqliteExec, migrateExec, sqliteStatePorts } from './sqliteStatePorts';
 import { diffContent } from '../reviewDiff';
 import { markUserEdit } from '../pageAttribution';
 import {
@@ -17,7 +16,6 @@ import {
   getReviewRow,
   isReviewable,
   listChanges,
-  loadReviewRows,
   markReviewed,
   pageReviewState,
   revertChange,
@@ -366,26 +364,8 @@ describe('审查范围与汇总', () => {
 // ── DB 层 ────────────────────────────────────────────────────────────────
 
 function makePorts() {
-  const sqlite = new DatabaseSync(':memory:');
-  const exec = {
-    async execute(sql: string, params?: unknown[]) {
-      if (params && params.length) {
-        const r = sqlite.prepare(sql).run(...(params as never[]));
-        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
-      }
-      sqlite.exec(sql);
-      return { rowsAffected: 0, lastInsertId: 0 };
-    },
-    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
-      return sqlite.prepare(sql).all(...(params as never[])) as T;
-    },
-  };
-  const ports: ReviewPorts = {
-    select: exec.select,
-    executeBatch: async (statements: BatchStatement[]) => {
-      for (const s of statements) await exec.execute(s.sql, s.params);
-    },
-  };
+  const exec = makeSqliteExec();
+  const ports: ReviewPorts = sqliteStatePorts(exec);
   return { ports, exec };
 }
 
@@ -395,7 +375,7 @@ describe('审查快照的读写', () => {
 
   beforeEach(async () => {
     ({ ports, exec } = makePorts());
-    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+    await migrateExec(exec);
   });
 
   it('库里没有的页面读不到行', async () => {
@@ -410,7 +390,6 @@ describe('审查快照的读写', () => {
     expect(row?.reviewSnapshot).toBe('正文\n');
     expect(pageReviewState(row, '正文\n')).toBe('clean');
     expect(pageReviewState(row, '正文改了\n')).toBe('dirty');
-    expect((await loadReviewRows(ROOT, ports)).get('questions/a.md')?.editedByUser).toBe(true);
   });
 
   it('markReviewed（全部保留）：快照对齐到当前全文，页面随即变 clean', async () => {
@@ -437,7 +416,7 @@ describe('审查快照的读写', () => {
        VALUES (?, ?, ?, 1, 1, ?)`,
       [ROOT, 'questions/a.md', 'hash-原样', 1],
     );
-    await saveSnapshot(ROOT, 'questions/a.md', '新快照\n', 12345, ports);
+    await saveSnapshot(ROOT, 'questions/a.md', '新快照\n', ports);
 
     const rows = await exec.select<Array<{ last_seen_hash: string; edited_by_user: number; edited_by_ai: number; review_snapshot: string; reviewed_at: number }>>(
       'SELECT last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at FROM wiki_page_state',
@@ -447,16 +426,7 @@ describe('审查快照的读写', () => {
     expect(rows[0].edited_by_user).toBe(1);
     expect(rows[0].edited_by_ai).toBe(1);
     expect(rows[0].review_snapshot).toBe('新快照\n');
-    expect(rows[0].reviewed_at).toBe(12345);
-  });
-
-  it('loadReviewRows 只拿当前根的行', async () => {
-    await saveSnapshot(ROOT, 'questions/a.md', 'A', 1, ports);
-    await saveSnapshot('/other', 'questions/a.md', '别处的', 1, ports);
-
-    const rows = await loadReviewRows(ROOT, ports);
-    expect([...rows.keys()]).toEqual(['questions/a.md']);
-    expect(rows.get('questions/a.md')?.reviewSnapshot).toBe('A');
+    expect(rows[0].reviewed_at).toBeGreaterThan(0);
   });
 
   it('一整轮：agent 改写 → 保留一条 + 撤销一条 → 落库后页面 clean', async () => {
@@ -468,7 +438,7 @@ describe('审查快照的读写', () => {
 
     snapshot = acceptChange(snapshot, current, idOf(snapshot, current, { newText: '一改了' }));
     current = revertChange(current, snapshot, idOf(snapshot, current, { newText: '三改了' }));
-    await saveSnapshot(ROOT, 'questions/a.md', snapshot, Date.now(), ports);
+    await saveSnapshot(ROOT, 'questions/a.md', snapshot, ports);
 
     expect(current).toBe('一改了\n\n二\n\n三\n');
     const row = await getReviewRow(ROOT, 'questions/a.md', ports);

@@ -7,11 +7,14 @@
  *
  * 契约合入 main 后冻结：任何改动单独开 PR，只改 packages/core/src/api/ 与对应文档，并按上面的规则升版本。
  */
-export const API_VERSION = '1.8.0';
+export const API_VERSION = '1.9.0';
 
 /*
  * 版本记录
  * - 1.8.0：加 checkpoints.begin / end / undo（架构 v2 · W3：内置助手每轮检查点与撤销）。
+ * - 1.9.0：架构 v2 任务 B4（界面剩下的零散读写归并进契约）：books.create / setContent / storedText / transcriptRows /
+ *   findDuplicate / pendingText；books.patch 加 sourceUrl、totalChars、relPath、fileHash、filePath、format；books.savePages 加 failed；
+ *   progress.addActiveSeconds；translations.list / save / delete；topics.legacyGroups；pages.reviewState；files.noteLocalChanges。
  * - 1.7.0：架构 v2 任务 B3：照片集的库读写 photos.*（list / albumVideos / albumSummary / createAlbum / addVideos / removeVideos）、
  *   阅读计时 progress.saveChapterRead。
  * - 1.6.0：加 files.reconcile（架构 v2 · W2：外部改动的对账从界面搬进服务，内置助手跑完 bash 也调它）。

@@ -5,9 +5,8 @@
  * wiki_page_state 与 books 的 SQL 接真 sqlite（node:sqlite 内存库 + 生产迁移），语句本身一并验到。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DatabaseSync } from 'node:sqlite';
-import { migrate, type BatchStatement } from '@/services/db';
-import type { PageAttributionPorts } from '../pageAttribution';
+import { migrate } from '@/services/db';
+import { makeSqliteExec, sqliteStatePorts } from './sqliteStatePorts';
 
 const fs = vi.hoisted(() => ({
   files: new Map<string, string>(),
@@ -38,7 +37,7 @@ vi.mock('@/services/wiki/wikiService', () => ({
 import { rewritePathRefsInText, relocate, relocateRemoved, rekeyRelState, withExcerptCompanions } from '../relocate';
 import { buildWikiIndex } from '../wikiIndex';
 import { remapKnowledgeGroups, remapKnowledgeLayouts } from '../knowledgeMapStorage';
-import { clearBookLocationStatements, rekeyBookLocationStatements } from '@/services/bookLocationService';
+import { clearBookLocationStatements, rekeyBookLocationStatements } from '@reading/core/wikiWrite';
 import { remapSavedTabsRels } from '@/components/wiki/pageTabsStorage';
 import { readRecent, recentStorageKey } from '@/services/recent/recentStore';
 import { TOPIC_PINS_KEY, useTopicPinsStore } from '@/stores/topicPinsStore';
@@ -48,27 +47,12 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 const ROOT = '/wiki';
 
 function makeDb() {
-  const sqlite = new DatabaseSync(':memory:');
-  const exec = {
-    async execute(sql: string, params?: unknown[]) {
-      if (params && params.length) {
-        const r = sqlite.prepare(sql).run(...(params as never[]));
-        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
-      }
-      sqlite.exec(sql);
-      return { rowsAffected: 0, lastInsertId: 0 };
-    },
-    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
-      return sqlite.prepare(sql).all(...(params as never[])) as T;
-    },
-  };
-  const ports: PageAttributionPorts = {
-    select: exec.select,
-    executeBatch: async (statements: BatchStatement[]) => {
-      for (const s of statements) await exec.execute(s.sql, s.params);
-    },
-  };
-  return { exec, ports };
+  const exec = makeSqliteExec();
+  return { exec, ports: sqliteStatePorts(exec) };
+}
+
+async function runStatements(statements: ReadonlyArray<{ sql: string; params: unknown[] }>) {
+  for (const st of statements) await db.exec.execute(st.sql, st.params);
 }
 
 async function seedState(exec: ReturnType<typeof makeDb>['exec'], rel: string, user = 1, ai = 0) {
@@ -192,20 +176,20 @@ describe('books.rel_path 改键语句', () => {
     for (const [id, rel] of [['b1', '甲/论文/a.pdf'], ['b2', '甲乙/b.pdf'], ['b3', '甲/c.pdf'], ['b4', '😀/d.pdf']]) {
       await db.exec.execute('INSERT INTO books (id, file_path, title, created_at, rel_path) VALUES (?, ?, ?, 0, ?)', [id, `/x/${id}`, id, rel]);
     }
-    await db.ports.executeBatch(rekeyBookLocationStatements([{ from: '甲', to: '乙' }, { from: '😀', to: '🙂🙂' }]));
+    await runStatements(rekeyBookLocationStatements([{ from: '甲', to: '乙' }, { from: '😀', to: '🙂🙂' }], '/wiki'));
     expect(await db.exec.select('SELECT id, rel_path FROM books ORDER BY id')).toEqual([
       { id: 'b1', rel_path: '乙/论文/a.pdf' },
       { id: 'b2', rel_path: '甲乙/b.pdf' },
       { id: 'b3', rel_path: '乙/c.pdf' },
       { id: 'b4', rel_path: '🙂🙂/d.pdf' },
     ]);
-    await db.ports.executeBatch(clearBookLocationStatements(['乙/论文']));
+    await runStatements(clearBookLocationStatements(['乙/论文']));
     expect(await db.exec.select("SELECT id FROM books WHERE rel_path IS NULL")).toEqual([{ id: 'b1' }]);
   });
 });
 
 describe('books.file_path 跟着副本改', () => {
-  it('给了 root：指着 wiki 里副本的 file_path 换前缀，指着别处的不动', async () => {
+  it('指着 wiki 里副本的 file_path 换前缀，指着别处的不动', async () => {
     const rows = [
       ['b1', '/wiki/甲/论文/a.pdf', '甲/论文/a.pdf'],
       ['b2', 'https://example.com/a', '甲/网页.md'],
@@ -215,7 +199,7 @@ describe('books.file_path 跟着副本改', () => {
     for (const [id, filePath, rel] of rows) {
       await db.exec.execute('INSERT INTO books (id, file_path, title, created_at, rel_path) VALUES (?, ?, ?, 0, ?)', [id, filePath, id, rel]);
     }
-    await db.ports.executeBatch(rekeyBookLocationStatements([{ from: '甲', to: '乙' }], '/wiki/'));
+    await runStatements(rekeyBookLocationStatements([{ from: '甲', to: '乙' }], '/wiki/'));
     expect(await db.exec.select('SELECT id, file_path, rel_path FROM books ORDER BY id')).toEqual([
       { id: 'b1', file_path: '/wiki/乙/论文/a.pdf', rel_path: '乙/论文/a.pdf' },
       { id: 'b2', file_path: 'https://example.com/a', rel_path: '乙/网页.md' },
@@ -233,7 +217,7 @@ describe('照片集的相册文件夹被挪', () => {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ['x', 'p', '/wiki/甲/旅行/IMG_1.jpg', '/data/photos/p/thumbs/x.jpg', '/src/IMG_1.HEIC', 'IMG_1.HEIC', 1, '/wiki/甲/旅行/IMG_1_live.mov', 0],
     );
-    await db.ports.executeBatch(rekeyBookLocationStatements([{ from: '甲/旅行', to: '乙/旅行' }], '/wiki'));
+    await runStatements(rekeyBookLocationStatements([{ from: '甲/旅行', to: '乙/旅行' }], '/wiki'));
     expect(await db.exec.select('SELECT file_path, thumb_path, live_video_path FROM photos')).toEqual([
       { file_path: '/wiki/乙/旅行/IMG_1.jpg', thumb_path: '/data/photos/p/thumbs/x.jpg', live_video_path: '/wiki/乙/旅行/IMG_1_live.mov' },
     ]);

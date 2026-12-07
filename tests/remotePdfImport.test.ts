@@ -15,11 +15,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 
-const dbExecute = vi.fn().mockResolvedValue(undefined);
-const dbSelect = vi.fn().mockResolvedValue([]);
-vi.mock('../src/services/db', () => ({
-  getDb: async () => ({ execute: dbExecute, select: dbSelect }),
-}));
+// 库读写经契约（架构 v2 任务 B4）：getApi 换成录音桩
+vi.mock('../src/services/api', async () => (await import('../src/services/__tests__/libraryApiStub')).libraryApiModule());
 
 const mockInvoke = vi.fn();
 vi.mock('@/platform', () => ({
@@ -48,13 +45,13 @@ vi.mock('../src/services/remotePdf', async importOriginal => {
 
 import { importBook, removeBook } from '../src/services/bookService';
 import { RemotePdfError } from '../src/services/remotePdf';
+import { libraryApi } from '../src/services/__tests__/libraryApiStub';
 
 const LOCAL_PDF = '/data/pdfs/abc.pdf';
 const PDF_PARSE = { title: '', author: '', language: 'en', coverData: null, toc: [], format: 'pdf' as const };
 
-function insertArgs(): unknown[] {
-  const call = dbExecute.mock.calls.find(c => String(c[0]).includes('INSERT INTO books'));
-  return call![1] as unknown[];
+function created(): Record<string, unknown> {
+  return libraryApi.argsOf('books.create')!.book;
 }
 
 async function flushAsync(ticks = 10): Promise<void> {
@@ -63,7 +60,7 @@ async function flushAsync(ticks = 10): Promise<void> {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  dbSelect.mockResolvedValue([]);
+  libraryApi.reset();
   pdfQuick.mockResolvedValue(PDF_PARSE);
   pdfDeep.mockResolvedValue({ totalChars: 12, rawText: 'pdf 正文' });
   mockFetchArxivMeta.mockResolvedValue(null);
@@ -84,18 +81,15 @@ describe('importBook：网址导入 PDF', () => {
     expect(book).toMatchObject({
       format: 'pdf', filePath: LOCAL_PDF, sourceUrl: input, title: 'Math-Shepherd', author: 'Peiyi Wang, Lei Li',
     });
-    const args = insertArgs();
-    expect(args[1]).toBe(LOCAL_PDF);       // file_path
-    expect(args[2]).toBe('Math-Shepherd'); // title
-    expect(args[3]).toBe('Peiyi Wang, Lei Li');
-    expect(args[6]).toBe('pdf');           // format
-    expect(args[10]).toBe(input);          // source_url
+    expect(created()).toMatchObject({
+      filePath: LOCAL_PDF, title: 'Math-Shepherd', author: 'Peiyi Wang, Lei Li', format: 'pdf', sourceUrl: input,
+    });
 
     // deepParse 用本地路径跑，正文与字数照常回写
     await flushAsync();
     expect(pdfDeep).toHaveBeenCalledWith({ type: 'path', path: LOCAL_PDF });
-    expect(dbExecute.mock.calls.some(c => String(c[0]).includes('UPDATE books SET total_chars'))).toBe(true);
-    expect(dbExecute.mock.calls.some(c => String(c[0]).includes('INSERT INTO content_raw') && (c[1] as unknown[])[1] === 'pdf 正文')).toBe(true);
+    expect(libraryApi.called('books.patch', a => a.patch.totalChars === 12)).toBe(true);
+    expect(libraryApi.called('books.setContent', a => a.rawText === 'pdf 正文')).toBe(true);
   });
 
   it('arxiv 接口查不到时：PDF 元数据优先，再兜底 arXiv <id>', async () => {
@@ -104,7 +98,7 @@ describe('importBook：网址导入 PDF', () => {
     expect(book.title).toBe('arXiv 2312.08935');
 
     vi.clearAllMocks();
-    dbSelect.mockResolvedValue([]);
+    libraryApi.reset();
     mockInvoke.mockResolvedValue(LOCAL_PDF);
     mockFetchArxivMeta.mockResolvedValue(null);
     pdfQuick.mockResolvedValue({ ...PDF_PARSE, title: 'PDF 元数据标题', author: '某作者' });
@@ -113,11 +107,12 @@ describe('importBook：网址导入 PDF', () => {
   });
 
   it('查重按原始与归一网址查 source_url，命中抛 DUPLICATE', async () => {
-    dbSelect.mockResolvedValue([{ id: 'old' }]);
+    libraryApi.on('books.findDuplicate', () => 'old');
     await expect(importBook({ type: 'path', path: 'https://arxiv.org/abs/2312.08935' })).rejects.toThrow('DUPLICATE');
-    expect(dbSelect.mock.calls[0][1]).toEqual([
-      'https://arxiv.org/abs/2312.08935', 'https://arxiv.org/abs/2312.08935', 'https://arxiv.org/pdf/2312.08935',
-    ]);
+    expect(libraryApi.argsOf('books.findDuplicate')).toEqual({
+      filePaths: ['https://arxiv.org/abs/2312.08935'],
+      sourceUrls: ['https://arxiv.org/abs/2312.08935', 'https://arxiv.org/pdf/2312.08935'],
+    });
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
@@ -153,7 +148,7 @@ describe('importBook：网址导入 PDF', () => {
 
 describe('removeBook：清掉网址导入的 PDF 文件', () => {
   it('网址导入的 PDF：删书后删下载文件', async () => {
-    dbSelect.mockResolvedValue([{ file_path: LOCAL_PDF, format: 'pdf', source_url: 'https://arxiv.org/abs/1' }]);
+    libraryApi.on('books.get', () => ({ filePath: LOCAL_PDF, format: 'pdf', sourceUrl: 'https://arxiv.org/abs/1', mediaPath: null, relPath: null }));
     mockInvoke.mockResolvedValue(undefined);
     await removeBook('b1');
     // 删书顺手清掉本地化的文章图片目录（批 2b 补的漏删）
@@ -162,7 +157,7 @@ describe('removeBook：清掉网址导入的 PDF 文件', () => {
   });
 
   it('本地选择的 PDF：只删书，不碰文件', async () => {
-    dbSelect.mockResolvedValue([{ file_path: '/Users/me/Downloads/a.pdf', format: 'pdf', source_url: null }]);
+    libraryApi.on('books.get', () => ({ filePath: '/Users/me/Downloads/a.pdf', format: 'pdf', sourceUrl: null, mediaPath: null, relPath: null }));
     mockInvoke.mockResolvedValue(undefined);
     await removeBook('b2');
     expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade', 'remove_article_images']);

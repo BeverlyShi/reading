@@ -12,27 +12,22 @@ import { parseWatchPageDescription } from '../youtubeMeta';
 
 interface FakeBook { id: string; file_path: string; title: string; source_url: string | null; created_at: number; rel_path: string | null; format: string }
 
-function fakePorts(books: FakeBook[], raw: Record<string, string>, progress: Record<string, string | null>, opts: { done?: boolean; root?: string | null } = {}) {
+function fakePorts(books: FakeBook[], raw: Record<string, string | null>, progress: Record<string, string | null>, opts: { done?: boolean; root?: string | null } = {}) {
   const settings = new Map<string, string>(opts.done ? [[YOUTUBE_ARTICLE_REPAIR_KEY, '1']] : []);
   const rewriteSnapshot = vi.fn(async () => {});
   const ports: YouTubeArticleRepairPorts = {
-    select: async <T,>(sql: string, params: unknown[] = []): Promise<T> => {
-      if (sql.includes("format = 'article'")) {
-        return books.filter(b => b.format === 'article' && (`${b.source_url}${b.file_path}`.includes('youtu'))) as T;
-      }
-      if (sql.includes('WHERE file_path = ? AND id <> ?')) return books.filter(b => b.file_path === params[0] && b.id !== params[1]).map(b => ({ id: b.id })) as T;
-      if (sql.includes('FROM content_raw')) return (raw[String(params[0])] != null ? [{ raw_text: raw[String(params[0])] }] : []) as T;
-      throw new Error(`unexpected select ${sql}`);
+    listBooks: async () => books.map(b => ({
+      id: b.id, format: b.format, filePath: b.file_path, title: b.title, sourceUrl: b.source_url, createdAt: b.created_at, relPath: b.rel_path,
+    })),
+    readStoredText: async id => raw[id] ?? null,
+    writeStoredText: async (id, text) => { raw[id] = text; },
+    markTranscript: async (id, { sourceUrl, filePath }) => {
+      const b = books.find(x => x.id === id)!;
+      if (books.some(x => x.id !== b.id && x.file_path === filePath)) throw new Error('UNIQUE constraint failed: books.file_path');
+      Object.assign(b, { format: 'transcript', source_url: sourceUrl, file_path: filePath });
     },
-    execute: async (sql: string, params: unknown[] = []) => {
-      if (sql.startsWith('UPDATE content_raw')) raw[String(params[1])] = String(params[0]);
-      else if (sql.startsWith('UPDATE books')) {
-        const b = books.find(x => x.id === params[2])!;
-        if (books.some(x => x.id !== b.id && x.file_path === params[1])) throw new Error('UNIQUE constraint failed: books.file_path');
-        Object.assign(b, { format: 'transcript', source_url: params[0], file_path: params[1] });
-      } else if (sql.startsWith('UPDATE reading_progress')) {
-        if (progress[String(params[0])]?.startsWith('para:')) progress[String(params[0])] = null;
-      } else throw new Error(`unexpected execute ${sql}`);
+    clearParagraphProgress: async id => {
+      if (progress[id]?.startsWith('para:')) progress[id] = null;
     },
     isDone: async () => !!settings.get(YOUTUBE_ARTICLE_REPAIR_KEY),
     markDone: async () => { settings.set(YOUTUBE_ARTICLE_REPAIR_KEY, String(Date.now())); },

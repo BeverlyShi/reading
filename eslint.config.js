@@ -28,7 +28,7 @@ export default [
   },
   {
     // 裸 SQL 存量白名单（2026-12-07 main 33a16ec 时还直接拿连接的 28 个文件，加上连接本身与平台层）。
-    // 只减不加：文件整份搬进服务后从这里删掉（B2 订阅、B3 后台流水线（12-07 已清）、B4 书库零散读写），B5 白名单清零、规则改全禁。
+    // 只减不加：文件整份搬进服务后从这里删掉（B2 订阅、B3 后台流水线、B4 书库零散读写，12-07 都已清），B5 白名单清零、规则改全禁。
     // 新代码要读写数据，在契约里加操作、服务里实现，不要往这里加文件。
     files: [
       // 连接本身与平台层（getDb / executeBatchAtomic 的定义，openDatabase 的分发）
@@ -37,21 +37,6 @@ export default [
       // 过渡桥
       'src/services/api/index.ts',
       'src/services/api/legacySettingsRows.ts',
-      // 书库与其余零散读写（B4）
-      'src/services/bookService.ts',
-      'src/services/bookLocationService.ts',
-      'src/services/bookTextService.ts',
-      'src/services/contentRawService.ts',
-      'src/services/lightweightAiService.ts',
-      'src/services/pdfPagesBackfill.ts',
-      'src/services/readSectionService.ts',
-      'src/services/readingStatsService.ts',
-      'src/services/sources/sourceFiles.ts',
-      'src/services/transcriptReadService.ts',
-      'src/services/transcriptionService.ts',
-      'src/services/translationService.ts',
-      'src/services/wiki/pageAttribution.ts',
-      'src/services/youtubeArticleRepair.ts',
     ],
     rules: { 'local/no-raw-sql': 'off' },
   },

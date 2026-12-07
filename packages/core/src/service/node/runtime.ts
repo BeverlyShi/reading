@@ -31,6 +31,7 @@ import { createUsageStore } from '../modelUsage.js';
 import { createSettingsHandlers, settingsRepo } from '../settings.js';
 import { createLibraryHandlers } from '../library.js';
 import { createPhotoHandlers } from '../photos.js';
+import { createTranslationHandlers } from '../translations.js';
 import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { DailyBackup, prunePreMigrationBackups, vacuumBackup } from './backups.js';
@@ -424,15 +425,30 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     });
   });
 
+  /**
+   * 书库的写（books.patch / create 改原文位置、旧分组表……）要让 wiki 索引知道：原文位置、主题 id 是索引里资料那一侧的数据。
+   * 过渡期界面的裸 SQL 经 x.sql 时也是这样通知的（见下面 legacyExtensions），搬成契约操作后照旧
+   */
+  const libraryDb: SqlExecutor = {
+    select: (sql, params) => repo.db.select(sql, params),
+    execute: async (sql, params) => {
+      const result = await repo.db.execute(sql, params);
+      wiki?.noteDbWrite(sql, params);
+      return result;
+    },
+  };
+
   const handlers: PartialHandlers = {
     ...createSettingsHandlers(repo.db, bus),
     ...models.handlers,
     ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => backupJob(() => repo.backup()) }),
     ...createJobHandlers(jobs),
     // 书库元数据与阅读进度（任务 16b）
-    ...createLibraryHandlers(repo.db, bus),
+    ...createLibraryHandlers(libraryDb, bus),
     // 照片集的库读写（架构 v2 任务 B3）；清点、导入、删文件仍在主进程
-    ...createPhotoHandlers(repo.db, bus),
+    ...createPhotoHandlers(libraryDb, bus),
+    // 划词翻译的存档（架构 v2 任务 B4）
+    ...createTranslationHandlers(repo.db),
   };
 
   // 写入流水（任务 B6）：每个写操作记操作名、发起方、路径、结局，不记正文

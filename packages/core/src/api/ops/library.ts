@@ -11,9 +11,47 @@ import type {
   McpTranscriptSegment,
 } from '../../tools/types.js';
 import { command, query } from '../op.js';
-import { BookMeta, Id, Millis, Nullable, Opaque, ReadingProgress, TocItem, TopicRef, UiLanguage } from '../schema.js';
+import { BookFormat, BookMeta, Id, Millis, Nullable, Opaque, ReadingProgress, Rel, TocItem, TopicRef, UiLanguage } from '../schema.js';
 
 const ById = Type.Object({ id: Id });
+
+/** 1.8：补抽 / 补生成要处理的那几份资料（只给定位原文要的几样） */
+const PendingBook = Type.Object({ id: Id, format: BookFormat, filePath: Type.String(), relPath: Nullable(Rel) });
+
+/** 1.8：转写句的原样一行（阅读页按 paragraph / 说话人分段要用，books.transcript 只给拼好的文字） */
+const TranscriptRow = Type.Object({
+  idx: Type.Integer(),
+  startMs: Type.Number(),
+  endMs: Type.Number(),
+  /** 识别原文 */
+  text: Type.String(),
+  /** 整理过的文字；没整理为 null */
+  cleanText: Nullable(Type.String()),
+  /** 整理时分的自然段号；没整理为 null */
+  paragraph: Nullable(Type.Integer()),
+  speakerId: Nullable(Type.Integer()),
+});
+
+/** 1.8：导入落库的一行（books 的列，id 不给由服务生成） */
+const NewBook = Type.Object({
+  id: Type.Optional(Id),
+  filePath: Type.String({ minLength: 1 }),
+  title: Type.String(),
+  author: Type.Optional(Type.String()),
+  language: Type.Optional(Type.String()),
+  format: BookFormat,
+  /** 封面 data URL */
+  coverData: Type.Optional(Nullable(Type.String())),
+  mediaPath: Type.Optional(Nullable(Type.String())),
+  /** 目录树（解析器给的原样存，books.toc 读回） */
+  toc: Type.Optional(Type.Array(Type.Unknown())),
+  sourceUrl: Type.Optional(Nullable(Type.String())),
+  /** 本地原件的内容指纹（复制进 wiki 前算的，查重用） */
+  sourceHash: Type.Optional(Nullable(Type.String())),
+  /** 从订阅收进来的记来源订阅源 */
+  feedId: Type.Optional(Nullable(Id)),
+  createdAt: Type.Optional(Millis),
+});
 
 export const LIBRARY = {
   'books.list': query('全部资料的元数据（不含封面、目录、进度）', Type.Object({}), Type.Array(BookMeta)),
@@ -36,6 +74,39 @@ export const LIBRARY = {
     Opaque<McpImagePreview | null>('McpImagePreview | null'),
   ),
 
+  'books.storedText': query(
+    '1.8：库里原样存的正文（文章 HTML / 纯文本、音视频的简介）；不拼转写稿、不转格式。没有为 null',
+    ById,
+    Nullable(Type.String()),
+  ),
+  'books.transcriptRows': query('1.8：音视频逐句转写的原样行（含整理文字、自然段号、说话人），按句序', ById, Type.Array(TranscriptRow)),
+  'books.findDuplicate': query(
+    '1.8：导入查重。file_path 命中 filePaths、source_url 命中 sourceUrls、内容指纹（file_hash / source_hash）命中 hashes，任一即算；返回已有那份的 id',
+    Type.Object({
+      filePaths: Type.Optional(Type.Array(Type.String())),
+      sourceUrls: Type.Optional(Type.Array(Type.String())),
+      hashes: Type.Optional(Type.Array(Type.String())),
+    }),
+    Nullable(Id),
+  ),
+  'books.pendingText': query(
+    '1.8：启动补齐要处理的资料。pdfPages = 还没有逐页文字的 PDF；bookText = 落在 wiki 里、有正文可生成文字版的（epub、有逐页文字的 PDF、转写好的音视频）。新导入的在前',
+    Type.Object({ kind: Type.Union([Type.Literal('pdfPages'), Type.Literal('bookText')]) }),
+    Type.Array(PendingBook),
+  ),
+
+  'books.create': command(
+    '1.8：导入落一行资料；给了 rawText 一并存正文。放进 wiki 文件夹（relPath）由调用方随后做',
+    Type.Object({ book: NewBook, rawText: Type.Optional(Type.String()) }),
+    BookMeta,
+    { emits: ['book'] },
+  ),
+  'books.setContent': command(
+    '1.8：整份替换库里存的正文（插件重存同一网址、图片本地化改地址、正文解析完落库）；给了 title 一并改标题',
+    Type.Object({ id: Id, rawText: Type.String(), title: Type.Optional(Type.String({ minLength: 1 })) }),
+    Type.Null(),
+    { emits: ['book'] },
+  ),
   'books.patch': command(
     '改资料的可编辑字段（只给要改的）',
     Type.Object({
@@ -46,6 +117,13 @@ export const LIBRARY = {
         tags: Type.Optional(Type.Array(Type.String())),
         aiSummary: Type.Optional(Nullable(Type.String())),
         firstOpenedAt: Type.Optional(Nullable(Millis)),
+        /** 1.8 起：导入侧与原文位置的几样（订阅收录改来源、正文解析完记字数、落盘 / 挪动后的位置、存量 YouTube 改格式） */
+        sourceUrl: Type.Optional(Nullable(Type.String())),
+        totalChars: Type.Optional(Nullable(Type.Integer({ minimum: 0 }))),
+        relPath: Type.Optional(Nullable(Rel)),
+        fileHash: Type.Optional(Nullable(Type.String())),
+        filePath: Type.Optional(Type.String({ minLength: 1 })),
+        format: Type.Optional(BookFormat),
       }),
     }),
     BookMeta,
@@ -64,8 +142,12 @@ export const LIBRARY = {
     { atomic: true, emits: ['book', 'entry', 'topic'] },
   ),
   'books.savePages': command(
-    '整本重写 PDF 的逐页文字（扫描版识字后回写）',
-    Type.Object({ id: Id, pages: Type.Array(Type.Object({ page: Type.Integer({ minimum: 1 }), text: Type.String() })) }),
+    '整本重写 PDF 的逐页文字（扫描版识字后回写）。1.8：failed = 补抽失败，整本换成失败哨兵（pages 忽略），以后不再补抽',
+    Type.Object({
+      id: Id,
+      pages: Type.Array(Type.Object({ page: Type.Integer({ minimum: 1 }), text: Type.String() })),
+      failed: Type.Optional(Type.Boolean()),
+    }),
     Type.Null(),
     { emits: ['book'] },
   ),
@@ -87,6 +169,13 @@ export const LIBRARY = {
       isRead: Type.Boolean(),
       lastActiveAt: Millis,
     }),
+    Type.Null(),
+    { callers: ['ui'] },
+  ),
+
+  'progress.addActiveSeconds': command(
+    '1.8：给某一天累加有效阅读秒数（界面攒一阵再写）',
+    Type.Object({ day: Type.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }), seconds: Type.Integer({ minimum: 1 }) }),
     Type.Null(),
     { callers: ['ui'] },
   ),

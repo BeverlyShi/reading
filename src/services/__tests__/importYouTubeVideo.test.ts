@@ -8,9 +8,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/services/env', () => ({ isDesktop: () => true }));
 
-const dbExecute = vi.fn().mockResolvedValue(undefined);
-const dbSelect = vi.fn().mockResolvedValue([]);
-vi.mock('@/services/db', () => ({ getDb: async () => ({ execute: dbExecute, select: dbSelect }) }));
+// 库读写经契约（架构 v2 任务 B4）：getApi 换成录音桩
+vi.mock('@/services/api', async () => (await import('./libraryApiStub')).libraryApiModule());
 vi.mock('@/services/parsers', () => ({
   getParser: () => { throw new Error('YouTube 不该走解析器'); },
   hasParserFor: () => true,
@@ -23,20 +22,27 @@ vi.mock('@/services/youtubeMeta', () => ({
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: { getState: () => ({ root: null }) } }));
 
 import { DuplicateBookError, findBookBySourceUrl, importBook, importYouTubeVideo } from '../bookService';
+import { libraryApi } from './libraryApiStub';
 
 const CANON = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
 
-function insertCall() {
-  return dbExecute.mock.calls.find(c => String(c[0]).includes('INSERT INTO books'));
+/** 落新书那一次调用（books.create） */
+function created() {
+  return libraryApi.argsOf('books.create');
 }
 
-function contentCall() {
-  return dbExecute.mock.calls.find(c => String(c[0]).includes('INSERT INTO content_raw'));
+/** 库里已有的一份（books.list 的一行） */
+function libraryHas(over: { id: string; filePath: string; sourceUrl: string; format: string }) {
+  libraryApi.on('books.list', () => [{
+    title: '', author: '', language: '', createdAt: 1, tags: [], mediaPath: null, totalChars: null, firstOpenedAt: null,
+    aiSummary: null, topicId: null, topicSource: null, relPath: null, fileHash: null, hasCover: false, transcriptReady: false, version: 0,
+    ...over,
+  }]);
 }
 
 beforeEach(() => {
   vi.clearAllMocks();
-  dbSelect.mockResolvedValue([]);
+  libraryApi.reset();
   fetchMeta.mockResolvedValue({ title: '网上的标题', channel: '某频道', description: '网上的简介\n00:30 第二节' });
 });
 
@@ -48,10 +54,13 @@ describe('importBook 分流 YouTube', () => {
     });
     expect(book.mediaPath).toBeUndefined();
     expect(fetchMeta).toHaveBeenCalledWith('dQw4w9WgXcQ', { title: true, channel: true, description: true });
-    const params = insertCall()![1] as unknown[];
-    expect(params).toEqual([book.id, CANON, '网上的标题', '某频道', '', 'data:image/jpeg;base64,AAA', expect.any(Number), CANON, null]);
-    expect(String(insertCall()![0])).toContain("'transcript', NULL");
-    expect(contentCall()![1]).toEqual([book.id, '网上的简介\n00:30 第二节']);
+    expect(created()).toEqual({
+      book: {
+        id: book.id, filePath: CANON, title: '网上的标题', author: '某频道', format: 'transcript', coverData: 'data:image/jpeg;base64,AAA',
+        createdAt: expect.any(Number), sourceUrl: CANON, feedId: null,
+      },
+      rawText: '网上的简介\n00:30 第二节',
+    });
   });
 
   it('插件送来的：标题与简介照收（HTML 转纯文本），站点名「YouTube」不当频道，只补频道', async () => {
@@ -62,23 +71,19 @@ describe('importBook 分流 YouTube', () => {
     });
     expect(fetchMeta).toHaveBeenCalledWith('dQw4w9WgXcQ', { title: false, channel: true, description: false });
     expect(book).toMatchObject({ title: '插件标题', author: '某频道', sourceUrl: CANON });
-    expect(contentCall()![1]).toEqual([book.id, '第一段\n\n第二段']);
+    expect(created()?.rawText).toBe('第一段\n\n第二段');
   });
 
   it('库里已有同一视频（老链接带 &list=）：报重复，带上已有那本', async () => {
-    dbSelect.mockImplementation(async (sql: string) => (
-      sql.includes('FROM books ORDER BY created_at DESC') ? [{ id: 'old', file_path: 'x', source_url: `${CANON}&list=PL9`, format: 'article', title: '', author: '', language: '', created_at: 1 }] : []
-    ));
+    libraryHas({ id: 'old', filePath: 'x', sourceUrl: `${CANON}&list=PL9`, format: 'article' });
     const err = await importBook({ type: 'path', path: CANON }).catch(e => e);
     expect(err).toBeInstanceOf(DuplicateBookError);
     expect((err as DuplicateBookError).existingBookId).toBe('old');
-    expect(insertCall()).toBeUndefined();
+    expect(created()).toBeUndefined();
   });
 
   it('子串碰巧含视频 ID 的别的链接不算重复', async () => {
-    dbSelect.mockImplementation(async (sql: string) => (
-      sql.includes('FROM books ORDER BY created_at DESC') ? [{ id: 'other', file_path: 'https://example.com/dQw4w9WgXcQ', source_url: 'https://example.com/dQw4w9WgXcQ', format: 'article', title: '', author: '', language: '', created_at: 1 }] : []
-    ));
+    libraryHas({ id: 'other', filePath: 'https://example.com/dQw4w9WgXcQ', sourceUrl: 'https://example.com/dQw4w9WgXcQ', format: 'article' });
     await expect(importBook({ type: 'path', path: CANON })).resolves.toMatchObject({ format: 'transcript' });
   });
 });
@@ -88,22 +93,20 @@ describe('importYouTubeVideo（订阅收录）', () => {
     const book = await importYouTubeVideo({ videoId: 'dQw4w9WgXcQ', title: '条目标题', channel: '订阅源', description: '<p>简介</p>' }, 'feed-1');
     expect(fetchMeta).not.toHaveBeenCalled();
     expect(book).toMatchObject({ title: '条目标题', author: '订阅源', format: 'transcript' });
-    expect((insertCall()![1] as unknown[]).slice(-1)[0]).toBe('feed-1');
-    expect(contentCall()![1]).toEqual([book.id, '简介']);
+    expect(created()?.book.feedId).toBe('feed-1');
+    expect(created()?.rawText).toBe('简介');
   });
 
   it('没有标题也没联网：按视频 ID 兜底，没有简介不写 content_raw', async () => {
     const book = await importYouTubeVideo({ videoId: 'dQw4w9WgXcQ' });
     expect(book.title).toBe('YouTube dQw4w9WgXcQ');
-    expect(contentCall()).toBeUndefined();
+    expect(created()?.rawText).toBeUndefined();
   });
 });
 
 describe('findBookBySourceUrl 认 YouTube', () => {
   it('传进来的链接带参数：按视频 ID 找', async () => {
-    dbSelect.mockImplementation(async (sql: string) => (
-      sql.includes('FROM books ORDER BY created_at DESC') ? [{ id: 'y1', file_path: CANON, source_url: CANON, format: 'transcript', title: 't', author: '', language: '', created_at: 1 }] : []
-    ));
+    libraryHas({ id: 'y1', filePath: CANON, sourceUrl: CANON, format: 'transcript' });
     expect((await findBookBySourceUrl(`https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30s`))?.id).toBe('y1');
   });
 });

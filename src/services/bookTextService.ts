@@ -13,7 +13,7 @@
  * `book_texts_backfilled:<wiki 根>`，之后不再全量扫。中途关掉的下次接着补：已生成的直接跳过。
  */
 import { invoke } from '@/platform';
-import { getDb } from './db';
+import { getApi } from './api';
 import { markMigrationDone, readLegacyRow } from './api/legacySettingsRows';
 import { isDesktop } from './env';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -97,20 +97,12 @@ export interface BookTextBackfillPorts {
   pause: () => Promise<void>;
 }
 
-const CANDIDATES_SQL = `SELECT id, format, file_path, rel_path FROM books b
-  WHERE rel_path IS NOT NULL AND rel_path <> ''
-    AND (format = 'epub'
-      OR (format = 'pdf' AND EXISTS (SELECT 1 FROM book_pages p WHERE p.book_id = b.id AND p.page > 0))
-      OR (format = 'transcript' AND EXISTS (SELECT 1 FROM transcript_segments s WHERE s.book_id = b.id)))
-  ORDER BY created_at DESC`;
-
 export const productionBookTextBackfillPorts: BookTextBackfillPorts = {
   isDone: async root => (await readLegacyRow(`${DONE_KEY_PREFIX}${root}`)) !== null,
   markDone: root => markMigrationDone(`${DONE_KEY_PREFIX}${root}`),
   listCandidates: async () => {
-    const db = await getDb();
-    const rows = await db.select<Array<{ id: string; format: string; file_path: string; rel_path: string | null }>>(CANDIDATES_SQL);
-    return rows.map(row => ({ id: row.id, format: row.format as Book['format'], filePath: row.file_path, relPath: row.rel_path }));
+    const rows = await getApi().call('books.pendingText', { kind: 'bookText' });
+    return rows.map(row => ({ id: row.id, format: row.format as Book['format'], filePath: row.filePath, relPath: row.relPath }));
   },
   listExisting: async root => (await invoke<string[]>('book_text_list', { root })) ?? [],
   refresh: book => refreshBookText(book),

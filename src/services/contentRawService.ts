@@ -1,25 +1,21 @@
-import { bookPagesStatements, listBookPages, type BookPage, type BookPageInput } from '@reading/core/bookPages';
-import { executeBatchAtomic, getDb } from './db';
+import type { BookPageInput } from '@reading/core/bookPages';
+import { getApi } from './api';
 import { isDesktop } from './env';
 
+/** 库里原样存的正文（文章 HTML / 纯文本、音视频的简介）；没有返回空串 */
 export async function getContentRawText(bookId: string): Promise<string> {
   if (!isDesktop()) return '';
-  const db = await getDb();
-  const rows = await db.select<{ raw_text: string }[]>(
-    'SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1',
-    [bookId],
-  );
-  return rows[0]?.raw_text ?? '';
+  return (await getApi().call('books.storedText', { id: bookId })) ?? '';
 }
 
-/** PDF 的逐页文字，按页码升序；没存过返回空数组。查法与无头侧 listBookPagesFromDb 同一份（core 的 bookPages） */
-export async function getBookPages(bookId: string): Promise<BookPage[]> {
-  if (!isDesktop()) return [];
-  return listBookPages(await getDb(), bookId);
-}
-
-/** 整本重写一本书的逐页文字（先删旧行再插，同一批原子提交） */
+/** 整本重写一本书的逐页文字（服务里先删旧行再插，同一个事务） */
 export async function saveBookPages(bookId: string, pages: readonly BookPageInput[]): Promise<void> {
   if (!isDesktop()) return;
-  await executeBatchAtomic(bookPagesStatements(bookId, pages));
+  await getApi().call('books.savePages', { id: bookId, pages: pages.map(p => ({ page: p.page, text: p.text })) });
+}
+
+/** 补抽失败：整本换成失败哨兵，以后启动不再补抽 */
+export async function markBookPagesFailed(bookId: string): Promise<void> {
+  if (!isDesktop()) return;
+  await getApi().call('books.savePages', { id: bookId, pages: [], failed: true });
 }

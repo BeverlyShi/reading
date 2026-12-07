@@ -19,12 +19,8 @@ vi.mock('../src/services/env', () => ({
   isDesktop: () => true,
 }));
 
-// DB mock
-const dbExecute = vi.fn().mockResolvedValue(undefined);
-const dbSelect = vi.fn().mockResolvedValue([]); // 默认无重复
-vi.mock('../src/services/db', () => ({
-  getDb: async () => ({ execute: dbExecute, select: dbSelect }),
-}));
+// 库读写经契约（架构 v2 任务 B4）：getApi 换成录音桩，断言「调了哪个操作、带了什么」
+vi.mock('../src/services/api', async () => (await import('../src/services/__tests__/libraryApiStub')).libraryApiModule());
 
 // fileService.getFileName mock（避免依赖 Node 路径模块）
 vi.mock('../src/services/fileService', () => ({
@@ -44,6 +40,7 @@ vi.mock('../src/services/parsers', () => ({
 // ── 导入被测模块 ──────────────────────────────────────────────────────────────
 import { importBook } from '../src/services/bookService';
 import type { ParseSource } from '../src/services/parsers/base';
+import { libraryApi } from '../src/services/__tests__/libraryApiStub';
 
 // ── 辅助 ─────────────────────────────────────────────────────────────────────
 
@@ -56,27 +53,21 @@ async function flushAsync(): Promise<void> {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 }
 
-/** 断言 db.execute 被调用过含特定 SQL 片段的语句 */
-function executedSql(fragment: string) {
-  return dbExecute.mock.calls.some(([sql]: [string]) =>
-    typeof sql === 'string' && sql.includes(fragment),
-  );
+/** 落了新书（books.create） */
+const created = () => libraryApi.called('books.create');
+const createdBook = () => libraryApi.argsOf('books.create')?.book;
+/** 存了正文：随新书一起（books.create.rawText）或之后（books.setContent） */
+function rawTextWritten(): string | undefined {
+  return libraryApi.argsOf('books.create')?.rawText ?? libraryApi.argsOf('books.setContent')?.rawText;
 }
-
-/** 获取匹配 SQL 片段的第一次调用参数 */
-function getExecuteArgs(fragment: string): unknown[] | undefined {
-  const call = dbExecute.mock.calls.find(([sql]: [string]) =>
-    typeof sql === 'string' && sql.includes(fragment),
-  );
-  return call?.[1] as unknown[] | undefined;
-}
+const totalCharsWritten = () => libraryApi.called('books.patch', a => a.patch.totalChars !== undefined);
 
 // ── 测试 ──────────────────────────────────────────────────────────────────────
 
 describe('AC5 — EPUB 导入：原有行为不变，不写 content_raw', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    dbSelect.mockResolvedValue([]); // 无重复
+    libraryApi.reset(); // 无重复
 
     mockQuickParse.mockResolvedValue({
       title: 'EPUB 书名',
@@ -90,18 +81,18 @@ describe('AC5 — EPUB 导入：原有行为不变，不写 content_raw', () => 
     mockDeepParse.mockResolvedValue({ totalChars: 50000 });
   });
 
-  it('quickParse 后立即写 INSERT INTO books', async () => {
+  it('quickParse 后立即写 books.create', async () => {
     await importBook(pathSource('/books/novel.epub'));
 
-    expect(executedSql('INSERT INTO books')).toBe(true);
+    expect(created()).toBe(true);
   });
 
-  it('deepParse 后写 UPDATE total_chars，不写 content_raw', async () => {
+  it('deepParse 后写 记 total_chars，不写 content_raw', async () => {
     await importBook(pathSource('/books/novel.epub'));
     await flushAsync();
 
-    expect(executedSql('UPDATE books SET total_chars')).toBe(true);
-    expect(executedSql('INSERT INTO content_raw')).toBe(false);
+    expect(totalCharsWritten()).toBe(true);
+    expect(rawTextWritten()).toBeUndefined();
   });
 
   it('返回的 Book 对象 format=epub', async () => {
@@ -117,7 +108,7 @@ describe('AC4 / AC2 — Article 导入：source_url 正确，content_raw 立即�
 
   beforeEach(() => {
     vi.clearAllMocks();
-    dbSelect.mockResolvedValue([]);
+    libraryApi.reset();
 
     mockQuickParse.mockResolvedValue({
       title: '深度阅读指南',
@@ -131,37 +122,33 @@ describe('AC4 / AC2 — Article 导入：source_url 正确，content_raw 立即�
     mockDeepParse.mockResolvedValue({ totalChars: 0 }); // article deepParse 是空实现
   });
 
-  it('AC4 — INSERT INTO books 中 source_url = 原始 URL', async () => {
+  it('AC4 — books.create 中 source_url = 原始 URL', async () => {
     await importBook(pathSource(URL));
 
-    const args = getExecuteArgs('INSERT INTO books');
-    expect(args).toBeDefined();
-    // source_url 是倒数第二个参数（最后一个是收件箱来源 feed_id，普通导入为 null）
-    const sourceUrl = args?.[args.length - 2];
-    expect(sourceUrl).toBe(URL);
-    expect(args?.[args.length - 1]).toBeNull();
+    const book = createdBook();
+    expect(book).toBeDefined();
+    // 收件箱来源 feed_id 普通导入为 null
+    expect(book?.sourceUrl).toBe(URL);
+    expect(book?.feedId).toBeNull();
   });
 
-  it('AC4 — INSERT INTO books 中 file_path = 原始 URL（作为唯一键）', async () => {
+  it('AC4 — books.create 中 file_path = 原始 URL（作为唯一键）', async () => {
     await importBook(pathSource(URL));
 
-    const args = getExecuteArgs('INSERT INTO books');
-    // file_path 是第二个参数（index 1）
-    expect(args?.[1]).toBe(URL);
+    expect(createdBook()?.filePath).toBe(URL);
   });
 
   it('AC2 — quickParse 完成后立即写 content_raw（不等 deepParse）', async () => {
     // importBook 返回时，content_raw 应已写入（同步路径）
     await importBook(pathSource(URL));
 
-    expect(executedSql('INSERT INTO content_raw')).toBe(true);
+    expect(rawTextWritten()).toBeDefined();
   });
 
   it('AC2 — content_raw 存储 quickParse 提取的 rawText', async () => {
     await importBook(pathSource(URL));
 
-    const args = getExecuteArgs('INSERT INTO content_raw');
-    expect(args?.[1]).toBe('深度阅读的核心原则是主动理解和内化知识，而非被动浏览。');
+    expect(rawTextWritten()).toBe('深度阅读的核心原则是主动理解和内化知识，而非被动浏览。');
   });
 
   it('返回的 Book 对象 format=article', async () => {
@@ -174,7 +161,7 @@ describe('AC4 / AC2 — Article 导入：source_url 正确，content_raw 立即�
 describe('AC1 — PDF 正常导入：deepParse 后写 content_raw', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    dbSelect.mockResolvedValue([]);
+    libraryApi.reset();
 
     mockQuickParse.mockResolvedValue({
       title: 'PDF 测试书',
@@ -191,34 +178,33 @@ describe('AC1 — PDF 正常导入：deepParse 后写 content_raw', () => {
     });
   });
 
-  it('quickParse 完成后立即写 INSERT INTO books（卡片立即出现）', async () => {
+  it('quickParse 完成后立即写 books.create（卡片立即出现）', async () => {
     await importBook(pathSource('/docs/book.pdf'));
 
-    expect(executedSql('INSERT INTO books')).toBe(true);
+    expect(created()).toBe(true);
     // 此时 content_raw 尚未写入（deepParse 是异步后台）
-    expect(executedSql('INSERT INTO content_raw')).toBe(false);
+    expect(rawTextWritten()).toBeUndefined();
   });
 
   it('deepParse 完成后写 content_raw', async () => {
     await importBook(pathSource('/docs/book.pdf'));
     await flushAsync();
 
-    expect(executedSql('INSERT INTO content_raw')).toBe(true);
+    expect(rawTextWritten()).toBeDefined();
   });
 
-  it('deepParse 完成后写 UPDATE total_chars', async () => {
+  it('deepParse 完成后写 记 total_chars', async () => {
     await importBook(pathSource('/docs/book.pdf'));
     await flushAsync();
 
-    expect(executedSql('UPDATE books SET total_chars')).toBe(true);
+    expect(totalCharsWritten()).toBe(true);
   });
 
   it('content_raw 存储 deepParse 提取的 rawText', async () => {
     await importBook(pathSource('/docs/book.pdf'));
     await flushAsync();
 
-    const args = getExecuteArgs('INSERT INTO content_raw');
-    expect(args?.[1]).toContain('第一章正文内容');
+    expect(rawTextWritten()).toContain('第一章正文内容');
   });
 
   it('onStatsReady 在 deepParse 完成后被调用', async () => {
@@ -232,16 +218,14 @@ describe('AC1 — PDF 正常导入：deepParse 后写 content_raw', () => {
   it('PDF 的 source_url 为 null（非网页来源）', async () => {
     await importBook(pathSource('/docs/book.pdf'));
 
-    const args = getExecuteArgs('INSERT INTO books');
-    const sourceUrl = args?.[args.length - 1];
-    expect(sourceUrl).toBeNull();
+    expect(createdBook()?.sourceUrl).toBeNull();
   });
 });
 
 describe('AC3 — 扫描版 PDF：onDeepParseError 触发，不写 content_raw', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    dbSelect.mockResolvedValue([]);
+    libraryApi.reset();
 
     mockQuickParse.mockResolvedValue({
       // BEV-189：≥4 字的有意义书名走分支 A（SCANNED_PDF + 书名兜底 AI）
@@ -287,37 +271,38 @@ describe('AC3 — 扫描版 PDF：onDeepParseError 触发，不写 content_raw',
     await importBook(pathSource('/docs/scanned.pdf'));
     await flushAsync();
 
-    expect(executedSql('INSERT INTO content_raw')).toBe(false);
+    expect(rawTextWritten()).toBeUndefined();
   });
 
   it('AC3 — 不更新 total_chars（scanError 提前返回）', async () => {
     await importBook(pathSource('/docs/scanned.pdf'));
     await flushAsync();
 
-    expect(executedSql('UPDATE books SET total_chars')).toBe(false);
+    expect(totalCharsWritten()).toBe(false);
   });
 
   it('AC3 — 书籍 INSERT 仍然执行（卡片出现，不崩溃）', async () => {
     // quickParse 正常完成，书籍应该出现在书架
     await importBook(pathSource('/docs/scanned.pdf'));
 
-    expect(executedSql('INSERT INTO books')).toBe(true);
+    expect(created()).toBe(true);
   });
 });
 
 describe('重复导入检测（所有格式通用）', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    libraryApi.reset();
   });
 
   it('同路径第二次导入抛出 DUPLICATE 错误', async () => {
-    dbSelect.mockResolvedValue([{ id: 'existing-id' }]); // 已存在
+    libraryApi.on('books.findDuplicate', () => 'existing-id'); // 已存在
 
     await expect(importBook(pathSource('/books/dup.epub'))).rejects.toThrow('DUPLICATE');
   });
 
   it('DUPLICATE 时不调用 quickParse', async () => {
-    dbSelect.mockResolvedValue([{ id: 'existing-id' }]);
+    libraryApi.on('books.findDuplicate', () => 'existing-id');
     mockQuickParse.mockResolvedValue({} as any);
 
     await importBook(pathSource('/books/dup.epub')).catch(() => {});

@@ -19,6 +19,11 @@ export const TOPICS = {
     Type.Record(Type.String(), Nullable(Rel)),
   ),
   'topics.intro': query('wiki 根「主题介绍.md」全文；没有返回 null', Type.Object({}), Nullable(Type.String())),
+  'topics.legacyGroups': query(
+    '1.8：旧分组表（topics）的全部行，新建的在前。只给老数据迁移、旧分组名回显用；主题的身份是主题文件（topics.list）',
+    Type.Object({}),
+    Type.Array(Type.Object({ id: Id, name: Type.String(), summary: Nullable(Type.String()), source: Type.Union([Type.Literal('user'), Type.Literal('ai')]) })),
+  ),
   'topics.summaries': query('总结与它所属的研究主题', Type.Object({}), Opaque<McpTopicSummary[]>('McpTopicSummary[]')),
 
   'topics.create': command(

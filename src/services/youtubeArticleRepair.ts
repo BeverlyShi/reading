@@ -10,7 +10,7 @@
  * 全部改完才写完成标记；中途失败的那条下次启动再来（已改过的不再是 article，不会被重复处理）。
  * 跑完调用方重读书库。不是 SQL 迁移：要解析网址、转 HTML，SQL 做不了。
  */
-import { getDb } from './db';
+import { getApi } from './api';
 import { markMigrationDone, readLegacyRow } from './api/legacySettingsRows';
 import { isDesktop } from './env';
 import { htmlToPlainText } from './podcast/util';
@@ -20,18 +20,27 @@ import { useWikiStore } from '@/stores/wikiStore';
 
 export const YOUTUBE_ARTICLE_REPAIR_KEY = 'youtube_article_to_transcript_done';
 
-interface Row {
+/** 修复要看的那几样（契约 BookMeta 的子集） */
+export interface RepairBook {
   id: string;
-  file_path: string;
+  format: string;
+  filePath: string;
   title: string;
-  source_url: string | null;
-  created_at: number;
-  rel_path: string | null;
+  sourceUrl: string | null;
+  createdAt: number;
+  relPath: string | null;
 }
 
 export interface YouTubeArticleRepairPorts {
-  select: <T>(sql: string, params?: unknown[]) => Promise<T>;
-  execute: (sql: string, params?: unknown[]) => Promise<unknown>;
+  /** 全部资料（books.list） */
+  listBooks: () => Promise<RepairBook[]>;
+  /** 库里原样存的正文（books.storedText）；没有为 null */
+  readStoredText: (bookId: string) => Promise<string | null>;
+  writeStoredText: (bookId: string, rawText: string) => Promise<void>;
+  /** 改成音视频资料（books.patch：format、来源、file_path） */
+  markTranscript: (bookId: string, patch: { sourceUrl: string; filePath: string }) => Promise<void>;
+  /** 文章阅读器记的 `para:N` 位置清掉（音视频的进度是播放时间，另存） */
+  clearParagraphProgress: (bookId: string) => Promise<void>;
   /** 完成标记：读到非空 = 做过了 */
   isDone: () => Promise<boolean>;
   markDone: () => Promise<void>;
@@ -44,30 +53,27 @@ export interface YouTubeArticleRepairPorts {
 /** 改一轮，返回改过的书 id。已有完成标记直接返回空 */
 export async function repairYouTubeArticles(ports: YouTubeArticleRepairPorts): Promise<string[]> {
   if (await ports.isDone()) return [];
-  const rows = await ports.select<Row[]>(
-    `SELECT id, file_path, title, source_url, created_at, rel_path FROM books
-     WHERE format = 'article' AND (instr(source_url, 'youtu') > 0 OR instr(file_path, 'youtu') > 0)`,
-  );
+  const books = await ports.listBooks();
+  const rows = books.filter(b => b.format === 'article' && `${b.sourceUrl ?? ''}${b.filePath}`.includes('youtu'));
   const changed: string[] = [];
   for (const row of rows) {
-    const videoId = getYouTubeVideoId(row.source_url) ?? getYouTubeVideoId(row.file_path);
+    const videoId = getYouTubeVideoId(row.sourceUrl) ?? getYouTubeVideoId(row.filePath);
     if (!videoId) continue;
     const url = canonicalYouTubeUrl(videoId);
-    const taken = await ports.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_path = ? AND id <> ? LIMIT 1', [url, row.id]);
-    const filePath = taken.length > 0 ? row.file_path : url;
+    // file_path 有 UNIQUE：规范链接已被别的书占着就保留原值
+    const taken = books.some(b => b.id !== row.id && b.filePath === url);
+    const filePath = taken ? row.filePath : url;
 
-    const raw = await ports.select<Array<{ raw_text: string | null }>>('SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1', [row.id]);
-    if (raw.length > 0) {
-      await ports.execute('UPDATE content_raw SET raw_text = ? WHERE book_id = ?', [htmlToPlainText(raw[0].raw_text ?? ''), row.id]);
-    }
-    await ports.execute("UPDATE books SET format = 'transcript', source_url = ?, file_path = ? WHERE id = ?", [url, filePath, row.id]);
-    await ports.execute("UPDATE reading_progress SET cfi_position = NULL WHERE book_id = ? AND cfi_position LIKE 'para:%'", [row.id]);
+    const raw = await ports.readStoredText(row.id);
+    if (raw !== null) await ports.writeStoredText(row.id, htmlToPlainText(raw));
+    await ports.markTranscript(row.id, { sourceUrl: url, filePath });
+    await ports.clearParagraphProgress(row.id);
 
     const root = ports.folderRoot();
-    if (root && row.rel_path) {
+    if (root && row.relPath) {
       await ports.rewriteSnapshot(
-        { id: row.id, title: row.title, format: 'transcript', filePath, createdAt: row.created_at, sourceUrl: url },
-        row.rel_path,
+        { id: row.id, title: row.title, format: 'transcript', filePath, createdAt: row.createdAt, sourceUrl: url },
+        row.relPath,
       ).catch(err => console.warn('[youtubeArticleRepair] snapshot rewrite failed, skipped:', row.id, err));
     }
     changed.push(row.id);
@@ -77,14 +83,22 @@ export async function repairYouTubeArticles(ports: YouTubeArticleRepairPorts): P
 }
 
 async function productionPorts(): Promise<YouTubeArticleRepairPorts> {
-  const db = await getDb();
+  const api = getApi();
   const [{ folderLayoutRoot }, { rewriteTranscriptSnapshot }] = await Promise.all([
     import('./sources/bookFolders'),
     import('./sources/sourceFiles'),
   ]);
   return {
-    select: (sql, params) => db.select(sql, params),
-    execute: (sql, params) => db.execute(sql, params),
+    listBooks: () => api.call('books.list', {}),
+    readStoredText: id => api.call('books.storedText', { id }),
+    writeStoredText: async (id, rawText) => { await api.call('books.setContent', { id, rawText }); },
+    markTranscript: async (id, { sourceUrl, filePath }) => {
+      await api.call('books.patch', { id, patch: { format: 'transcript', sourceUrl, filePath } });
+    },
+    clearParagraphProgress: async id => {
+      const progress = await api.call('progress.get', { bookId: id });
+      if (progress?.position?.startsWith('para:')) await api.call('progress.save', { ...progress, position: null });
+    },
     isDone: async () => !!(await readLegacyRow(YOUTUBE_ARTICLE_REPAIR_KEY)),
     markDone: () => markMigrationDone(YOUTUBE_ARTICLE_REPAIR_KEY),
     folderRoot: folderLayoutRoot,

@@ -2,7 +2,9 @@
  * 书库领域：契约 books.* 的元数据读写与 progress.*（任务 16b）。服务进程用；没有服务进程时（测试、浏览器预览）
  * 界面的进程内适配器也跑这一份，口径一致。
  *
- * 已实现：books.list / get / findBySourceUrl / cover / toc / patch，progress.get / list / save。
+ * 已实现：books.list / get / findBySourceUrl / cover / toc / patch，progress.get / list / save；
+ * 1.8（架构 v2 任务 B4）加导入侧的 books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText、
+ * progress.addActiveSeconds、topics.legacyGroups（旧分组表）。
  * 还没实现（回 unavailable）：books.delete / moveToTopic 要连 wiki 文件一起动，随主题与文件写入（任务 14）搬；
  * rawText / chapters / pages / transcript / indexStatus / imagePreview / savePages 随导入类工具（任务 15）搬。
  *
@@ -39,6 +41,33 @@ interface BookRow {
   topic_id: string | null;
   topic_source: string | null;
   has_cover: number | null;
+}
+
+/** books.create 的一行（契约 NewBook） */
+export interface NewBookInput {
+  id?: string;
+  filePath: string;
+  title: string;
+  author?: string;
+  language?: string;
+  format: BookMeta['format'];
+  coverData?: string | null;
+  mediaPath?: string | null;
+  toc?: unknown[];
+  sourceUrl?: string | null;
+  sourceHash?: string | null;
+  feedId?: string | null;
+  createdAt?: number;
+}
+
+interface TranscriptRowOut {
+  idx: number;
+  startMs: number;
+  endMs: number;
+  text: string;
+  cleanText: string | null;
+  paragraph: number | null;
+  speakerId: number | null;
 }
 
 interface ProgressRow {
@@ -158,6 +187,12 @@ export function libraryRepo(db: SqlExecutor) {
       tags?: string[];
       aiSummary?: string | null;
       firstOpenedAt?: number | null;
+      sourceUrl?: string | null;
+      totalChars?: number | null;
+      relPath?: string | null;
+      fileHash?: string | null;
+      filePath?: string;
+      format?: BookMeta['format'];
     }): Promise<BookMeta | null> {
       const sets: string[] = [];
       const params: unknown[] = [];
@@ -170,12 +205,98 @@ export function libraryRepo(db: SqlExecutor) {
         if (patch.firstOpenedAt === null) sets.push('first_opened_at = NULL');
         else { sets.push('first_opened_at = COALESCE(first_opened_at, ?)'); params.push(patch.firstOpenedAt); }
       }
+      if (patch.sourceUrl !== undefined) { sets.push('source_url = ?'); params.push(patch.sourceUrl); }
+      if (patch.totalChars !== undefined) { sets.push('total_chars = ?'); params.push(patch.totalChars); }
+      if (patch.relPath !== undefined) { sets.push('rel_path = ?'); params.push(patch.relPath); }
+      if (patch.fileHash !== undefined) { sets.push('file_hash = ?'); params.push(patch.fileHash); }
+      if (patch.filePath !== undefined) { sets.push('file_path = ?'); params.push(patch.filePath); }
+      if (patch.format !== undefined) { sets.push('format = ?'); params.push(patch.format); }
       if (sets.length > 0) {
         const r = await db.execute(`UPDATE books SET ${sets.join(', ')} WHERE id = ?`, [...params, id]);
         if (r?.rowsAffected === 0) return null;
         versions.set(id, (versions.get(id) ?? 0) + 1);
       }
       return this.get(id);
+    },
+
+    /** 导入落一行（1.8 books.create）；给了 rawText 一并存正文 */
+    async create(book: NewBookInput, rawText?: string): Promise<BookMeta> {
+      const id = book.id ?? globalThis.crypto.randomUUID();
+      await db.execute(
+        `INSERT INTO books
+           (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, source_hash, feed_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id, book.filePath, book.title, book.author ?? '', book.language ?? '', book.coverData ?? null, book.format,
+          book.mediaPath ?? null, JSON.stringify(book.toc ?? []), book.createdAt ?? Date.now(), book.sourceUrl ?? null,
+          book.sourceHash ?? null, book.feedId ?? null,
+        ],
+      );
+      if (rawText) await this.setContent(id, rawText);
+      const meta = await this.get(id);
+      if (!meta) throw new Error(`books.create: 写入后读不到 ${id}`);
+      return meta;
+    },
+    /** content_raw 以 book_id 为主键，整份替换 */
+    async setContent(id: string, rawText: string): Promise<void> {
+      await db.execute(
+        `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
+         ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
+        [id, rawText],
+      );
+    },
+    async storedText(id: string): Promise<string | null> {
+      const rows = await db.select<Array<{ raw_text: string | null }>>('SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1', [id]);
+      return rows[0]?.raw_text ?? null;
+    },
+    async transcriptRows(id: string): Promise<TranscriptRowOut[]> {
+      const rows = await db.select<Array<{
+        idx: number; start_ms: number; end_ms: number; text: string; clean_text: string | null; paragraph: number | null; speaker_id: number | null;
+      }>>(
+        'SELECT idx, start_ms, end_ms, text, clean_text, paragraph, speaker_id FROM transcript_segments WHERE book_id = ? ORDER BY idx ASC',
+        [id],
+      );
+      return rows.map(r => ({
+        idx: r.idx,
+        startMs: r.start_ms,
+        endMs: r.end_ms,
+        text: r.text,
+        cleanText: r.clean_text ?? null,
+        paragraph: r.paragraph ?? null,
+        speakerId: r.speaker_id ?? null,
+      }));
+    },
+    /** 导入查重：任一条件命中就算，返回已有那份的 id */
+    async findDuplicate(q: { filePaths?: string[]; sourceUrls?: string[]; hashes?: string[] }): Promise<string | null> {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      const inList = (column: string, values: string[] | undefined) => {
+        const list = [...new Set((values ?? []).filter(Boolean))];
+        if (list.length === 0) return;
+        where.push(`${column} IN (${list.map(() => '?').join(', ')})`);
+        params.push(...list);
+      };
+      inList('file_path', q.filePaths);
+      inList('source_url', q.sourceUrls);
+      inList('file_hash', q.hashes);
+      inList('source_hash', q.hashes);
+      if (where.length === 0) return null;
+      const rows = await db.select<Array<{ id: string }>>(`SELECT id FROM books WHERE ${where.join(' OR ')} LIMIT 1`, params);
+      return rows[0]?.id ?? null;
+    },
+    async pendingText(kind: 'pdfPages' | 'bookText'): Promise<Array<{ id: string; format: BookMeta['format']; filePath: string; relPath: string | null }>> {
+      const sql = kind === 'pdfPages'
+        ? `SELECT id, format, file_path, rel_path FROM books b
+           WHERE format = 'pdf' AND NOT EXISTS (SELECT 1 FROM book_pages p WHERE p.book_id = b.id)
+           ORDER BY created_at DESC`
+        : `SELECT id, format, file_path, rel_path FROM books b
+           WHERE rel_path IS NOT NULL AND rel_path <> ''
+             AND (format = 'epub'
+               OR (format = 'pdf' AND EXISTS (SELECT 1 FROM book_pages p WHERE p.book_id = b.id AND p.page > 0))
+               OR (format = 'transcript' AND EXISTS (SELECT 1 FROM transcript_segments s WHERE s.book_id = b.id)))
+           ORDER BY created_at DESC`;
+      const rows = await db.select<Array<{ id: string; format: string; file_path: string; rel_path: string | null }>>(sql);
+      return rows.map(r => ({ id: r.id, format: r.format as BookMeta['format'], filePath: r.file_path, relPath: r.rel_path || null }));
     },
 
     async progressOf(bookId: string): Promise<ReadingProgress | null> {
@@ -254,6 +375,24 @@ export function createLibraryHandlers(db: SqlExecutor, bus: ChangeBus): PartialH
       bus.publish(ctx.origin, ctx.requestId, [{ entity: 'book', op: 'upsert', key: id, data: meta }]);
       return meta;
     },
+    'books.storedText': async ({ id }) => repo.storedText(id),
+    'books.transcriptRows': async ({ id }) => repo.transcriptRows(id),
+    'books.findDuplicate': async q => repo.findDuplicate(q),
+    'books.pendingText': async ({ kind }) => repo.pendingText(kind),
+    'books.create': async ({ book, rawText }, ctx) => {
+      const meta = await repo.create(book, rawText);
+      bus.publish(ctx.origin, ctx.requestId, [{ entity: 'book', op: 'upsert', key: meta.id, data: meta }]);
+      return meta;
+    },
+    'books.setContent': async ({ id, rawText, title }, ctx) => {
+      if (!(await repo.get(id))) throw new ApiError('not_found', `没有这份资料：${id}`);
+      await repo.setContent(id, rawText);
+      if (title !== undefined) {
+        const meta = await repo.patch(id, { title });
+        if (meta) bus.publish(ctx.origin, ctx.requestId, [{ entity: 'book', op: 'upsert', key: id, data: meta }]);
+      }
+      return null;
+    },
     'progress.get': async ({ bookId }) => repo.progressOf(bookId),
     'progress.list': async () => repo.progressList(),
     'progress.save': async (p, ctx) => {
@@ -272,6 +411,25 @@ export function createLibraryHandlers(db: SqlExecutor, bus: ChangeBus): PartialH
         [bookId, chapterHref, readSeconds, isRead ? 1 : 0, lastActiveAt],
       );
       return null;
+    },
+    // 每天的有效阅读秒数（1.8，原界面 readingStatsService.flushNow）：累加，不发变更
+    'progress.addActiveSeconds': async ({ day, seconds }) => {
+      await db.execute(
+        `INSERT INTO daily_reading_stats(day, active_seconds, updated_at)
+         VALUES(?, ?, ?)
+         ON CONFLICT(day) DO UPDATE SET
+           active_seconds = active_seconds + excluded.active_seconds,
+           updated_at     = excluded.updated_at`,
+        [day, seconds, Date.now()],
+      );
+      return null;
+    },
+    // 旧分组表（1.8，原界面 bookService.getAllTopics）：新建的在前
+    'topics.legacyGroups': async () => {
+      const rows = await db.select<Array<{ id: string; name: string; summary: string | null; source: string | null }>>(
+        'SELECT id, name, summary, source FROM topics ORDER BY created_at DESC',
+      );
+      return rows.map(r => ({ id: r.id, name: r.name, summary: r.summary ?? null, source: r.source === 'user' ? ('user' as const) : ('ai' as const) }));
     },
   };
 }
