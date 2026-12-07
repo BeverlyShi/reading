@@ -196,15 +196,21 @@ export function receiveWikiPaths(root: string, raw: readonly string[], resync: b
     .catch(e => console.warn('[wikiWatcher] failed to handle changes:', e));
 }
 
-/** App 级挂一次：订阅服务推来的 wikiFs 变更 */
+/**
+ * App 级挂一次：订阅服务推来的 wikiFs 变更；wiki 根被别处改了（助手 / 外部客户端调 system.setWikiRoot）时，
+ * 界面的根跟着换（重读设置、重列树；索引由 useWikiIndexLoader 跟着拉新根的快照）。
+ */
 export function useWikiWatcher(): void {
   useEffect(() => {
     if (!isTauri()) return;
     return getApi().onChange(msg => {
       if (msg.type !== 'changes') return;
       for (const change of msg.changes) {
-        if (change.entity !== 'wikiFs') continue;
-        receiveWikiPaths(change.key, change.paths, change.resync);
+        if (change.entity === 'wikiFs') receiveWikiPaths(change.key, change.paths, change.resync);
+        else if (change.entity === 'setting' && change.key === 'wiki_root') {
+          const next = change.op === 'upsert' && typeof change.value === 'string' && change.value ? change.value : null;
+          if (next !== useWikiStore.getState().root) void useWikiStore.getState().loadRoot();
+        }
       }
     });
   }, []);
