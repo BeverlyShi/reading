@@ -1,7 +1,7 @@
 /**
  * node/http.ts — 无头侧的 embedding / rerank 调用（直连硅基流动）。
  *
- * 刻意**不复用前端 embeddingService / rerankService**：那两个走 Tauri 的 appFetch
+ * 刻意**不复用前端 embeddingService / rerankService**：那两个走界面平台层的 fetch
  * 与前端 apiKeyStore，Node 里都不存在。模型名、请求体、重试口径与它们逐条对齐，
  * 唯一的差别是 Key 来源——这边直接读系统钥匙串。
  *

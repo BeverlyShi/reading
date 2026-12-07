@@ -16,7 +16,7 @@ const h = vi.hoisted(() => ({
 }));
 
 vi.mock('@/platform', () => ({ invoke: h.invoke }));
-vi.mock('@/services/env', () => ({ isTauri: () => true }));
+vi.mock('@/services/env', () => ({ isDesktop: () => true }));
 vi.mock('@/services/db', () => ({ getDb: async () => ({ execute: h.execute, select: h.select }) }));
 vi.mock('@/services/parsers', () => ({
   hasParserFor: (path: string) => !/\.(jpg|docx)$/i.test(path),

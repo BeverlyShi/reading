@@ -52,7 +52,7 @@
     "openSource": "Open original in browser"
   },
   "pdf": {
-    "tauriOnly": "Only available in the desktop app",
+    "desktopOnly": "Only available in the desktop app",
     "loading": "Loading PDF…",
     "pageN": "Page {{page}}",
     "thumbnails": "Page thumbnails",

@@ -25,7 +25,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
-import { convertFileSrc, pathForFile } from '@/platform';
+import { localFileUrl, pathForFile } from '@/platform';
 import { imageThumb } from '@/services/sources/fileAccess';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import {
@@ -212,7 +212,7 @@ function ImageThumb({ path, cacheKey }: { path: string; cacheKey: string }) {
     if (!el) return;
     let alive = true;
     const load = () => { void imageThumb(path).then(thumb => { if (!thumb) return;
-      const url = convertFileSrc(thumb);
+      const url = localFileUrl(thumb);
       thumbCache.set(cacheKey, url);
       if (alive) setSrc(url); }); };
     if (typeof IntersectionObserver === 'undefined') {

@@ -54,7 +54,7 @@ export function TopicMapDrawer({ open, onClose, onExpand, graph, children }: {
         data-map-drawer=""
         className="inset-y-3 right-3 w-[360px] max-w-[calc(100%-24px)] overflow-hidden rounded-xl border shadow-xl sm:max-w-none"
       >
-        <DrawerHeader data-tauri-drag-region="deep" className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
+        <DrawerHeader data-drag-region="deep" className="flex h-11 flex-row items-center gap-1 p-0 pr-2 pl-4 md:gap-1">
           <DrawerTitle className="flex-1 text-ui">{t('drawer.title')}</DrawerTitle>
           <button type="button" aria-label={t('drawer.expand')} title={t('drawer.expand')} onClick={onExpand} className={ICON_BTN}>
             <Maximize2 className="size-3" />

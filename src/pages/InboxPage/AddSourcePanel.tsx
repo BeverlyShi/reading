@@ -23,7 +23,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { loadLocalizedFeedDirectory } from '@/services/feed/directory';
 import { buildDiscoverRows, type DiscoverRow } from '@/services/feed/discoverTable';
 import { formatAgo } from '@/services/feed/formatTime';
@@ -565,7 +565,7 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
 
   // OPML 导入：读文件 → 拍平成源清单 → 逐条登记（重复的跳过）→ 拉一轮
   const importFromFile = async () => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     try {
       const { openDialog: openFile } = await import('@/platform');
       const picked = await openFile({ multiple: false, filters: [{ name: 'OPML', extensions: ['opml', 'xml'] }] });
@@ -582,7 +582,7 @@ export function AddSourcePanel({ open, onOpenChange, onFocusFeed, onImportUrl }:
   };
 
   const exportToFile = async () => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     try {
       const { saveDialog: save } = await import('@/platform');
       // i18n-exception: 导出文件的默认文件名（与 OPML 里的标题一致）

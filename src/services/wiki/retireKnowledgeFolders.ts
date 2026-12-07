@@ -9,7 +9,7 @@
  */
 
 import { markMigrationDone, readLegacyRow } from '@/services/api/legacySettingsRows';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { withoutKnowledgeRules } from '@reading/core/wiki/seed';
 import type { WikiLayoutMigrationPorts } from './migrateWikiLayout';
 import { INBOX_DIR, KNOWLEDGE_SUBDIR, topicDirsOfTree } from './wikiLayout';
@@ -17,12 +17,12 @@ import { INBOX_DIR, KNOWLEDGE_SUBDIR, topicDirsOfTree } from './wikiLayout';
 const RETIRED_KEY_PREFIX = 'wiki_knowledge_folders_retired:';
 
 export async function knowledgeFoldersRetired(root: string): Promise<boolean> {
-  if (!isTauri()) return true;
+  if (!isDesktop()) return true;
   return !!(await readLegacyRow(`${RETIRED_KEY_PREFIX}${root}`));
 }
 
 export async function markKnowledgeFoldersRetired(root: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await markMigrationDone(`${RETIRED_KEY_PREFIX}${root}`);
 }
 

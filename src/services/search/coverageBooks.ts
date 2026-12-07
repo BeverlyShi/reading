@@ -525,7 +525,7 @@ function readChapterDefault(bookId: string, chapterId: string, maxChars: number)
 
 /**
  * 骨架分支的证据来源：一条 SQL 关联 chapter_chunks 与 paragraph_chunks，每章取 MIN(seq) 的
- * 首段。走前端直查（getDb()），不新增 Tauri 命令——与本文件其余 loader 的取数方式一致。
+ * 首段。走前端直查（getDb()），不新增主进程命令——与本文件其余 loader 的取数方式一致。
  *
  * LIMIT 见 SKELETON_SQL_ROW_MARGIN 头注释：骨架结果只消费前 SKELETON_MAX_CHAPTERS 条正文
  * 章节，长书（本功能主要针对的场景）无条件拉全书章节做 LEFT JOIN + 首段全文序列化是

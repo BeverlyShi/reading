@@ -17,7 +17,7 @@ vi.mock('sonner', async importOriginal => {
   return { ...actual, toast: Object.assign(toast, { error: vi.fn(), success: vi.fn() }) };
 });
 
-// 索引与归属由测试直接喂，不走 store（store 会去碰 Tauri 命令）
+// 索引与归属由测试直接喂，不走 store（store 会去碰主进程命令）
 const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
   attribution: new Map() as WikiAttribution,
@@ -77,7 +77,7 @@ vi.mock('@/services/wiki/wikiService', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/wiki/wikiService')>()),
   writeFile: review.writeFile,
 }));
-// 书名走 DB（Tauri），测试里桩掉
+// 书名走 DB，测试里桩掉
 const books = vi.hoisted(() => ({ getBookDigests: vi.fn() }));
 vi.mock('@/services/bookService', () => ({ getBookDigests: books.getBookDigests }));
 vi.mock('@/services/wiki/pageAttribution', async importOriginal => ({

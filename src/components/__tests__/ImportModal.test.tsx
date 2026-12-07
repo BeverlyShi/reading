@@ -6,7 +6,7 @@ import type { ScanImportResult } from '@/services/photoService';
 import { ImportModal } from '../ImportModal';
 
 const state = vi.hoisted(() => ({
-  tauri: false,
+  desktop: false,
   pickBookFiles: vi.fn<() => Promise<ParseSource[]>>(),
   pickImportPaths: vi.fn<() => Promise<string[]>>(),
   scanImportPaths: vi.fn<(paths: string[]) => Promise<unknown>>(),
@@ -21,7 +21,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: state.toast }));
-vi.mock('@/services/env', () => ({ isTauri: () => state.tauri }));
+vi.mock('@/services/env', () => ({ isDesktop: () => state.desktop }));
 vi.mock('@/services/fileService', () => ({
   pickBookFiles: state.pickBookFiles,
   pickImportPaths: state.pickImportPaths,
@@ -71,7 +71,7 @@ function renderModal(onImported?: (bookIds: string[]) => void | Promise<void>) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  state.tauri = false;
+  state.desktop = false;
   state.pickBookFiles.mockResolvedValue([]);
   state.importBooks.mockResolvedValue([]);
 });
@@ -186,7 +186,7 @@ const scanResult = (over: Partial<ScanImportResult> = {}): ScanImportResult => (
 
 describe('ImportModal 清点', () => {
   beforeEach(() => {
-    state.tauri = true;
+    state.desktop = true;
   });
 
   it('选了文件夹：出清点面板，五类默认全勾、自动跳过可展开、照片默认放进新建照片集', async () => {

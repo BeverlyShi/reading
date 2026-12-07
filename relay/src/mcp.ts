@@ -1,6 +1,7 @@
 // MCP Streamable HTTP 端点（手写，无状态）：只收 POST，一次一条 JSON-RPC，回 application/json。
 // initialize / ping / 通知在中转本地应答；tools/list、tools/call 转发给设备。
 import pkg from '../package.json';
+import { MCP_INSTRUCTIONS } from './instructions.generated';
 
 export const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2025-06-18', '2025-11-25'];
 const DEFAULT_HEADER_VERSION = '2025-03-26';
@@ -148,6 +149,8 @@ export async function handleMcpRequest(request: Request, backend: McpBackend): P
           protocolVersion,
           capabilities: { tools: { listChanged: false } },
           serverInfo: { name: 'readingwiki-relay', version: pkg.version },
+          // 三句话介绍 Reading 并指向插件技能 reading-wiki；由 scripts/gen-wiki-rules.mjs 从 core 的规范真源生成
+          instructions: MCP_INSTRUCTIONS,
         }),
         method,
         status: 'ok',

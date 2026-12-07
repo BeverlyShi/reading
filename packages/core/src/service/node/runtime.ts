@@ -48,6 +48,7 @@ import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
 import { registerWikiTxn } from './wikiTxn.js';
+import { createToolHandlers } from './toolHandlers.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
 
 export { DataDirLockedError, describeHolder, type LockHolder } from '../../db/lock.js';
@@ -460,6 +461,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     ...opts.transcribe,
   });
   Object.assign(handlers, createTranscribeHandlers(transcribe));
+  // 任务 14b：主题与页面那四件工具在服务里执行（写入带着发起方走上面的写入命令）
+  Object.assign(handlers, createToolHandlers({ db: repo.db, wiki: wikiIndex, handlers, callUi: (op, args, timeoutMs) => server.callUi(op, args, timeoutMs) }));
   // 订阅与速递（架构 v2 任务 B2）：数据、定时拉取、关注、速递文件都在服务里，界面关着到期的源也照样拉
   const feeds = startServiceFeeds({
     repo,

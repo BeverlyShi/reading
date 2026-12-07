@@ -3,20 +3,20 @@
  *
  * 覆盖：
  *   - 外链 img 提取：跳过 data:/asset: 等已就地或已本地化的图，重复 URL 去重
- *   - src 改写：下载成功的图改成 convertFileSrc 产出的本地地址，写回 raw_text
+ *   - src 改写：下载成功的图改成 localFileUrl 产出的本地地址，写回 raw_text
  *   - 单张失败降级：失败的那张保留原外链，其余照常本地化
  *   - 无外链 / 全部失败：不写库
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../src/services/env', () => ({ isTauri: () => true }));
+vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 
 const mockInvoke = vi.fn();
 vi.mock('@/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('@/platform')>()),
   invoke: (...a: unknown[]) => mockInvoke(...a),
-  convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
+  localFileUrl: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
 }));
 
 const mockGetContentRawText = vi.fn();

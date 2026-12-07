@@ -8,12 +8,8 @@
 
 import { McpToolError, isDigestDate, type McpToolDeps } from '@reading/core/tools';
 import { getApi } from '../api';
-import { wikiIndexNow, wikiRoot } from './shared';
 
 const api = () => getApi();
-
-/** 页头 relations.parent 的一项 → 主题名（去 [[ ]] 与别名） */
-const parentName = (raw: string) => raw.trim().replace(/^\[\[(.*)\]\]$/, '$1').split('|')[0].trim();
 
 /** 订阅与速递那几件依赖（拼进 productionMcpToolDeps） */
 export const feedMcpToolDeps = {
@@ -34,7 +30,7 @@ export const feedMcpToolDeps = {
     api().call('feeds.items', { since: start, until: end, byFetchedAt: true }),
   latestFeedItemFetchedAt: () => api().call('feeds.latestFetchedAt', {}),
 
-  // 信息速递：速递文件走 digests.*；主题介绍、研究主题与主题总结属于主题领域（任务 14 改走 topics.*）
+  // 信息速递：速递文件走 digests.*；主题介绍、研究主题与主题总结属于主题领域，取服务里的索引（任务 14b）
   listDigests: () => api().call('digests.list', {}),
   readDigest: date => api().call('digests.read', { date }),
   writeDigest: async (date, text) => {
@@ -42,12 +38,9 @@ export const feedMcpToolDeps = {
     if (!isDigestDate(date)) throw new McpToolError(`速递日期「${date}」不是 YYYY-MM-DD。`);
     await api().call('digests.write', { date, text });
   },
-  readTopicIntro: async () => (await import('../topics/topicIntro')).readTopicIntro(await wikiRoot()),
-  listResearchTopics: async () => (await wikiIndexNow()).byType.question.map(page => page.title),
-  listTopicSummaries: async () => (await wikiIndexNow()).byType.output.map(page => ({
-    title: page.title,
-    topics: page.topic ? [parentName(page.topic)].filter(Boolean) : [],
-  })),
+  readTopicIntro: () => api().call('topics.intro', {}),
+  listResearchTopics: async () => (await api().call('topics.list', {})).map(topic => topic.name),
+  listTopicSummaries: () => api().call('topics.summaries', {}),
   // 限时拉新：拉不完就按库里现有的答，别把模型晾在那里等一个慢源
   refreshDueFeeds: async timeoutMs => {
     await api().call('feeds.refreshDue', { timeoutMs });

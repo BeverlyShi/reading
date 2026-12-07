@@ -1,5 +1,5 @@
 import { invoke } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { deleteLegacyRow, readLegacyRow as readLegacySettingsRow, writeLegacyRow } from './api/legacySettingsRows';
 
 /**
@@ -22,7 +22,7 @@ async function readLegacyRow(settingsKey: string): Promise<string> {
 }
 
 export async function getKeychainKey(provider: string, legacySettingsKey?: string): Promise<string> {
-  if (!isTauri()) return '';
+  if (!isDesktop()) return '';
 
   let keychainWritable = true;
   try {
@@ -58,7 +58,7 @@ export async function saveKeychainKey(
   key: string,
   legacySettingsKey?: string,
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
 
   try {
     await invoke('set_api_key', { provider, key });

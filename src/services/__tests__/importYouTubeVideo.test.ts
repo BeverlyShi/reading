@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/services/env', () => ({ isTauri: () => true }));
+vi.mock('@/services/env', () => ({ isDesktop: () => true }));
 
 const dbExecute = vi.fn().mockResolvedValue(undefined);
 const dbSelect = vi.fn().mockResolvedValue([]);

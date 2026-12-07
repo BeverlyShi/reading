@@ -31,7 +31,7 @@ export const FEEDS = {
       /** 按到达时间（fetched_at）而不是发布时间筛 since / until（速递窗口用） */
       byFetchedAt: Type.Optional(Type.Boolean()),
       limit: Type.Optional(Type.Integer({ minimum: 1 })),
-      /** 1.4.0：排序。缺省 fetched = 按到达时间倒序（check_feeds 的口径）；published = 按发布时间（没有用到达时间）倒序（订阅页条目流） */
+      /** 1.5.0：排序。缺省 fetched = 按到达时间倒序（check_feeds 的口径）；published = 按发布时间（没有用到达时间）倒序（订阅页条目流） */
       orderBy: Type.Optional(Type.Union([Type.Literal('fetched'), Type.Literal('published')])),
     }),
     Opaque<McpFeedItem[]>('McpFeedItem[]'),
@@ -86,7 +86,7 @@ export const FEEDS = {
         intervalMin: Type.Optional(Type.Integer({ minimum: 1 })),
         folderId: Type.Optional(Nullable(Id)),
         title: Type.Optional(Type.String({ minLength: 1 })),
-        /** 1.4.0：换订阅地址（如 X 账号切换是否显示转推）；换了就清掉条件请求的 ETag / Last-Modified */
+        /** 1.5.0：换订阅地址（如 X 账号切换是否显示转推）；换了就清掉条件请求的 ETag / Last-Modified */
         url: Type.Optional(Type.String({ minLength: 1 })),
       }),
     }),

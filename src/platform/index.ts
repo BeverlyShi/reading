@@ -4,7 +4,7 @@
  * 业务代码一律 `import { invoke, openUrl, ... } from '@/platform'`，不直接引 Electron
  * （守门测试 platformBoundary.test.ts 拦着）。实现按运行环境挑：Electron 壳的预加载脚本在
  * window 上挂了 wenji 桥就用 Electron 那份，否则用浏览器那份（浏览器预览、测试；命令和数据库
- * 调用会失败，业务侧照旧先用 isTauri() 守卫）。
+ * 调用会失败，业务侧照旧先用 isDesktop() 守卫）。
  */
 
 import { browserPlatform } from './browser';
@@ -64,8 +64,8 @@ export function listen<T = unknown>(event: string, handler: (event: PlatformEven
   return currentPlatform().listen<T>(event, handler);
 }
 
-export function convertFileSrc(path: string): string {
-  return currentPlatform().convertFileSrc(path);
+export function localFileUrl(path: string): string {
+  return currentPlatform().localFileUrl(path);
 }
 
 export function openDatabase(url: string): Promise<PlatformDatabase> {

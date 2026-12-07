@@ -7,7 +7,7 @@ import type { ResultBinding } from '@reading/core/assessment';
 
 const disk = vi.hoisted(() => ({ files: new Map<string, string>() }));
 
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('@/services/wiki/wikiService', () => ({
   statPaths: async (_root: string, rels: string[]) => rels.map(rel => ({ rel, kind: disk.files.has(rel) ? 'file' : null, size: null, mtimeMs: null })),
   readFile: async (_root: string, rel: string) => {

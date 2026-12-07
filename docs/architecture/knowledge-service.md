@@ -57,7 +57,7 @@
 | `transcribe.start / state` | 正式实现（任务 15，见第 10 节） |
 | `models.*` | 正式实现（`core/service/models.ts`，任务 11b）：模型网关在服务里跑，Key 由主进程交来（父进程消息 `{ type: 'keys' }`）。界面与助手都经它；助手经主进程给的另一条端口（origin = agent）连服务 |
 | `books.list / get / findBySourceUrl / cover / toc / patch`、`progress.get / list / save` | 正式实现（`core/service/library.ts`，任务 16b），写入发 `book` / `progress` 批次。`progress.save` 按资料合并排队中的写入、值没变不写；`BookMeta.version` 是服务实例内计数（表里没有版本列）；`firstOpenedAt` 只记第一次。`books.delete / moveToTopic` 要连 wiki 文件一起动，归任务 14；正文、逐页、转写等读取归任务 15。删书时全文检索行与订阅条目的「已收录」指向在 `delete_book_with_degrade` 的同一事务里清 |
-| `feeds.*`、`digests.*` | 正式实现（架构 v2 任务 B2，见第 12 节）。`feeds.directory`、`feeds.fetchFullContent` 例外，仍在界面进程内（不碰数据；目录跟界面语言、全文要 DOM） |
+| `feeds.*`、`digests.*` | 正式实现（架构 v2 任务 B2，见第 13 节）。`feeds.directory`、`feeds.fetchFullContent` 例外，仍在界面进程内（不碰数据；目录跟界面语言、全文要 DOM） |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
@@ -262,7 +262,25 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 界面跟随非界面来源的写入批次（刷新树、按 rel 记的界面状态换键、待办重读）随 14b 一起做；
 真删书时数据目录里的文章图片、转写缓存服务删不到（主进程命令），留给 books.delete。
 
-## 12. 订阅与速递（架构 v2 任务 B2）
+## 12. 主题与页面工具在服务里执行（任务 14b）
+
+`browse_topics / manage_topics / manage_files / edit_page` 整件在服务里跑（`core/service/node/toolHandlers.ts`，契约 `tools.call`），
+写速递（edit_page 的 kind=速递）除外，订阅与速递进服务之前还归界面。选路只看工具名与参数：`core/tools/serviceRoute.ts` 的 `runsInService`。
+
+- **谁连过来**：内置助手经自己的服务端口（origin = agent，`packages/agent/src/toolService.ts` 包住 callApp）；
+  本地 MCP（/mcp/call）与云端中转由主进程 `toolBridge.dispatchTool` 分别用 `serviceHost.toolClient('mcp' | 'relay')` 的连接转交。
+  其余工具照旧推给界面（`mcp-tool-call`）。界面万一收到这四件，也转给服务（origin 会是 ui，只是兜底）。
+- **依赖**：书库、订阅、原文走无头那套 `createNodeToolDeps`；页面清单、关系地图取服务里的索引；写入一律调服务自己的写入命令（第 11 节），
+  带着这次调用的发起方——页面状态记成 AI 改的，变更批次标着 agent / mcp / relay。
+- **撞写基线**：整页重写、改模块（rewrite / module / 老的 replace）以模型上次经 browse_topics 读到（或自己写成）的版本为 baseHash——
+  用户在那之后改过就拒绝，模型得到「重新读取再改」；定点替换、追加以这次调用里工具自己刚读的版本为基线。都没读过不拦。
+- **界面才做得了的**：看图、画 PDF 无字页、导入反向调用界面（`ui.imagePreview / ui.renderPdfPage / ui.importInto`，契约 1.3.0；
+  界面实现 `src/services/api/uiHandlers.ts`）。界面没开时看图 / 画页按「app 没开」降级，导入逐条报失败。
+- **界面跟上**：主进程把服务写的盘都认作自写（不当外部改动报给界面），界面据批次自己跟（`src/services/wiki/toolWriteFollower.ts`）：
+  挪动 / 删除只改界面自己记的 rel（固定的主题、标签、最近、开着的界面；页面状态、地图、原文位置、树顺序服务已在同一事务里改好），
+  结构变了刷树与索引、只改正文逐页刷，改过的页通知开着的编辑器，待办改了重读。
+
+## 13. 订阅与速递（架构 v2 任务 B2）
 
 - 代码：抓取与解析整份在 `core/feeds/`（原 `src/services/feed/` 的 parseFeed / platformFeeds / discoverFeed / previewFeed /
   fetchFeed / followFeed / scheduler / fetchFavicon / rsshub，读写 `repo.ts` 是原 feedRepo 改成按连接建的 `createFeedRepo`）；

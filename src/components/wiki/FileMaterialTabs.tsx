@@ -12,7 +12,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { File, Image as ImageIcon, LoaderCircle } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
-import { convertFileSrc } from '@/platform';
+import { localFileUrl } from '@/platform';
 import { otherTopicDirsOfBook } from '@/services/sources/bookRefs';
 import { resolveBookPath } from '@/services/sources/bookFolders';
 import { fileInfo, imagePreview, openFileExternally, type FileInfo } from '@/services/sources/fileAccess';
@@ -70,7 +70,7 @@ export function ImageFileTab({ book, active, onFocusIn, onStep }: {
     let alive = true;
     setSrc(undefined);
     setActual(false);
-    void imagePreview(path).then(next => { if (alive) setSrc(next ? convertFileSrc(next) : null); });
+    void imagePreview(path).then(next => { if (alive) setSrc(next ? localFileUrl(next) : null); });
     return () => { alive = false; };
   }, [path]);
 

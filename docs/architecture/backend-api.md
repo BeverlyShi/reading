@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.4.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.5.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -43,7 +43,7 @@
 - 错误一律 `{ code, message, details? }`，调用方按 `code` 分支，不解析文字：
   `invalid_args`、`unknown_op`、`version_mismatch`、`forbidden`、`not_found`、`already_exists`、`conflict`、
   `precondition_failed`、`unavailable`、`timeout`、`cancelled`、`internal`。
-- 反向调用：服务可以请求界面做只有界面能做的事（`ui.*`，目前只有 `ui.appContext`）。界面没开时服务收到
+- 反向调用：服务可以请求界面做只有界面能做的事（`ui.*`：`ui.appContext`，以及主题工具在服务里执行后还要界面做的看图、画 PDF 页、导入）。界面没开时服务收到
   `unavailable`，按工具自己的降级规则处理。
 
 ## 3. 形状约定（`schema.ts`）
@@ -203,25 +203,25 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `transcribe.state` | 查 | 全部 | 一份音视频的转写状态与当前步骤 |
 | `feeds.list` | 查 | 全部 | 全部已关注的源（按关注顺序） |
 | `feeds.folders` | 查 | 全部 | 全部分类（侧栏顺序） |
-| `feeds.items` | 查 | 全部 | 条目流；条件取交集。缺省按到达时间倒序，`orderBy: 'published'`（1.4.0）按发布时间（没有用到达时间）倒序 |
+| `feeds.items` | 查 | 全部 | 条目流；条件取交集。缺省按到达时间倒序，`orderBy: 'published'`（1.5.0）按发布时间（没有用到达时间）倒序 |
 | `feeds.itemsByIdPrefix` | 查 | 全部 | 按 id 前缀找条目（短 ID 解析） |
 | `feeds.counts` | 查 | 全部 | 每个源的未看数与今天的条数（今天的上下界由调用方按本机时区给） |
 | `feeds.countItems` | 查 | 全部 | 一个源下的条目数与已收录数 |
 | `feeds.latestFetchedAt` | 查 | 全部 | 未删除条目里最晚的到达时间 |
-| `feeds.unseenCount` | 查 | 全部 | 某时刻之后到达、还没看的条数（1.4.0） |
+| `feeds.unseenCount` | 查 | 全部 | 某时刻之后到达、还没看的条数（1.5.0） |
 | `feeds.directory` | 查 | 全部 | 内置精选目录 |
 | `feeds.discover` | 查 | 全部 | 从站点 / RSS 地址发现订阅地址；找不到为 null |
 | `feeds.fetchFullContent` | 查 | 全部 | 现抓一篇全文；抓不动为 null |
 | `feeds.follow` | 改 | ui/agent/service | 关注一个源：登记 → 抓图标 → 首次拉取（历史条目标已看） |
-| `feeds.add` | 改 | ui/agent/service | 登记一个源（OPML、目录关注），不发现不拉取；url 已存在报 conflict（1.4.0） |
-| `feeds.refresh` | 改 | ui/agent/service | 现在就拉这几个源，拉完才返回（1.4.0） |
+| `feeds.add` | 改 | ui/agent/service | 登记一个源（OPML、目录关注），不发现不拉取；url 已存在报 conflict（1.5.0） |
+| `feeds.refresh` | 改 | ui/agent/service | 现在就拉这几个源，拉完才返回（1.5.0） |
 | `feeds.unfollow` | 改 | ui/agent/service | 取关：删源与它的条目（已收录的资料不动） |
-| `feeds.update` | 改 | ui/agent/service | 改一个或几个源的设置（1.4.0 起可换 url，换了清掉 ETag / Last-Modified） |
+| `feeds.update` | 改 | ui/agent/service | 改一个或几个源的设置（1.5.0 起可换 url，换了清掉 ETag / Last-Modified） |
 | `feeds.createFolder` | 改 | ui/agent/service | 新建分类 |
 | `feeds.renameFolder` | 改 | ui/agent/service | 分类改名 |
 | `feeds.deleteFolder` | 改 | ui/agent/service | 删分类（里面的源退回未分类） |
 | `feeds.setItemsStatus` | 改 | ui/agent/service | 批量改条目状态 |
-| `feeds.setItemSaved` | 改 | ui/agent/service | 记下条目收录到哪份资料；bookId 为 null 撤销收录（1.4.0） |
+| `feeds.setItemSaved` | 改 | ui/agent/service | 记下条目收录到哪份资料；bookId 为 null 撤销收录（1.5.0） |
 | `feeds.setItemContent` | 改 | ui/agent/service | 补写条目正文（抓回的全文落库） |
 | `feeds.refreshDue` | 改·长任务 | ui/agent/service | 把到期的源拉一遍；timeoutMs 内没拉完的转后台 |
 | `digests.list` | 查 | 全部 | 全部速递的日期与页头 |
@@ -245,6 +245,9 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `tools.list` | 查 | ui/agent/mcp/relay/service | 某个客户端可见的工具清单（名字、说明、参数 schema），说明按语言出 |
 | `tools.call` | 改 | ui/agent/mcp/relay/service | 调一个工具。工具的参数校验与错误文字由工具自己负责（结果里给模型看），所以工具层面的失败也是正常返回；只有工具不存在（unknown_op）、超时、取消才走错误 |
 | `ui.appContext` | 查 | service | 用户此刻在 app 里看什么（当前页面、选区、打开的资料）——get_app_context 工具的数据源 |
+| `ui.imagePreview` | 查 | service | 把一份图片资料转成给模型看的图（长边 maxEdge）；转不出来返回 null |
+| `ui.renderPdfPage` | 查 | service | 把 PDF 资料的一页画成图（长边 maxEdge）；画不出来返回 null |
+| `ui.importInto` | 命令 | service | 从外部导入进 destDir（manage_files import 的落地），走界面的导入管线 |
 
 ## 13. 模型（`ops/models.ts`，1.1.0）
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 
-// 图片走 Rust 读盘，测试里换成内存桩；wiki 根同样喂桩值（store 会去碰 Tauri 命令）
+// 图片走主进程读盘，测试里换成内存桩；wiki 根同样喂桩值（store 会去碰主进程命令）
 const readImage = vi.hoisted(() => vi.fn());
 vi.mock('@/services/wiki/wikiService', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/services/wiki/wikiService')>()),
