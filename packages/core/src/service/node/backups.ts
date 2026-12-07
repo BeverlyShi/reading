@@ -145,6 +145,8 @@ export interface DailyBackupOptions {
   intervalMs?: number;
   note?(r: { kind: string } & Record<string, unknown>): void;
   now?(): Date;
+  /** 把真正备份的那一段登记成后台任务（任务 B3，jobs.list 看得到）；不给就直接跑 */
+  asJob?<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 /**
@@ -203,8 +205,11 @@ export class DailyBackup {
     try {
       if (await hasDailyBackupFor(this.opts.dir, now)) return null;
       const t0 = performance.now();
-      const file = await this.opts.exclusive((ex) => vacuumBackup(ex, this.opts.dir, 'reading-sby-', now));
-      const pruned = await pruneDailyBackups(this.opts.dir);
+      const work = async () => {
+        const file = await this.opts.exclusive((ex) => vacuumBackup(ex, this.opts.dir, 'reading-sby-', now));
+        return { file, pruned: await pruneDailyBackups(this.opts.dir) };
+      };
+      const { file, pruned } = await (this.opts.asJob ? this.opts.asJob(work) : work());
       this.opts.note?.({ kind: 'backup', reason: 'daily', ms: Math.round(performance.now() - t0), pruned: pruned.length });
       return file;
     } catch (e) {

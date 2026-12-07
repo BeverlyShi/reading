@@ -251,6 +251,10 @@ describe('转写一段音频，在服务里跑', () => {
       { startMs: 1000, endMs: 1900, text: '第二句。', speakerId: 0 },
     ]);
     expect(await client.request('transcribe.state', { bookId: 'a1' })).toEqual({ state: 'idle', label: null });
+    // 任务登记里也有这一条（任务 B3）
+    expect(await client.request('jobs.list', {})).toEqual([
+      expect.objectContaining({ jobId: (res as { jobId: string }).jobId, kind: 'transcribe', subject: 'a1', phase: 'done' }),
+    ]);
 
     // 同一文件再转：命中缓存，不再提交识别
     fetchLog = [];
@@ -273,6 +277,29 @@ describe('转写一段音频，在服务里跑', () => {
     expect(await fs.readFile(rows[0].media_path)).toEqual(Buffer.from([1, 2, 3, 4]));
     expect(await client.request('books.transcript', { id: 'p1' })).toHaveLength(2);
     expect(cleanupPrompts).toHaveLength(0);
+  });
+
+  it('jobs.cancel 中止在跑的转写：任务记 cancelled，transcribe.state 报失败，可以再开', async () => {
+    const base = dashscopeFetch(['x']);
+    // 识别一直不出结果，等着被取消
+    const stuck = (async (url: string, init?: RequestInit) =>
+      String(url).endsWith('/tasks/t1') ? new Response(JSON.stringify({ output: { task_status: 'RUNNING' } })) : base(url, init)) as typeof fetch;
+    await start({ ...transcribeDeps(['x']), fetch: stuck });
+    const media = path.join(dataDir, 'long.m4a');
+    await fs.writeFile(media, new Uint8Array([7]));
+    await addMediaBook('c1', media);
+    const seen: ChangeMessage[] = [];
+    client.onChange(m => seen.push(m));
+    const res = (await client.request('transcribe.start', { bookId: 'c1' })) as { jobId: string };
+    for (let i = 0; i < 200 && !jobsOf(seen).some(j => j.label === '云端识别中…'); i++) await new Promise(r => setTimeout(r, 5));
+    await client.request('jobs.cancel', { jobId: res.jobId });
+    await svc.transcribe.idle();
+    await new Promise(r => setTimeout(r, 0));
+    expect(jobsOf(seen).at(-1)).toMatchObject({ jobId: res.jobId, phase: 'cancelled' });
+    expect(await client.request('transcribe.state', { bookId: 'c1' })).toMatchObject({ state: 'failed' });
+    // 结束了的再取消：什么都不做；不存在的：not_found
+    await expect(client.request('jobs.cancel', { jobId: res.jobId })).resolves.toBeNull();
+    await expect(client.request('jobs.cancel', { jobId: 'nope' })).rejects.toMatchObject({ code: 'not_found' });
   });
 
   it('设置 transcribe_cleanup = false 时默认不清洗；识别失败记 failed 并带原因', async () => {

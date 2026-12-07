@@ -50,7 +50,8 @@
 | 通道 | 说明 |
 |---|---|
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
-| `system.info`、`system.backup` | 正式实现。`jobs.*` 等长任务搬进服务后再做 |
+| `system.info`、`system.backup` | 正式实现 |
+| `jobs.list / cancel` | 正式实现（架构 v2 任务 B3，见第 14 节） |
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节） |
 | `pages.write / create / markReviewed / relationMap`、`topics.*` 写、`files.mkdir / move / rename / delete / addAliases / removeAliases` | 正式实现（任务 14a，见第 11 节） |
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/sourceHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
@@ -335,3 +336,13 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 - 界面：`src/services/feed/feedRepo.ts` 是经 `feeds.*` 的薄壳（函数名不变，inboxStore 不用改调用）；写操作记「本窗口在写」，
   订阅页跳过自己引起的变更批次（乐观更新已改好内存）。没有服务进程时 `feeds.*` / `digests.*` 在进程内按需加载同一份实现。
 
+## 14. 后台任务登记（架构 v2 任务 B3，`core/service/node/jobs.ts`）
+
+服务里的长活都经 `JobRegistry` 登记，`jobs.list` 给进行中与最近结束的（结束的最多 50 条、24 小时），`jobs.cancel` 尽力取消。
+
+- 进度与结局发 `job` 变更（origin = service）。界面按 `kind + subject` 认自己关心的那条（转写：`kind = transcribe`、`subject = bookId`）。
+- 现在登记的：转写（可取消，中止百炼轮询后记 `cancelled`，`transcribe.state` 按失败报）、整库备份（`system.backup` 与每日备份，`kind = backup`，VACUUM INTO 一条语句停不下，取消回 `precondition_failed` + `reason = not_cancellable`）。
+- 开始与结束时把清单原子写到 `<数据目录>/service/jobs.json`（进度不落盘）。启动时读回，上次没跑完的记成 `failed`、`error = 服务重启，任务没跑完`，诊断日志记 `jobs-interrupted`。续跑交给各自的调度：每日备份下一轮自然补上，转写要用户重点一次。
+- 写法：长活写成 `jobs.run(kind, subject, (signal, report) => …)`，函数只拿取消信号、进度回调与纯数据，不碰登记处。以后挪进计算线程（B1b）时线程里跑同一个函数，进度用消息报回来，登记处与契约不变。
+
+B3 开工前的探针（12-07）：细则点名的建索引、向量化、上下文注释、书内语义检索在界面里早已停用（11 月起触发点断开，正式版不跑），照片的清点与导入在主进程，导入一本 800 页 PDF 界面长任务为 0。所以 B3 没有把这些流水线搬成任务，只做了登记处并接上转写与备份；停用的界面代码在 B3 第二个 PR 删除。
