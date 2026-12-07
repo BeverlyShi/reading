@@ -116,7 +116,7 @@ async function defaultReadKey(provider: 'dashscope' | 'deepseek'): Promise<strin
   const { getApiKey } = await import('../../../keychain/index.js');
   if (provider === 'deepseek') {
     const info = PROVIDERS.deepseek;
-    return process.env[info.envVar]?.trim() || getApiKey(info.keychainAccount) || '';
+    return process.env[info.envVar]?.trim() || getApiKey(info.keychainAccount ?? 'deepseek') || '';
   }
   return getApiKey(TRANSCRIBE_PROVIDER) || '';
 }
