@@ -10,8 +10,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { deepseekAdapter } from '../providers/deepseek';
-import type { ChatOptions, LlmMessage } from '../types';
+import { deepseekAdapter } from '../providers/deepseek.js';
+import type { ChatOptions, LlmMessage } from '../types.js';
 
 const BASE_MODEL = 'deepseek-chat';
 const BASE_MESSAGES: LlmMessage[] = [

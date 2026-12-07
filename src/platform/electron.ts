@@ -3,6 +3,7 @@
  * （electron/preload.ts）调主进程。界面拿不到 Node。
  */
 
+import type { ServiceBridge } from '@reading/core/service';
 import type { AppUpdate, Platform, PlatformDatabase, PlatformEvent, Unlisten } from './types';
 
 interface ProxyHead {
@@ -15,6 +16,8 @@ interface ProxyHead {
 /** 预加载脚本暴露的桥（形状与 electron/preload.ts 保持一致） */
 export interface WenjiBridge {
   platform: string;
+  /** 知识库服务（契约 v1）的桥：端口在预加载脚本里，用 createBridgeApiClient 包成 ApiClient。老预加载没有 */
+  api?: ServiceBridge;
   invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
   onEvent(name: string, handler: (payload: unknown) => void): () => void;
   db: {

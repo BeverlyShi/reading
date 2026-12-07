@@ -50,6 +50,9 @@ jobs:
       - name: 类型检查
         run: pnpm tsc --noEmit
 
+      - name: Lint（动画只动 transform / opacity 等本地规则，见 eslint.config.js）
+        run: pnpm lint
+
       - name: 子包单元测试（core / agent）
         run: pnpm test:packages
 

@@ -13,7 +13,7 @@
  *      确认为标记后整段截留，绝不吐给 onDelta。
  */
 
-import type { LlmToolCall } from './types';
+import type { LlmToolCall } from './types.js';
 
 // 标记形如 <｜DSML｜tool_calls> / </｜DSML｜invoke>；竖线可能是全角 ｜(U+FF5C) 或
 // 半角 |，出现 1~2 根（模型输出走样时数量不稳）。检测特征取「< + 竖线 + DSML」。

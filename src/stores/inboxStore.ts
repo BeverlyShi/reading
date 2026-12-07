@@ -14,15 +14,13 @@
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
-import { appFetch } from '@/services/httpClient';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
 import { fetchFeed, type FetchFeedResult } from '@/services/feed/fetchFeed';
-import { fetchFeedDocument, xHandleOf } from '@/services/feed/platformFeeds';
-import { normalizeFeedAddress } from '@/services/feed/previewFeed';
-import { discoverFeed } from '@/services/feed/discoverFeed';
-import { fetchFavicon } from '@/services/feed/fetchFavicon';
-import { isRssHubUrl, resolveFeedUrl } from '@/services/feed/rsshub';
+import { followFeed } from '@/services/feed/followFeed';
+import { getApi } from '@/services/api';
+import { registerFeedRefresher } from '@/services/api/feedHandlers';
+import { onEntityChanges } from '@/services/api/onChanges';
 import { saveToLibrary } from '@/services/feed/saveToLibrary';
 import { fetchFullContent } from '@/services/feed/fetchFullContent';
 import { getYouTubeVideoId } from '@/services/youtube';
@@ -200,6 +198,30 @@ async function fetchAndPublish(feed: Feed): Promise<FetchFeedResult> {
   return result;
 }
 
+/**
+ * 订阅契约的变更（助手关注 / 取关 / 改设置 / 标记已看、速递拉新等经 feeds.* 的写入）：按实体重读对应那块。
+ * 界面自己的按钮仍是乐观更新直写 feedRepo，不经这里。同一批里的变更合并成一次重读。
+ */
+let unsubscribeChanges: (() => void) | null = null;
+function subscribeFeedChanges() {
+  if (unsubscribeChanges) return;
+  unsubscribeChanges = onEntityChanges(getApi(), ['feed', 'feedFolder', 'feedItems'], changes => {
+    const store = useInboxStore.getState();
+    const removedFeeds = changes?.filter(c => c.entity === 'feed' && c.op === 'remove').map(c => c.key) ?? [];
+    const removedFolders = changes?.filter(c => c.entity === 'feedFolder' && c.op === 'remove').map(c => c.key) ?? [];
+    const touches = (entity: string) => !changes || changes.some(c => c.entity === entity);
+    if (removedFeeds.length) dropFromFeedFilter(removedFeeds);
+    const { scope } = store;
+    if (scope.kind === 'folder' && scope.folderId && removedFolders.includes(scope.folderId)) store.setScope({ kind: 'all' });
+    const jobs: Promise<void>[] = [];
+    if (touches('feed')) jobs.push(store.loadFeeds());
+    if (touches('feedFolder')) jobs.push(store.loadFolders());
+    // 删源会连带删条目，条目与红点也要重读
+    if (touches('feedItems') || removedFeeds.length) jobs.push(store.loadItems().then(() => store.refreshUnseenToday()));
+    void Promise.all(jobs).catch(e => console.warn('[inbox] reload on change failed', e));
+  });
+}
+
 /** 取消订阅后把这些源从订阅源筛选里拿掉。 */
 function dropFromFeedFilter(feedIds: string[]) {
   const { filters } = useInboxStore.getState();
@@ -230,6 +252,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     if (scheduler) return;
     scheduler = createFeedScheduler({ repo: feedRepo, fetchFeed: fetchAndPublish });
     scheduler.start();
+    registerFeedRefresher(() => get().refreshNow());
+    subscribeFeedChanges();
   },
 
   async loadFeeds() {
@@ -420,46 +444,13 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     return { ok: false, error: thrown ?? after?.lastError ?? i18n.t('feeds:errors.fetchFailed') };
   },
 
-  async addFeed(rawUrl, folderId = null) {
-    // 不带协议的域名、X 的 @handle 也能直接订（MCP 与面板之外的入口不一定先归一过）
-    const url = normalizeFeedAddress(rawUrl);
-    // rsshub:// 是路由不是网址，发现那一套（当页面找 link[rel=alternate]、探 /feed）对它没意义：
-    // 直接拿当前实例拉一把校验，但**入库存原始地址**，换实例时这些源不用动。
-    const rssHub = isRssHubUrl(url);
-    const discovered = rssHub ? { feedUrl: url.trim(), iconUrl: undefined } : await discoverFeed(url);
-    if (!discovered) {
-      throw new Error(i18n.t('feeds:errors.noPublicFeed'));
-    }
-    // 同一个 X 账号只订一次：x.com/h、x.com/h?reposts=1、rsshub 推特路由都算同一个（地址不同，库里 UNIQUE 拦不住）
-    const xHandle = xHandleOf(discovered.feedUrl);
-    const sameAccount = xHandle ? get().feeds.find(f => xHandleOf(f.url) === xHandle) : undefined;
-    if (sameAccount) {
-      throw new Error(i18n.t('feeds:errors.xAlreadySubscribed', { handle: xHandle, title: sameAccount.title }));
-    }
-    const requestUrl = resolveFeedUrl(discovered.feedUrl);
-    // 源的名字用 feed 自报的标题，取不到就退回域名（rsshub 退回路由本身）——左栏总得有个能认的词。
-    let title = rssHub ? discovered.feedUrl.slice('rsshub://'.length) : new URL(discovered.feedUrl).hostname;
-    let siteUrl: string | null = null;
-    try {
-      const { parse } = await fetchFeedDocument(discovered.feedUrl, appFetch, { headers: { 'User-Agent': 'Wenji/1.0' } });
-      const parsed = await parse();
-      if (parsed.title) title = parsed.title;
-      siteUrl = parsed.siteUrl;
-    } catch (e) {
-      // rsshub 路由没有「发现」那步兜底，这一把拉不动就是真拉不动，早说比订上一个死源强
-      if (rssHub) throw new Error(i18n.t('feeds:errors.rssHubFailed', { reason: e instanceof Error ? e.message : String(e) }));
-      /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
-    }
-    // 平台那边给的名字（苹果播客节目名）比 feed 自报的更可靠
-    if ('title' in discovered && discovered.title) title = discovered.title;
-    const feed = await feedRepo.insertFeed({ title, url: discovered.feedUrl, siteUrl, folderId });
-    await get().loadFeeds();
-    // 图标是装饰，抓它不该拖住「添加完了没有」——脱开这条链子自己慢慢抓，回来再补一行
-    void fetchFavicon(discovered.iconUrl, siteUrl ?? requestUrl).then(async iconDataUrl => {
-      if (!iconDataUrl) return;
-      await get().updateFeed(feed.id, { iconDataUrl });
-    }).catch(() => {});
-    await fetchFeed(feed);
+  async addFeed(url, folderId = null) {
+    const feed = await followFeed(url, {
+      folderId,
+      existing: get().feeds,
+      onInserted: () => get().loadFeeds(),
+      onIcon: (feedId, iconDataUrl) => set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, iconDataUrl } : f)) }),
+    });
     await get().loadFeeds();
     await get().loadItems();
     await get().refreshUnseenToday();

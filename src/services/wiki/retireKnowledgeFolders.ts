@@ -8,7 +8,7 @@
  * 只跑一次，完成标记落 settings。
  */
 
-import { getDb } from '@/services/db';
+import { markMigrationDone, readLegacyRow } from '@/services/api/legacySettingsRows';
 import { isTauri } from '@/services/env';
 import { withoutKnowledgeRules } from '@reading/core/wiki/seed';
 import type { WikiLayoutMigrationPorts } from './migrateWikiLayout';
@@ -18,18 +18,12 @@ const RETIRED_KEY_PREFIX = 'wiki_knowledge_folders_retired:';
 
 export async function knowledgeFoldersRetired(root: string): Promise<boolean> {
   if (!isTauri()) return true;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [`${RETIRED_KEY_PREFIX}${root}`]);
-  return !!rows[0]?.value;
+  return !!(await readLegacyRow(`${RETIRED_KEY_PREFIX}${root}`));
 }
 
 export async function markKnowledgeFoldersRetired(root: string): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [`${RETIRED_KEY_PREFIX}${root}`, String(Date.now())],
-  );
+  await markMigrationDone(`${RETIRED_KEY_PREFIX}${root}`);
 }
 
 /** CLAUDE.md 里要换掉的老句子 → 新句子（前几条是新版规范的原文，后两条是迁移时插在开头的说明） */

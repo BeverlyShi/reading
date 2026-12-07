@@ -94,9 +94,9 @@ function copyFresh(from, to) {
 function stageApp() {
   const desktopPkg = JSON.parse(fs.readFileSync(path.join(desktop, 'package.json'), 'utf8'));
 
-  // 主进程、预加载、助手子进程（不带 sourcemap）
+  // 主进程、预加载、知识库服务进程、助手子进程（不带 sourcemap）
   fs.mkdirSync(path.join(appDir, 'dist'), { recursive: true });
-  for (const file of ['main.cjs', 'preload.cjs', 'agent-host.mjs']) {
+  for (const file of ['main.cjs', 'preload.cjs', 'service.cjs', 'agent-host.mjs']) {
     copyFresh(path.join(desktop, 'dist', file), path.join(appDir, 'dist', file));
   }
   // 界面：仓库根 vite 产物
