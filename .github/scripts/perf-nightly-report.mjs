@@ -24,6 +24,8 @@ const OUT = opt('out');
 const WINDOW = Number(opt('window', 7));
 const THRESHOLD = Number(opt('threshold', 0.2));
 const MIN_SAME_CPU = 3;
+/** 历史少于这么多次时只列数字不标红：托管机器噪声大（实测同一份代码前后两次，PDF 365→667ms），一两次的「中位数」没意义 */
+const MIN_HISTORY = 3;
 
 async function jsonFiles(dir) {
   const out = [];
@@ -64,7 +66,7 @@ export function compare(current, history, { window = WINDOW, threshold = THRESHO
     const budget = current.meta.xvfb && b.xvfbBudget != null ? b.xvfbBudget : b.budget;
     let delta = null;
     let red = false;
-    if (v != null && base != null) {
+    if (v != null && base != null && past.length >= MIN_HISTORY) {
       if (base > 0) {
         delta = (v - base) / base;
         red = delta > threshold;
@@ -87,6 +89,8 @@ export function toMarkdown(current, { rows, regressions, basis }) {
   lines.push(`机器：${m.cpu}（${m.cpus} 核，${m.memGB}GB）${m.xvfb ? '，xvfb 软件渲染' : ''}；每个场景 ${m.rounds} 轮。`);
   if (!basis.n) {
     lines.push('', '还没有可比的历史（前几次运行没留下结果），这次只记数字，从下次开始比较。');
+  } else if (basis.n < MIN_HISTORY) {
+    lines.push('', `历史只有 ${basis.n} 次，不到 ${MIN_HISTORY} 次不标红（托管机器噪声大），先列出前几次的中位数作参考。`);
   } else {
     lines.push(
       `对比：前 ${basis.n} 次的中位数（${basis.sameCpu ? '只取同型号 CPU 的运行' : '同型号 CPU 的历史不足 3 次，混着不同机器比，数字只看量级'}）。` +
@@ -95,7 +99,7 @@ export function toMarkdown(current, { rows, regressions, basis }) {
   }
   lines.push('', regressions.length
     ? `**🔴 ${regressions.length} 项比前几次慢了 ${Math.round(THRESHOLD * 100)}% 以上：${regressions.map(r => r.label).join('；')}**`
-    : basis.n ? '✅ 没有指标比前几次慢 20% 以上。' : '');
+    : basis.n >= MIN_HISTORY ? `✅ 没有指标比前几次慢 ${Math.round(THRESHOLD * 100)}% 以上。` : '');
   lines.push('', '| 指标 | 这次 | 前几次中位数 | 变化 | 预算 |', '|---|---:|---:|---:|---:|');
   for (const r of rows) {
     const change = r.delta == null ? (r.red ? '从 0 变多' : '—') : `${r.delta > 0 ? '+' : ''}${Math.round(r.delta * 100)}%`;

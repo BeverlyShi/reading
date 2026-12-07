@@ -3,7 +3,7 @@
 #
 # 比较口径：每个指标和「前 7 次成功运行」的中位数比，慢 20% 以上标 🔴，并在运行页上打一条警告
 # （.github/scripts/perf-nightly-report.mjs）。历史从前几次运行的产物里取，产物保留 90 天。
-# 托管机器的 CPU 型号不固定，同型号历史够 3 次时只和同型号比。
+# 托管机器的 CPU 型号不固定，同型号历史够 3 次时只和同型号比；历史不到 3 次只列数字不标红（托管机器噪声大）。
 #
 # 预算与场景见 scripts/perf/README.md；绝对值只和同类机器比，跨机器只看量级。
 # 手动跑：Actions 页面选「每晚性能报告」→ Run workflow，或 `gh workflow run perf-nightly.yml --ref <分支>`。
@@ -14,9 +14,6 @@ on:
     # UTC 19:00 = 新加坡时间凌晨 3 点
     - cron: '0 19 * * *'
   workflow_dispatch:
-  # 临时：工作流文件进 main 之前没法手动触发，先靠推分支验证一次，合入前删掉
-  push:
-    branches: [claude/project-thread-syk4yv]
 
 # 同时只跑一次；新的排队等旧的跑完（不取消，取消就少一个数据点）
 concurrency:

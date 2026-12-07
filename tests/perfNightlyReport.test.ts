@@ -42,6 +42,14 @@ describe('perf-nightly-report', () => {
     expect(b.basis).toMatchObject({ n: 6, sameCpu: false });
   });
 
+  it('历史不到 3 次只列数字不标红', () => {
+    const history = [1, 2].map(d => run(d, { typing: 30, longTasks: 0, openBigPage: 1000 }));
+    const cur = run(5, { typing: 90, longTasks: 3, openBigPage: 1000 });
+    const cmp = compare(cur, history);
+    expect(cmp.regressions).toEqual([]);
+    expect(toMarkdown(cur, cmp)).toContain('不到 3 次不标红');
+  });
+
   it('没有历史时只记数字；未测的指标不报错', () => {
     const cur = run(9, { typing: 30, longTasks: null, openBigPage: 1000 });
     const cmp = compare(cur, []);
