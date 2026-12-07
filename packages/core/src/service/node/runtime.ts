@@ -34,6 +34,8 @@ import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 import { createWikiHandlers } from './wikiHandlers.js';
 import { WikiIndexService } from './wikiIndex.js';
+import { registerWikiTxn } from './wikiTxn.js';
+import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
 
 /** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
 export const SLOW_DB_MS = 200;
@@ -266,6 +268,18 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   if (opts.migrate !== false) await migrateSchema(repo, note);
   // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
   registerRewritePage(intents, repo.db);
+  // wiki 写入命令的事务（任务 14）：收尾改了地图坐标的设置行就发 setting 变更
+  registerWikiTxn(intents, {
+    repo,
+    onSettings: (keys) => {
+      void Promise.all(keys.filter((key) => key !== 'wiki_graph_layout_v4').map(async (key) => {
+        const rows = await repo.db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [key]);
+        let value: unknown = null;
+        try { value = rows[0] ? JSON.parse(rows[0].value) : null; } catch { /* 坏值当没设 */ }
+        bus.publish('service', null, [{ entity: 'setting', op: 'upsert', key, value }]);
+      }));
+    },
+  });
   const outcomes = await intents.recover();
   for (const o of outcomes) note({ kind: 'intent-recovered', ...o });
   // wiki 索引：库迁完再起（要读 settings / books / wiki_page_state）。不等它建完就接待客户端：
@@ -279,6 +293,9 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   });
   wiki = wikiIndex;
   Object.assign(handlers, createWikiHandlers({ wiki: wikiIndex, db: repo.db, bus }));
+  // 写入命令（任务 14a）：pages.write 撞写防护、建 / 挪 / 改名 / 删、关系地图
+  const wikiWrites = createWikiWriteHandlers({ wiki: wikiIndex, repo, bus, intents, note });
+  Object.assign(handlers, wikiWrites.handlers);
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
 
@@ -302,6 +319,8 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     isReady: () => ready,
     close() {
       ready = false;
+      // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去
+      wikiWrites.close();
       wikiIndex.close();
       unsubscribeRoot();
       server.closeAll();
