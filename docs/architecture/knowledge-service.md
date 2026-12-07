@@ -65,7 +65,7 @@
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `settings.legacyGet / legacySet / legacyRemove` | 1.11（架构 v2 任务 B5）：不进登记表的老行（一次性修复标记、API Key 历史明文行、知识地图 v4），键白名单在 `core/service/legacyRows.ts`，只给界面 |
 | `x.shell.*` | 主进程外壳的库读写（架构 v2 任务 B5，`core/service/node/shellOps.ts`）：照片插入 / 文件位置 / 改位置 / 删除 / 清点 / 按源文件夹找集、字幕与清洗回写、音频位置、文字版取数。语句写死在服务里，只给 `service`。过渡期的 `x.sql.*` / `x.cmd` 已删，界面与主进程都没有裸 SQL |
-| `x.backup.list / restore`、`x.doctor.report`、`x.models.usageByDay` | 设置页「数据」一节用（任务 A3 / B6，见 §5.2、§6b）。界面经 `invoke('backup_list' / 'backup_restore' / 'doctor_report' / 'model_usage_by_day')`，预加载脚本直接转给服务。契约放宽（C3）后可收进 `system.*` / `models.*` |
+| `x.backup.list / restore`、`x.doctor.report`、`x.models.usageByDay` | 设置页「数据」一节用（任务 A3 / B6，见 §5.2、§6b）。界面经 `invoke('backup_list' / 'backup_restore' / 'doctor_report' / 'model_usage_by_day')`，预加载脚本直接转给服务。契约已放宽（C3，backend-api.md 第 11 节），可以随时收进 `system.*` / `models.*` |
 
 `x.*` 不进契约、不做 schema 校验，只按调用方放行（`x.shell.*` 只给 `service`，其余 `ui`、`service`）。
 
@@ -180,6 +180,10 @@ command（`models.*` 除外，它们有 `model-call`）、主进程外壳的 `x.
   `queue-hold` 一个仓储任务超过 100ms；`call-queued` 一个请求在仓储里排队超过 100ms（带 queueMs / dbMs）。
   慢调用 `slow-command` 也带上 queueMs / dbMs。请求在端口里「进不了门」那段不在 queueMs 里，看 loop-stall。
 - 场景与数字见 `scripts/perf/README.md`「服务排队场景」。
+- **要不要建计算线程（B1 结论，2026-12-07）**：合成库（20 本 × 1200 段，137MB，云端 4 核）上，全库检索中打开一页 p95 从 967ms
+  降到 376ms（`pages.read` 多次 IO 往返被放大），每日备份中存进度 321ms（`VACUUM INTO` 同步占 350–450ms），都超过 50ms 预算，
+  落在方案三档表的第三档：**倾向另开 B1b 建计算线程**（只读连接，接管向量检索、备份、体检）。真实库的数字还没测，
+  等在用户 Mac 上用 `--data-dir` 补测后再定开不开 B1b。
 
 ## 8. wiki 页面索引（任务 9a）
 

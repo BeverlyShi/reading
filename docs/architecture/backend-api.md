@@ -1,10 +1,10 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.9.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.1 只改 models.usage 的说明：总计改为全部历史；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance；1.6.0 加了 files.reconcile；1.7.0 加了照片集 photos.* 与阅读计时 progress.saveChapterRead；1.8.0 加了助手每轮检查点 checkpoints.*；1.9.0 把界面剩下的零散读写归并进来（架构 v2 任务 B4）：books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText、books.patch 的导入与位置字段、books.savePages 的 failed、progress.addActiveSeconds、translations.*、topics.legacyGroups、pages.reviewState、files.noteLocalChanges）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.11.0`（逐版说明以 `version.ts` 的版本记录为准；1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.1 只改 models.usage 的说明：总计改为全部历史；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance；1.6.0 加了 files.reconcile；1.7.0 加了照片集 photos.* 与阅读计时 progress.saveChapterRead；1.8.0 加了助手每轮检查点 checkpoints.*；1.9.0 把界面剩下的零散读写归并进来（架构 v2 任务 B4）：books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText、books.patch 的导入与位置字段、books.savePages 的 failed、progress.addActiveSeconds、translations.*、topics.legacyGroups、pages.reviewState、files.noteLocalChanges；1.10.0 工具全部在服务执行（架构 v2 任务 B5）：ui.appContext 加可选 full，加反向调用 ui.startTranscription / transcribeState / feedDirectory / fetchFullContent；1.11.0 界面删裸 SQL 通道（B5）：settings.legacyGet / legacySet / legacyRemove，books.delete 落地）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
-错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
-不改形状**。
+错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、架构 v2 的 B1–B6）只换实现、
+不改形状；需要的新形状一律按 §11 加。
 
 ## 1. 分层
 
@@ -111,15 +111,17 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 - 一次性修复的「做过了」标记（`wiki_layout_v2_done:<root>` 等）不开放给客户端，由任务 10 的迁移器管。
 - API Key 仍走钥匙串。
 
-## 9. 过渡方案
+## 9. 过渡方案（已走完，2026-12-07）
 
-1. 本 PR 只加契约，不改任何现有调用。
-2. 界面线可以立刻开工：界面里现有的服务代码实现 `ServiceHandlers`，用 `createInProcessApi(handlers, bus, 'ui')`
-   包成 `ApiClient`（参数校验、权限、错误收口与将来一致），调用方改成调 `ApiClient`。没实现的操作回 `unavailable`。
-3. 任务 6 起服务进程就绪后，只把 `ApiClient` 换成 MessagePort 实现，调用方不动。
-4. 任务 7 只在界面上把 `pages.get` / `pages.list` / `pages.backlinks` / `topics.ofBook(s)` / `books.get` /
-   `progress.get` 包成 `usePage`、`useTopicPages`、`useBacklinks` 这类 hook，并用 page / backlinks / book /
-   progress 变更做增量，不另起形状。
+当初的四步：① 只加契约不改调用；② 界面先用 `createInProcessApi(handlers, bus, 'ui')` 包成 `ApiClient` 改调；③ 服务进程就绪后换成
+MessagePort 实现，调用方不动；④ 任务 7 把 `pages.get` / `pages.list` / `pages.backlinks` / `topics.ofBook(s)` / `books.get` / `progress.get`
+包成 `usePage`、`useTopicPages`、`useBacklinks` 这类窄订阅 hook。
+
+现状：四步都已完成，架构 v2 任务 B5 删掉了界面的裸 SQL 通道与工具回界面执行的链路。界面里 `getApi()` 按领域分两路
+（`src/services/api/index.ts` 的 `SERVICE_DOMAINS` 走服务，其余进程内），进程内那一路只剩测试与纯浏览器预览在用，连接默认报错、测试接桩。
+还留着的过渡物：界面本地补发书库批次的 `entityBridge.ts` / `localChanges.ts`；界面编排、经主进程 `wiki_*` 命令直接写盘的文件操作
+（主题改名、资料放进主题等，契约里 `topics.rename`、`books.moveToTopic` 已定形状但没接上）；设置页经 `x.*` 内部操作调服务的几样
+（备份列表与恢复、体检报告、按天用量，见 knowledge-service.md 第 4 节）。界面一侧的细节见 [state-navigation.md](state-navigation.md) §1–§2。
 
 ## 10. 今天的通道去哪
 
@@ -134,14 +136,33 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `agent-event`、`agent_*` 命令 | 不变（core/agent.ts） |
 | `http.*` 代理、对话框、`openUrl`、更新器、`app:find` 等壳层能力 | 不变，属于主进程外壳，不进本契约 |
 
-## 11. 冻结与变更规则
+## 11. 变更规则（2026-12-07 放宽，架构 v2 任务 C3）
 
-- 合入 main 后冻结。任何改动单独开 PR，只改 `packages/core/src/api/` 与本文，并按 semver 升 `API_VERSION`。
-- **只加不改**（新操作、新可选参数、结果新字段、新实体种类、新设置键）：升 minor，可以由需要它的任务单独开小 PR。
-  任务 16 去裸 SQL 时补的细粒度查询，多半走这条路。
-- 改名、删除、改已有形状：升 major，要用户点头。
+契约 v1.0.0 合入时整体冻结，是为了多条线并行改同一套形状时不互相打架。并行期（架构 v2 第 0–2 批）结束后按「四件拍板的事」第 4 条放宽：
+**对外的 `tools.*` 永远稳定，其余内部操作按普通代码演进**。
 
-## 12. 全部操作（92 + 1 个反向）
+**对外面：`tools.list` / `tools.call` 与工具本身（`core/tools/defs.ts` 的名字、参数 schema、出参结构）**
+
+- 外部客户端（本地 MCP、云端中转、`.mcpb` 薄桥、用户写的提示词与 skill）依赖它们，而且不随 app 一起升级，所以**只加不改**：
+  可以加工具、加可选参数、出参加字段、加 `action` 取值；**不改名、不删、不改已有参数的含义与出参已有字段的形状**。
+- 真要淘汰：先在说明里标弃用、老名与老参数照收并在回执里提一句（`edit_page` 收老动作名就是这个做法），至少跨一个正式版再下架；
+  下架要用户点头。中英两版说明同步改，`tests/mcpToolDefs.test.ts` 守结构一致。
+- 外部客户端的权限口径（§7：只能经 `tools.*` 写）不放宽。
+
+**内部面：其余全部操作、变更批次、设置登记、`x.*` 内部操作**
+
+调用方只有 app 自己的三个进程（界面、内置助手、主进程外壳）加无头 MCP，全部随同一个版本一起发，所以：
+
+- **不再要求单独开 PR**：契约改动可以和用到它的实现、调用方放在同一个 PR 里；也不再限定「只改 `packages/core/src/api/` 与本文」。
+- **允许改名、删除、改形状**，条件是同一个 PR 里把所有调用方一起改完（`pnpm tsc --noEmit` 全绿即证明没漏），并在本文 §12 与
+  `version.ts` 的版本记录里写一行。不再需要用户逐次点头。
+- **版本号照旧升**，握手仍靠它挡住新旧进程混跑（开发时服务与界面热重载不同步、正式版自动更新换一半）：
+  只加东西升 minor；改名、删除、改已有形状升 major（握手会拒绝旧客户端，同一个 app 里不会发生，只影响混跑）；只改说明升 patch。
+- 撞写防护（§5）、原子命令的承诺（§6）、调用权限（§7）、元数据与内容分开（§3）这几条是**行为约定**，不随冻结放宽，改它们仍要用户点头。
+- 设置键：登记表（`settings.ts`）照旧是唯一入口；改键名要配内容迁移或读旧键兜底，因为用户库里存着旧值。
+- `x.*` 内部操作可以随时收进正式领域（例如 `x.backup.*` 收进 `system.*`、`x.models.usageByDay` 收进 `models.*`），按上面内部面的规则走。
+
+## 12. 全部操作（124 个 + 8 个反向 `ui.*`，以 `packages/core/src/api/ops/` 为准）
 
 「查」= 查询，「改」= 命令。调用方「全部」= ui / agent / mcp / relay / service / watcher。
 
@@ -255,6 +276,9 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `settings.getMany` | 查 | 全部 | 批量读；结果按键给，没设过的为 null |
 | `settings.set` | 改 | ui/agent/service | 写一个设置（值按登记的 schema 校验） |
 | `settings.remove` | 改 | ui/agent/service | 删回默认 |
+| `settings.legacyGet` | 查 | ui | 1.11.0（B5）：读一条不进登记表的老行（一次性修复标记、API Key 历史明文行、知识地图 v4）的原始文本，键有白名单（`core/service/legacyRows.ts`） |
+| `settings.legacySet` | 改 | ui | 写一条老行（原始文本） |
+| `settings.legacyRemove` | 改 | ui | 删一条老行 |
 | `system.info` | 查 | 全部 | 服务与数据的基本状况 |
 | `system.setWikiRoot` | 改 | ui | 换 wiki 根目录：重建索引、重启文件监听，完成后发 resync(all) |
 | `system.backup` | 改 | ui/service | 把数据库备份到备份目录（VACUUM INTO） |
@@ -265,13 +289,17 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `models.hasKey` | 查 | ui/agent/service | 某服务商的 Key 是否已配置（不返回 Key 本身） |
 | `models.agentModel` | 查 | agent | 助手下拉模型落到哪家服务商、Pi 模型 id、显示名，以及那家的 Key |
 | `models.recordUsage` | 改 | agent | 记一条模型用量（助手每轮对话后报一次） |
-| `models.usage` | 查 | ui/agent/service | 本次启动以来的模型用量：总计、按任务、按模型，加最近明细 |
+| `models.usage` | 查 | ui/agent/service | 模型用量：总计、按任务、按模型为全部历史（服务按天落库，重启不清零），明细为本次启动以来最近几条 |
 | `tools.list` | 查 | ui/agent/mcp/relay/service | 某个客户端可见的工具清单（名字、说明、参数 schema），说明按语言出 |
 | `tools.call` | 改 | ui/agent/mcp/relay/service | 调一个工具。工具的参数校验与错误文字由工具自己负责（结果里给模型看），所以工具层面的失败也是正常返回；只有工具不存在（unknown_op）、超时、取消才走错误 |
 | `ui.appContext` | 查 | service | 用户此刻在 app 里看什么（当前页面、选区、打开的资料）——get_app_context 工具的数据源 |
 | `ui.imagePreview` | 查 | service | 把一份图片资料转成给模型看的图（长边 maxEdge）；转不出来返回 null |
 | `ui.renderPdfPage` | 查 | service | 把 PDF 资料的一页画成图（长边 maxEdge）；画不出来返回 null |
 | `ui.importInto` | 命令 | service | 从外部导入进 destDir（manage_files import 的落地），走界面的导入管线 |
+| `ui.startTranscription` | 命令 | service | 1.10.0（B5）：开一次转写（transcribe_media）：找书、核对音视频与百炼 Key、没在跑才后台开跑，立即返回 |
+| `ui.transcribeState` | 查 | service | 界面这边一份音视频的转写准备状态（取字幕、解析直链还在界面做） |
+| `ui.feedDirectory` | 查 | service | 订阅的内置精选目录（跟着界面语言出） |
+| `ui.fetchFullContent` | 查 | service | 现抓一篇全文（正文解析要 DOM）；抓不动为 null |
 
 ## 13. 模型（`ops/models.ts`，1.1.0）
 
