@@ -37,6 +37,7 @@ import { createCodeTools } from './tools/codeTools.js';
 import { deepseekPageFallback, fetchUrlTool } from './tools/fetchUrl.js';
 import { createBookTextReader } from './tools/bookTextRead.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
+import { ReadVersions } from './tools/wikiWriter.js';
 import { submitResultTool } from './tools/submitResult.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 import { activateTools, loadedFromBranch, toolLoadModeFrom, toolSearchTool, type ToolLoadMode } from './tools/toolSearch.js';
@@ -397,6 +398,8 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     // 文件和通用：read / write / edit / bash（没有 bash 时换成 grep / find / ls）/ ask_user / tool_search；
     // 深读：check_feeds / manage_feeds / transcribe_media / import_file / check_maps / fetch_url / web_search。
     // Pi 自带的 tool_search、codemode、MCP 是内置扩展，SDK 会话不加载（noExtensions 也关着），这里的 tool_search 是自己写的
+    // 这个会话读过的 wiki 页面版本：read 记、write / edit 凭它带指纹（见 tools/wikiWriter.ts）
+    const readVersions = new ReadVersions();
     const customTools: ToolDefinition[] = [
       ...createFsTools(pi, {
         cwd: wikiRoot,
@@ -404,6 +407,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         withGrep: hasRipgrep(agentDir),
         // 有 bash 时只给 read（看目录、找文件、搜内容都用 bash，和 Pi 默认的四件一样）；没有 bash 才补 ls / find / grep
         listing: !bashAllowed,
+        versions: readVersions,
         bookTexts: createBookTextReader({
           wikiRoot,
           deps: ports.deps,
@@ -417,6 +421,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         sandboxProfile,
         createOnly: mode === 'background',
         checkWikiFile: (rel, content, before) => checkWikiFile(rel, content, before, ports.deps, lang),
+        versions: readVersions,
         override: opts.overrideTool,
         lang,
       }),
