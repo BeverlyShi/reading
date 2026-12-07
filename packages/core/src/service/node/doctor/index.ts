@@ -214,9 +214,10 @@ export class DataDoctor {
     const found = results.reduce((n, r) => n + r.found, 0);
     const fixed = results.reduce((n, r) => n + r.fixed, 0);
     const report: DoctorReport = { at: now(), reason, ms: Math.round(performance.now() - t0), found, fixed, issues: found - fixed, checks: results };
-    this.last = report;
     this.record(report);
     await this.persist(report).catch(() => {});
+    // 落盘之后才算「有了一份报告」：先读到内存里的再去读文件，文件不能还没写
+    this.last = report;
     return report;
   }
 
