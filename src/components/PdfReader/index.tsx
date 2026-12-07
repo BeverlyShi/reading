@@ -25,6 +25,7 @@ import { LoadingVeil } from '@/components/LoadingVeil';
 import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
 import { openPdf, PdfCancelled, PRIORITY_NEARBY, PRIORITY_VISIBLE, type PdfDocHandle, type PdfRequest, type PdfTextRun } from '@/services/pdf/pdfiumClient';
+import { getProgress } from '@/stores/entityCache';
 
 /** 尺寸停下来多久才按新倍数重画位图 */
 const RERENDER_SETTLE_MS = 150;
@@ -176,10 +177,11 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     useLayoutEffect(() => {
       if (!layout || initialPositionApplied.current) return;
       initialPositionApplied.current = true;
-      const pos = book.progress?.cfiPosition;
+      // 进度现取（不订阅，存进度不让阅读器重渲）
+      const pos = getProgress(book.id)?.position ?? book.progress?.cfiPosition;
       const parsed = pos ? parsePosition(pos) : null;
       if (parsed?.type === 'page' && parsed.page > 1) scrollToPage(parsed.page);
-    }, [layout, book.progress?.cfiPosition, scrollToPage]);
+    }, [layout, book.id, scrollToPage]);
 
     const numPages = doc?.pages.length ?? 0;
     const currentPage = layout ? currentPageAt(layout, scrollTop, viewport) + 1 : 1;

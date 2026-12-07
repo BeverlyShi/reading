@@ -18,6 +18,7 @@ import { appendCiteToPage, createSummaryWithCite } from '@/services/wiki/citeTo'
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { PeekContext } from './peekContext';
+import { useWikiStructure } from '@/hooks/data';
 
 /** 没有主题时最多列几篇全库最近的总结 */
 const RECENT_LIMIT = 8;
@@ -37,7 +38,7 @@ export function CiteMenu({ node, topicRel, excludeRel, onDone, className, style 
   style?: React.CSSProperties;
 }) {
   const { t } = useTranslation('editor');
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const openPeek = useContext(PeekContext);
   const [busy, setBusy] = useState(false);
   const inTopic = !!topicRel && index.byRel.get(topicRel)?.type === 'question';

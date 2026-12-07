@@ -11,13 +11,13 @@ import { cn } from '@/lib/utils';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import type { Book } from '@/types/book';
-import { useBookStore } from '@/stores/bookStore';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { CheckBox } from './AssignTopicsDialog';
 import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from './TopicDialogs';
 import { FormatTile, truncateTitle } from './topicVisuals';
 import { useTranslation } from 'react-i18next';
+import { useBooks } from '@/hooks/data';
 
 export function AddMaterialsDialog({ open, topicTitle, topicRel, existingBookIds, index, onOpenChange, onImport, onConfirm }: {
   open: boolean;
@@ -58,7 +58,7 @@ function PickBody({ topicTitle, topicRel, existingBookIds, index, onCancel, onIm
   onConfirm: (bookIds: string[]) => void;
 }) {
   const { t } = useTranslation('topics');
-  const books = useBookStore(s => s.books);
+  const books = useBooks();
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   const [picked, setPicked] = useState<string[]>([]);
   const [query, setQuery] = useState('');

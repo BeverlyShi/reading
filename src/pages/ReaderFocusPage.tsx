@@ -23,9 +23,9 @@ import { MaterialMenu } from '@/components/materials/MaterialActions';
 import { SingleTabStrip } from '@/components/wiki/SingleTabStrip';
 import { useIsWide } from '@/components/wiki/usePageTabs';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
-import { useBookStore } from '@/stores/bookStore';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
 import type { ReaderEmbedded } from '@/types/reader';
+import { useBook } from '@/hooks/data';
 
 const NOOP = () => {};
 
@@ -47,7 +47,7 @@ export function ReaderFocusPage({ bookId, from, locate, onLocated, onBack, onOpe
   onDeleted: () => void;
 }) {
   const { t } = useTranslation('reader');
-  const book = useBookStore(s => s.books.find(b => b.id === bookId));
+  const book = useBook(bookId);
   const topBarSlot = useAppTopBarStore(s => s.actionsSlot);
   const focused = useAppTopBarStore(s => s.readerFocus);
   const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);

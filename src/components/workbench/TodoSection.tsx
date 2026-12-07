@@ -40,6 +40,7 @@ import { truncateTitle } from '@/components/topics/topicVisuals';
 import { LinkTopicDialog } from './LinkTopicDialog';
 import { useTranslation } from 'react-i18next';
 import i18n, { currentUiLanguage } from '@/i18n';
+import { useWikiStructure } from '@/hooks/data';
 
 /** 「已完成」折叠的开合（单机偏好，丢了无害） */
 export const TODO_DONE_OPEN_KEY = 'wenji.todoDoneOpen';
@@ -264,7 +265,7 @@ export function TodoSection({ onOpenTopic }: {
   const error = useTodoStore(s => s.error);
   const root = useWikiStore(s => s.root);
   const chooseRoot = useWikiStore(s => s.chooseRoot);
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const [doneOpen, setDoneOpen] = useState(readDoneOpen);

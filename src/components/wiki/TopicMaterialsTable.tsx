@@ -18,7 +18,6 @@ import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import { FORMAT_NAME } from '@/services/library/materialsFilter';
-import { useBookStore } from '@/stores/bookStore';
 import {
   DEFAULT_TOPIC_MATERIALS_SORT, useTopicMaterialsViewStore, type TopicMaterialsFilter, type TopicMaterialsSortKey,
 } from '@/stores/topicMaterialsViewStore';
@@ -32,6 +31,7 @@ import { DeleteMaterialDialog } from '@/components/materials/DeleteMaterialDialo
 import { bookTabRel } from './DocCard';
 import { TOPIC_MATERIAL_CATEGORIES, topicMaterialItems, type TopicMaterialItem } from './topicMaterials';
 import { mapCategoryOf, typeDotClass } from './wikiVisuals';
+import { useBooks } from '@/hooks/data';
 
 /** 一次加载的行数 */
 export const TOPIC_TABLE_PAGE = 40;
@@ -76,7 +76,7 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
   const { t } = useTranslation('materials');
   const latest = useRef(props);
   latest.current = props;
-  const books = useBookStore(s => s.books);
+  const books = useBooks();
   const filter = useTopicMaterialsViewStore(s => s.filterByTopic[topic.rel] ?? 'all');
   const query = useTopicMaterialsViewStore(s => s.queryByTopic[topic.rel] ?? '');
   const sort = useTopicMaterialsViewStore(s => s.sortByTopic[topic.rel] ?? DEFAULT_TOPIC_MATERIALS_SORT);
