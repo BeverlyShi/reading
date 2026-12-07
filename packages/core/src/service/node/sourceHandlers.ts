@@ -14,6 +14,7 @@ import {
   listChapterChunksFromDb,
   listIndexStatusFromDb,
   readUiLanguageFromDb,
+  saveBookPagesToDb,
 } from '../../node/deps.js';
 import { resolveApiKey, createNodeHttp } from '../../node/http.js';
 import { createNodeRetrievalPortsWithProbe } from '../../node/retrievalPorts.js';
@@ -50,6 +51,11 @@ export function createSourceHandlers(deps: { db: SqlExecutor }): PartialHandlers
     'books.transcript': async ({ id }) => transcriptSegmentsFromDb(db, id),
     'books.chapters': async ({ id }) => bookChaptersFromDb(db, id),
     'books.pages': async ({ id }) => listBookPagesFromDb(db, id),
+    // 扫描版识字后回写逐页文字（任务 14b：内置助手改成只读连库，识字结果经服务写）。只动 book_pages，书的元数据不变，不发 book 变更
+    'books.savePages': async ({ id, pages }) => {
+      await saveBookPagesToDb(db, id, pages);
+      return null;
+    },
     'books.indexStatus': async () => listIndexStatusFromDb(db),
     'chunks.get': async ({ id }) => findChunkFromDb(db, id),
     'chunks.ofChapter': async ({ chapterChunkId }) => listChapterChunksFromDb(db, chapterChunkId),

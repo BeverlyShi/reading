@@ -47,6 +47,7 @@ import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
 import { registerWikiTxn } from './wikiTxn.js';
+import { createToolHandlers } from './toolHandlers.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
 
 export { DataDirLockedError, describeHolder, type LockHolder } from '../../db/lock.js';
@@ -457,6 +458,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     ...opts.transcribe,
   });
   Object.assign(handlers, createTranscribeHandlers(transcribe));
+  // 任务 14b：主题与页面那四件工具在服务里执行（写入带着发起方走上面的写入命令）
+  Object.assign(handlers, createToolHandlers({ db: repo.db, wiki: wikiIndex, handlers, callUi: (op, args, timeoutMs) => server.callUi(op, args, timeoutMs) }));
   // 数据体检（任务 A3）：只读为主，自动修复限派生物与垃圾；结果写诊断日志，不打扰用户
   const dataDoctor = new DataDoctor({ db: repo.db, exclusive: repo.exclusive, dataDir, wiki: wikiIndex, note });
   doctor = dataDoctor;

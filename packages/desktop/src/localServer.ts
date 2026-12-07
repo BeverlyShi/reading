@@ -19,7 +19,7 @@ import { extensionTokenPath } from '@reading/core/paths';
 import { isUiEn, tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { emit } from './ipc';
-import { callTimeoutMs, DispatchError, dispatchToFrontend, timeoutMessage } from './toolBridge';
+import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage } from './toolBridge';
 
 export const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -144,7 +144,7 @@ async function handleCall(req: http.IncomingMessage, res: http.ServerResponse): 
   }
   const timeout = callTimeoutMs(tool);
   try {
-    const reply = await dispatchToFrontend('tools/call', tool, args, timeout);
+    const reply = await dispatchTool('mcp', 'tools/call', tool, args as Record<string, unknown>, timeout);
     respond(
       res,
       200,

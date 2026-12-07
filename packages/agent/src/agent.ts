@@ -213,9 +213,12 @@ async function openDefaultPorts(dataDir?: string): Promise<DefaultPorts> {
   const { openAppDb } = await import('@reading/core/db/node');
   const { createNodeToolDeps, readWikiRootFromDb } = await import('@reading/core/node');
   const { callApp, isAppRunning } = await import('@reading/mcp/appBridge');
-  const db = await openAppDb(dataDir, { migrate: false });
+  // 只读连库（架构 v2）：写一律经 app（知识库服务独占写）；识字回写逐页文字经服务的 books.savePages
+  const db = await openAppDb(dataDir, { readOnly: true });
+  const { routeToolCalls, serviceDeps } = await import('./toolService.js');
   return {
-    ports: { deps: createNodeToolDeps(db), isAppRunning, callApp },
+    // 主题工具：接上了服务端口就交给服务执行（toolService.ts），其余经本地端口交给 app
+    ports: { deps: serviceDeps(createNodeToolDeps(db)), isAppRunning, callApp: routeToolCalls(callApp) },
     close: () => db.close(),
     wikiRoot: () => readWikiRootFromDb(db),
   };

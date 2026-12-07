@@ -10,6 +10,7 @@ export * from './lang.js';
 export * from './defs.js';
 export * from './args.js';
 export * from './pending.js';
+export * from './serviceRoute.js';
 export * from './fuzzy.js';
 export { pickNamed, firstSentence, localMinute, type CandidateFacts, type PickSpec } from './pickNamed.js';
 export * from './format.js';

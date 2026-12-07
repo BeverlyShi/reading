@@ -14,6 +14,7 @@ import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { isAgentTaskSkill, splitAttachmentBlock, splitContextBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
 import { isProviderId } from '@reading/core/gateway';
 import { setHandedKeys } from '@reading/core/keychain';
+import { setToolServiceClient } from './toolService.js';
 import { createPortApiClient, fromEmitterPort, type EmitterPortLike, type PortApiClient } from '@reading/core/service/client';
 import type {
   AgentAttachment,
@@ -48,6 +49,8 @@ export function connectModelService(port: HostPort): PortApiClient | null {
   if (!port.onServicePort) return null;
   const client = createPortApiClient({ origin: 'agent' });
   port.onServicePort(p => client.attach(fromEmitterPort(p)));
+  // 主题工具也经这条连接交给服务执行（任务 14b）
+  setToolServiceClient(client);
   // write / edit 改 wiki 页面也经这条连接交给服务（pages.write，记成 AI 编辑；见 tools/wikiWriter.ts）
   setWikiWriteClient(client);
   setAgentModelSource({

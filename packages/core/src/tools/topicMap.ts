@@ -13,7 +13,7 @@
  */
 
 import { asString } from './args.js';
-import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, wikiBody } from './browseTopics.js';
+import { PAGE_TYPE_LABEL, bookShortId, canonicalKind, wikiBody } from './browseTopics/shared.js';
 import { formatArg } from './format.js';
 import { collapseModules } from './moduleFold.js';
 import { pick, type Bilingual } from './lang.js';
