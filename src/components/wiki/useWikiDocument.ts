@@ -41,7 +41,8 @@ import type { WikiPageType } from '@/services/wiki/wikiIndex';
 import { isTopicRel, pageTitleOfRel } from '@/services/wiki/wikiLayout';
 import { syncTopicIntroStatuses } from '@/services/topics/topicIntro';
 import { useWikiStore } from '@/stores/wikiStore';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { usePageSelect } from '@/hooks/data';
 import { usePageReview, type PageReview } from './usePageReview';
 import { discardWikiWrites, resumeWikiWrites, useWikiAutoSave, type WikiSaveState } from './useWikiAutoSave';
 
@@ -145,8 +146,10 @@ export function seedWikiDocument(root: string, rel: string, text: string): void 
 export function useWikiDocument(rel: string): WikiDocument {
   const root = useWikiStore(s => s.root);
   const lastExternalWrite = useWikiStore(s => s.lastExternalWrite);
-  const { index, updatePageSoon, applyDraft } = useWikiIndex();
-  const pageType = index.byRel.get(rel)?.type;
+  // 只要这一页的类型：保存后摘要、修改时间变了不牵动编辑器所在的整页
+  const pageType = usePageSelect(rel, page => page?.type);
+  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
+  const applyDraft = useWikiIndexStore(s => s.applyDraft);
   const isTopic = isTopicRel(rel);
 
   const [content, setContent] = useState('');

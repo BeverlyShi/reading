@@ -31,10 +31,10 @@ import { magazineIssueFormat } from '@/services/feed/magazineFeeds';
 import { downloadRemoteEbook } from '@/services/feed/remoteEbook';
 import { formatBytes } from '@/services/feed/magazineFeeds';
 import { watchRemoteEbookProgress, type RemoteEbookProgress } from '@/services/feed/remoteEbook';
-import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore } from '@/stores/inboxStore';
 import type { FeedItem } from '@/services/feed/types';
 import { CollectSplitButton, SavedTag, useCollectItem, useSavedTopicLabel } from './CollectControls';
+import { useBook } from '@/hooks/data';
 
 const NOOP = () => {};
 
@@ -137,7 +137,7 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
   const [reading, setReading] = useState<{ href?: string; nonce: number } | null>(null);
   const [lastRead, setLastRead] = useState<{ title: string; href: string } | null>(null);
   // 已收录：阅读器换成库里那一本（选中文字有操作条、划线和进度都记在那本上），不再是只看不留痕的临时书
-  const savedBook = useBookStore(s => (item?.savedBookId ? s.books.find(b => b.id === item.savedBookId) : undefined));
+  const savedBook = useBook(item?.savedBookId);
   /** 阅读器当前读到的位置；收录那一刻换成库里那本时接着这里读（点某篇时清掉，改从那篇开头） */
   const positionRef = useRef<string | null>(null);
 

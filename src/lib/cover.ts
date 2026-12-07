@@ -1,4 +1,5 @@
 import { Book, ReadingStatus } from "@/types/book";
+import { getProgress } from "@/stores/entityCache";
 
 const COVER_COLORS = [
   '#1a1a2e', '#16213e', '#1a472a', '#2d1b69',
@@ -15,7 +16,8 @@ export function getPlaceholderColor(title: string): string {
 }
 
 export function getReadingStatus(book: Book): ReadingStatus {
-  const pct = book.progress?.progressPercent ?? 0;
+  // 进度走 progress 实体（Book.progress 只是书库加载那一刻的快照）
+  const pct = getProgress(book.id)?.progressPercent ?? book.progress?.progressPercent ?? 0;
   if (pct >= 100) return 'done';
   if (pct > 0) return 'reading';
   return 'unread';

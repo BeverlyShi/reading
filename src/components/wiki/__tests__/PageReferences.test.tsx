@@ -7,6 +7,8 @@ const books = vi.hoisted(() => [
   { id: 'alb1', title: '京都', format: 'photos' },
   { id: 'b1', title: '思考快与慢', format: 'epub' },
 ]);
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (sel: (s: { books: typeof books }) => unknown) => sel({ books }),
 }));

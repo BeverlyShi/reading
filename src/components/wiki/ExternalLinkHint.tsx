@@ -23,9 +23,9 @@ import { cn } from '@/lib/utils';
 import type { Book } from '@/types/book';
 import { isImportableHref, linkCardState, normalizeLinkUrl } from '@/services/wiki/linkImport';
 import { useLinkImportStore } from '@/stores/linkImportStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { LINK_HINT_DELAY } from './LinkHint';
 import { importLinkIntoPage, relinkPage } from './linkImportActions';
+import { useWikiStructure } from '@/hooks/data';
 
 /** 鼠标离开「链接 + 通道 + 卡片」这块区域后多久收起 */
 const CARD_HIDE_DELAY = 250;
@@ -166,7 +166,7 @@ export function LinkImportCard({ url, rel, getTopicRel, books }: {
   books: readonly Book[];
 }) {
   const { t } = useTranslation('editor');
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const key = normalizeLinkUrl(url);
   const job = useLinkImportStore(s => s.jobs[key]);
   const topicRel = getTopicRel?.();

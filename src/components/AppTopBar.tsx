@@ -20,13 +20,12 @@ import { ChevronLeft, Maximize2 } from '@/components/ui/icons';
 import { Breadcrumb, type BreadcrumbItem } from '@/components/Breadcrumb';
 import { useAppTopBarStore } from '@/stores/appTopBarStore';
 import { useIsWide } from '@/components/wiki/usePageTabs';
-import { useBookStore } from '@/stores/bookStore';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { pageTitleOfRel } from '@/services/wiki/wikiLayout';
+import { useBook, useWikiStructure } from '@/hooks/data';
 
 export function AppTopBar({
   scene,
@@ -53,8 +52,8 @@ export function AppTopBar({
   onOpenTriage?: () => void;
 }) {
   const { t } = useTranslation('app');
-  const book = useBookStore(s => (bookId ? s.books.find(b => b.id === bookId) : undefined));
-  const { index } = useWikiIndex();
+  const book = useBook(bookId);
+  const index = useWikiStructure();
   const setActionsSlot = useAppTopBarStore(s => s.setActionsSlot);
   const focused = useAppTopBarStore(s => s.readerFocus);
   const setReaderFocus = useAppTopBarStore(s => s.setReaderFocus);

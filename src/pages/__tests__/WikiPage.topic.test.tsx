@@ -92,6 +92,8 @@ const wikiStore = vi.hoisted(() => Object.assign(
 
 const loadBooks = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 vi.mock('@/stores/treeImportStore', () => ({ useTreeImportStore: { getState: () => ({ enqueue: vi.fn(), retry: vi.fn() }) } }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({ useBookStore: (select: (value: { books: Book[]; loadBooks: typeof loadBooks }) => unknown) => select({ books: state.books, loadBooks }) }));
 vi.mock('@/services/topics/createOutput', async () => ({
   ...await vi.importActual<typeof import('@/services/topics/createOutput')>('@/services/topics/createOutput'),
@@ -118,12 +120,16 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, refresh: state.refreshIndex }),
   settleRenamedPages: (...args: unknown[]) => { state.calls.push('settleRenamedPages'); return state.settleRenamedPages(...args); },
   // 新建页面先把这一页记进索引：记过的 rel 就算索引里有
-  useWikiIndexStore: {
-    getState: () => ({
-      applyDraft: (rel: string) => { state.calls.push('applyDraft'); state.drafted.add(rel); },
-      index: { byRel: { has: (rel: string) => state.drafted.has(rel) || state.index.byRel.has(rel) } },
-    }),
-  },
+  useWikiIndexStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ index: state.index, refresh: state.refreshIndex }),
+    {
+      getState: () => ({
+        applyDraft: (rel: string) => { state.calls.push('applyDraft'); state.drafted.add(rel); },
+        index: { byRel: { has: (rel: string) => state.drafted.has(rel) || state.index.byRel.has(rel) } },
+      }),
+    },
+  ),
+  useWikiIndexLoader: () => {},
 }));
 vi.mock('@/components/materials/DeleteMaterialDialog', () => ({ DeleteMaterialDialog: () => null }));
 vi.mock('@/components/wiki/useWikiDocument', () => ({

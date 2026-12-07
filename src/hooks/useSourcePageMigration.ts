@@ -11,7 +11,7 @@
  *     （免得每次刷新索引都报一遍），下次打开 app 再迁。
  */
 
-import { useEffect } from 'react';
+import { useWikiWatch } from '@/hooks/data';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
@@ -77,14 +77,10 @@ export async function runSourceMigration(): Promise<void> {
 }
 
 export function useSourcePageMigration() {
-  const root = useWikiStore(s => s.root);
-  const tree = useWikiStore(s => s.tree);
-  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const loading = useWikiIndexStore(s => s.loading);
-
-  useEffect(() => {
+  // 不订阅进 App 的渲染：状态变了在 store 外看一眼（见 useWikiWatch）
+  useWikiWatch(['root', 'tree', 'indexedRoot', 'loading'], ({ root, tree, indexedRoot, loading }) => {
     if (!root || indexedRoot !== root || loading) return;
     if (pendingSourceRels(root, tree).length === 0) return;
     void runSourceMigration();
-  }, [root, tree, indexedRoot, loading]);
+  });
 }

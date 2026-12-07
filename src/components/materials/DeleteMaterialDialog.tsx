@@ -14,7 +14,6 @@ import { setBooksTopics } from '@/services/topics/setBooksTopics';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useBookStore } from '@/stores/bookStore';
 import { usePhotoStore } from '@/stores/photoStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
@@ -25,6 +24,7 @@ import {
 import { DANGER, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { Trans, useTranslation } from 'react-i18next';
+import { useWikiStructure } from '@/hooks/data';
 
 export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange, onDeleted }: {
   /** 待删资料；null = 不开 */
@@ -38,7 +38,7 @@ export function DeleteMaterialDialog({ book, books, skipTopicRels, onOpenChange,
 }) {
   const { t } = useTranslation('materials');
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const removeBook = useBookStore(s => s.removeBook);
   const [busy, setBusy] = useState(false);
 

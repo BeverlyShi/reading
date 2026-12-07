@@ -23,6 +23,8 @@ import {
   type WikiIndex,
 } from '@/services/wiki/wikiIndex';
 import { listTree } from '@/services/wiki/wikiService';
+import { shareWikiIndex } from '@/services/wiki/shareWikiIndex';
+import { connectWikiIndexBridge } from './entityBridge';
 import { getBookLocations, onBookLocationsChanged } from '@/services/bookLocationService';
 import { useWikiStore } from './wikiStore';
 
@@ -153,6 +155,14 @@ function sameMapContent<V>(a: ReadonlyMap<string, V>, b: ReadonlyMap<string, V>)
   return true;
 }
 
+/**
+ * 要发布的新索引与现有索引做结构共享（见 shareWikiIndex）：没变的页对象 / 反链数组沿用旧引用，
+ * 整份都没变就返回现有索引本身——调用方据此跳过 setState，按页订阅的组件只在自己那页变了才重渲。
+ */
+function shareWithCurrent(next: WikiIndex): WikiIndex {
+  return shareWikiIndex(useWikiIndexStore.getState().index, next);
+}
+
 /** 书库的原文位置变了：有底就换一份位置重新装配（不读盘）；正在全量重建就等它建完再换 */
 async function rebindLocations(): Promise<void> {
   const store = useWikiIndexStore.getState();
@@ -162,7 +172,7 @@ async function rebindLocations(): Promise<void> {
   const locations = await getBookLocations().catch(() => null);
   const now = useWikiIndexStore.getState();
   if (!locations || seq !== buildSeq || now.loading || now.indexedRoot !== useWikiStore.getState().root) return;
-  const next = rebindBookLocations(now.index, locations);
+  const next = shareWithCurrent(rebindBookLocations(now.index, locations));
   if (next !== now.index) useWikiIndexStore.setState({ index: next, warnings: next.warnings });
 }
 
@@ -207,8 +217,8 @@ async function updateOnePage(root: string, rel: string) {
   const store = useWikiIndexStore.getState();
   if (store.loading || seq !== buildSeq || root !== useWikiStore.getState().root) return;
 
-  const next = updateWikiIndexPage(store.index, rel, text, Date.now());
-  useWikiIndexStore.setState({ index: next, warnings: next.warnings });
+  const next = shareWithCurrent(updateWikiIndexPage(store.index, rel, text, Date.now()));
+  if (next !== store.index) useWikiIndexStore.setState({ index: next, warnings: next.warnings });
 
   void reconcile(root, [{ rel, content: text }])
     .then(attribution => { if (seq === buildSeq) useWikiIndexStore.setState({ attribution }); })
@@ -271,8 +281,9 @@ export async function settleRenamedPages(
   let next = useWikiIndexStore.getState().index;
   for (const move of moved) next = moveWikiIndexPage(next, move.from, move.to, move.text, now);
   for (const page of rewritten) next = updateWikiIndexPage(next, page.rel, page.text, now);
+  next = shareWithCurrent(next);
   useWikiStore.setState({ tree });
-  useWikiIndexStore.setState({ index: next, warnings: next.warnings });
+  if (next !== useWikiIndexStore.getState().index) useWikiIndexStore.setState({ index: next, warnings: next.warnings });
 }
 
 export const useWikiIndexStore = create<WikiIndexStore>(set => ({
@@ -306,7 +317,7 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
     const page = store.index.byRel.get(rel);
     // 拿索引里这一页现有的同类字段当基准：上一笔草稿并进去过就是它，被全量重建盖回磁盘版也跟着回来
     if (page && pageLinkSignature(page) === linkSignature(rel, text, indexLayoutContext(store.index))) return;
-    const next = updateWikiIndexPage(store.index, rel, text, page?.mtimeMs ?? null);
+    const next = shareWithCurrent(updateWikiIndexPage(store.index, rel, text, page?.mtimeMs ?? null));
     if (next === store.index) return;
     set({ index: next, warnings: next.warnings });
   },
@@ -377,9 +388,10 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
     // 盘面与上一趟一模一样、索引期间也没被别处改过：沿用旧索引对象，侧栏 / 树 / 地图都不用重算
     const unchanged = !!lastBuild && lastBuild.root === root && lastBuild.index === now.index
       && lastBuild.treeSig === treeSig && lastBuild.locSig === locSig && sameTexts(lastBuild.texts, texts);
-    const index = unchanged ? now.index : built$;
+    // 同一个根上重建：与现有索引结构共享，只有真变了的页换新对象
+    const index = unchanged ? now.index : (now.indexedRoot === root ? shareWikiIndex(now.index, built$) : built$);
     lastBuild = { root, index, treeSig, texts, locSig };
-    if (unchanged) {
+    if (unchanged || index === now.index) {
       if (now.loading || now.error !== null) set({ loading: false, error: null });
     } else {
       set({ index, indexedRoot: root, warnings: index.warnings, loading: false, error: null });
@@ -411,22 +423,19 @@ export const useWikiIndexStore = create<WikiIndexStore>(set => ({
   },
 }));
 
+// 过渡期，任务 6/9 推真批次后删除：索引变化本地差分成页面 / 反链变更批次，喂给 entityCache（窄订阅 hook 的数据源）
+connectWikiIndexBridge(useWikiIndexStore);
+
 /**
- * 索引消费口：根变化时重建；窗口重新聚焦时在后台对一遍盘（全应用一个监听，见 onWindowFocus）。
+ * 索引的加载口（不订阅索引本身）：根变化时重建；窗口重新聚焦时在后台对一遍盘（全应用一个监听，见 onWindowFocus）。
  * 没有文件监听时 2 秒内不重复刷，外部工具直接改盘全靠这一趟兜底；监听接上后外部改动由 useWikiWatcher
  * 逐批跟上，切回窗口只做 5 分钟一次的低频兜底。盘面没变时索引对象原样保留。
  * 页面自己写盘的改动不必等失焦：落盘后调 updatePageSoon(rel)，攒一下只重读这一页。
+ *
+ * 只要「有索引可用」而不读它的组件（启动遮罩、工作台）挂这个；要读页面用 src/hooks/data 的窄 hook。
  */
-export function useWikiIndex() {
-  const index = useWikiIndexStore(s => s.index);
-  const loading = useWikiIndexStore(s => s.loading);
-  const warnings = useWikiIndexStore(s => s.warnings);
-  const attribution = useWikiIndexStore(s => s.attribution);
-  const reviewStates = useWikiIndexStore(s => s.reviewStates);
+export function useWikiIndexLoader(): void {
   const refresh = useWikiIndexStore(s => s.refresh);
-  const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
-  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
-  const applyDraft = useWikiIndexStore(s => s.applyDraft);
   const root = useWikiStore(s => s.root);
 
   // 只在这个根还没建过索引时建：切页挂载不再整库重读（重读期间侧栏「待归类」、地图都会闪一下）。
@@ -442,6 +451,22 @@ export function useWikiIndex() {
     if (focusUsers++ === 0) window.addEventListener('focus', onWindowFocus);
     return () => { if (--focusUsers === 0) window.removeEventListener('focus', onWindowFocus); };
   }, []);
+}
 
+/**
+ * 整份索引的消费口（加载口 + 订阅整份索引 / 归属 / 审查三态）。整份订阅意味着任何一页保存都重渲，
+ * 只给确实展示全库的页面（主题总览）用；其余组件用 src/hooks/data 的窄 hook。
+ */
+export function useWikiIndex() {
+  useWikiIndexLoader();
+  const index = useWikiIndexStore(s => s.index);
+  const loading = useWikiIndexStore(s => s.loading);
+  const warnings = useWikiIndexStore(s => s.warnings);
+  const attribution = useWikiIndexStore(s => s.attribution);
+  const reviewStates = useWikiIndexStore(s => s.reviewStates);
+  const refresh = useWikiIndexStore(s => s.refresh);
+  const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
+  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
+  const applyDraft = useWikiIndexStore(s => s.applyDraft);
   return { index, loading, warnings, attribution, reviewStates, refresh, refreshSoon, updatePageSoon, applyDraft };
 }
