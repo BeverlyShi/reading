@@ -181,12 +181,12 @@ function RestoreRow() {
         </p>
       )}
       {open && (
-        <div className="max-h-48 overflow-y-auto rounded-md border border-border/60" data-testid="backup-list">
+        <div className="max-h-48 overflow-y-auto rounded-md border border-border-soft" data-testid="backup-list">
           {sorted.length === 0 ? (
             <p className="px-3 py-2 text-meta text-muted-foreground">{backups ? t('data.noBackups') : t('data.doctorLoading')}</p>
           ) : (
             sorted.map(b => (
-              <div key={`${b.kind}/${b.name}`} className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-border/40 last:border-b-0">
+              <div key={`${b.kind}/${b.name}`} className="flex items-center justify-between gap-2 px-3 py-1.5 border-b border-border-soft last:border-b-0">
                 <span className="text-meta text-foreground tabular-nums">{when(b.at)}</span>
                 <span className="text-meta text-muted-foreground flex-1">{t(`data.kind.${b.kind}`)} · {size(b.bytes)}</span>
                 <Button variant="ghost" size="sm" disabled={busy} onClick={() => { void restore(b); }}>
