@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { openUrl } from '@/platform';
+import { invoke, openUrl } from '@/platform';
 import {
   Dialog,
   DialogContent,
@@ -23,6 +23,8 @@ import { getKeychainKey, saveKeychainKey } from '@/services/apiKeyStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useUpdateStore } from '@/stores/updateStore';
 import { checkForUpdateResult, getAppVersion } from '@/services/updater';
+import { flushDiag } from '@/services/diagSink';
+import { isTauri } from '@/services/env';
 
 interface ApiKeySettingsDialogProps {
   open: boolean;
@@ -142,6 +144,34 @@ function AboutSection() {
           {checkState === 'error' && t('about.checkFailed')}
         </p>
       )}
+      <DiagnosticsRow />
+    </div>
+  );
+}
+
+/** 导出本地诊断日志（错误、长任务、慢命令；主进程拼成一个文件，弹保存框） */
+function DiagnosticsRow() {
+  const { t } = useTranslation('settings');
+  const [busy, setBusy] = useState(false);
+  if (!isTauri()) return null;
+  const handleExport = async () => {
+    setBusy(true);
+    try {
+      await flushDiag();
+      const path = await invoke<string | null>('diag_export');
+      if (path) toast.success(t('about.exportDiagnosticsDone', { path }));
+    } catch {
+      toast.error(t('about.exportDiagnosticsFailed'));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex items-center justify-between gap-2 pt-1">
+      <span className="text-meta text-muted-foreground">{t('about.exportDiagnosticsHint')}</span>
+      <Button variant="outline" size="sm" className="shrink-0" disabled={busy} onClick={() => { void handleExport(); }}>
+        {t('about.exportDiagnostics')}
+      </Button>
     </div>
   );
 }

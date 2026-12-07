@@ -11,6 +11,7 @@ import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
 import { runCommand } from './commands';
 import { dbExecute, dbSelect, openDb } from './db';
+import { sqlShape, timed } from './diagMain';
 import { installDownloadedUpdate } from './updater';
 
 interface DialogFilter {
@@ -40,7 +41,7 @@ export function emit(name: string, payload: unknown): void {
 
 export function registerIpc(): void {
   // ── 命令 ──
-  ipcMain.handle('wenji:cmd', (_e, cmd: string, args?: Record<string, unknown>) => runCommand(cmd, args ?? {}));
+  ipcMain.handle('wenji:cmd', (_e, cmd: string, args?: Record<string, unknown>) => timed('cmd', cmd, () => runCommand(cmd, args ?? {})));
 
   // ── 数据库 ──
   ipcMain.handle('wenji:db:load', (_e, url: string) => {
@@ -48,8 +49,9 @@ export function registerIpc(): void {
     openDb();
     return true;
   });
-  ipcMain.handle('wenji:db:execute', (_e, sql: string, params?: unknown[]) => dbExecute(sql, params));
-  ipcMain.handle('wenji:db:select', (_e, sql: string, params?: unknown[]) => dbSelect(sql, params));
+  // 慢于阈值的记进诊断日志（只记「动词 + 表名」）；耗时含排队，正是界面等的时间
+  ipcMain.handle('wenji:db:execute', (_e, sql: string, params?: unknown[]) => timed('db', sqlShape(sql), () => dbExecute(sql, params)));
+  ipcMain.handle('wenji:db:select', (_e, sql: string, params?: unknown[]) => timed('db', sqlShape(sql), () => dbSelect(sql, params)));
 
   // ── 打开链接 ──
   ipcMain.handle('wenji:shell:openUrl', (_e, url: string) => {

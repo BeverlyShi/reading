@@ -1,8 +1,9 @@
 /**
- * errorLogSink.ts — 开发态全局报错日志落盘 (BEV-349)
+ * errorLogSink.ts — 全局报错日志 (BEV-349)
  *
  * 设计约束：
- *  - 只在 dev + Tauri 环境下激活；pnpm dev（纯浏览器）下 no-op；生产构建 tree-shake。
+ *  - 桌面壳里（正式版、开发版）都捕获，交给 diagSink 写进本地诊断日志（滚动保留，设置里可导出）；
+ *    开发版另外照旧逐会话落一份 dev-logs/error-log/（下面几条说的是这份）。pnpm dev（纯浏览器）下 no-op。
  *  - 捕获五类错误：window.error (JS 异常)、resource error (资源加载)、unhandledrejection、console.error 拦截、React ErrorBoundary。
  *  - 落点：$APPDATA/dev-logs/error-log/，一个会话一个文件（会话启动时戳时间）。
  *  - 格式：NDJSON（每行一个 JSON 记录）。
@@ -12,6 +13,7 @@
  */
 
 import { isTauri } from './env';
+import { diagRecord } from './diagSink';
 
 // ── 全局状态 ──
 
@@ -43,9 +45,14 @@ declare global {
 
 // ── 内部工具 ──
 
-/** 总开关：DEV && Tauri && 未被运行时关闭 */
+/** 开发版逐会话文件的开关：DEV && 桌面壳 && 未被运行时关闭 */
 function sinkEnabled(): boolean {
   return import.meta.env.DEV && isTauri() && window.__errorLogSink !== false;
+}
+
+/** 捕获开关：桌面壳里正式版也捕获（送诊断日志），纯浏览器不装 */
+function captureEnabled(): boolean {
+  return isTauri() && window.__errorLogSink !== false;
 }
 
 // ── 记录类型 ──
@@ -146,6 +153,14 @@ function getCurrentRoute(): string {
  * 记录错误（供 ErrorBoundary 调用）
  */
 export async function logError(record: Omit<ErrorRecord, 'ts' | 'route'>): Promise<void> {
+  if (!captureEnabled()) return;
+  // 诊断日志：只留消息和堆栈的前段（diagSink 按页面类型标注，不记路由里的文件路径）
+  diagRecord({
+    kind: record.kind,
+    message: record.message.slice(0, 500),
+    stack: record.stack?.slice(0, 2000) ?? undefined,
+    componentStack: record.componentStack?.slice(0, 1000) ?? undefined,
+  });
   if (!sinkEnabled()) return;
 
   const fullRecord: ErrorRecord = {
@@ -164,7 +179,7 @@ export async function logError(record: Omit<ErrorRecord, 'ts' | 'route'>): Promi
  *  - console.error 拦截：包一层，先原样调用，再序列化落盘
  */
 export function installGlobalErrorHandlers(): void {
-  if (!sinkEnabled() || handlersInstalled) return;
+  if (!captureEnabled() || handlersInstalled) return;
 
   handlersInstalled = true;
 

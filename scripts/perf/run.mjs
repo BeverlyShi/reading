@@ -1,0 +1,284 @@
+#!/usr/bin/env node
+/**
+ * 性能预算：用正式构建的真 app 跑 7 个场景，和预算表对比（见 README.md）。
+ *
+ *   pnpm perf                    构建 + 全部场景（默认每个场景 3 轮）
+ *   pnpm perf --skip-build       用现成的 dist/ 与 packages/desktop/dist/
+ *   pnpm perf --only typing,pdf  只跑这几个
+ *   pnpm perf --rounds 5
+ *
+ * Linux 无显示器时套 xvfb-run：xvfb-run -a pnpm perf
+ * 结果打到终端，并写进 scripts/perf/.results/<时间>.json（不进 git）。
+ */
+
+import { execFileSync, spawnSync } from 'node:child_process';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { installMeters, launchFresh, longTasksSince, now, prepareGolden, REPO, dismissOnboarding, electronBinary } from './app.mjs';
+import { BIG_PAGE, BIG_SECTIONS, BIG_TOPIC, PDF_TITLE } from './fixture.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const { _electron } = require('playwright-core');
+
+// ── 参数 ──
+const argv = process.argv.slice(2);
+const flag = n => argv.includes(`--${n}`);
+const opt = (n, d) => {
+  const i = argv.indexOf(`--${n}`);
+  return i >= 0 ? argv[i + 1] : d;
+};
+const ROUNDS = Number(opt('rounds', 3));
+const ONLY = opt('only', '')?.split(',').filter(Boolean);
+const WORK = opt('work', path.join(os.tmpdir(), 'reading-perf'));
+const want = name => !ONLY?.length || ONLY.includes(name);
+
+/** 预算（ms）。typing 取 p95；longtasks 是次数 */
+export const BUDGETS = {
+  typing: { label: '在 200 节页面里打字（击键到下一帧，p95）', budget: 16 },
+  switchTab: { label: '切页面标签（点击到内容画完）', budget: 100 },
+  openTopic: { label: '打开一个主题（点击到文件树与正文就绪）', budget: 300 },
+  agentStream: { label: '助手流式输出，20 轮历史（每 token）', budget: 4 },
+  openPdf: { label: '打开 500 页 PDF（点击到第一页画出）', budget: 500 },
+  coldStart: { label: '冷启动（启动到可操作）', budget: 1500 },
+  longTasks: { label: '日常操作中超过 50ms 的长任务（次数）', budget: 0 },
+  // 固定场景，暂无预算（另有任务专门处理），只记数字
+  openBigPage: { label: '打开 200 节大页面（点击到整页挂上）', budget: null },
+};
+
+// ── 小工具 ──
+const sorted = xs => [...xs].sort((a, b) => a - b);
+const pct = (xs, p) => (xs.length ? sorted(xs)[Math.min(xs.length - 1, Math.floor(xs.length * p))] : NaN);
+const median = xs => pct(xs, 0.5);
+const r1 = x => Math.round(x * 10) / 10;
+const stats = xs => ({ n: xs.length, median: r1(median(xs)), p95: r1(pct(xs, 0.95)), max: r1(Math.max(...xs)) });
+const log = (...a) => console.log('[perf]', ...a);
+
+function build() {
+  log('构建界面（vite 正式构建）…');
+  execFileSync('pnpm', ['vite', 'build'], { cwd: REPO, stdio: 'inherit' });
+  log('构建主进程…');
+  execFileSync('node', ['scripts/build.mjs'], { cwd: path.join(REPO, 'packages/desktop'), stdio: 'inherit' });
+}
+
+/** 打开主题页：主题总览 → 点卡片 */
+async function openTopicsGrid(page) {
+  await page.getByText('主题', { exact: true }).first().click();
+  await page.locator('section[aria-label="全部主题"]').waitFor({ timeout: 30_000 });
+}
+const topicCard = page =>
+  page.locator('section[aria-label="全部主题"] > *').filter({ hasText: BIG_TOPIC }).locator('div.cursor-pointer.rounded-xl').first();
+const treeItem = (page, name) => page.getByText(name, { exact: true }).first();
+const tab = (page, name) => page.getByRole('tab', { name }).first();
+
+/** 条件（在页面里求值的表达式）：大页面正文已经整页挂上 */
+const BIG_PAGE_READY = `(() => { const pm = [...document.querySelectorAll('.ProseMirror')].find(p => p.textContent.includes('第 ${BIG_SECTIONS} 节')); return pm && pm.isConnected && pm.offsetParent !== null; })()`;
+const TREE_READY = `[...document.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(BIG_PAGE)} && e.offsetParent !== null)`;
+const PDF_READY = `(() => { const c = [...document.querySelectorAll('canvas')].find(c => c.width > 300 && c.offsetParent !== null); if (!c) return false;
+  const x = c.getContext('2d', { willReadFrequently: true }); if (!x) return true; const d = x.getImageData(0, 0, c.width, Math.min(c.height, 300)).data;
+  for (let i = 0; i < d.length; i += 4 * 97) if (d[i] < 200) return true; return false; })()`;
+
+/** 点一下并量到条件成立（含下一帧） */
+async function clickAndMeasure(page, locator, until) {
+  await locator.waitFor({ timeout: 30_000 });
+  await page.evaluate(() => /** @type {any} */ (window).__perf.mark());
+  const pending = page.evaluate(src => /** @type {any} */ (window).__perf.until(src), until);
+  await locator.click();
+  return pending;
+}
+
+// ── 场景：冷启动 + 打开主题 + 打字 + 切标签 + 打开 PDF，同一次启动里依次做 ──
+async function appRound(round, out) {
+  const { app, page, t0 } = await launchFresh(WORK);
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  try {
+    // 冷启动：从拉起进程到侧栏和概览画出来
+    await page.getByText('概览', { exact: true }).first().waitFor({ timeout: 60_000 });
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
+    out.coldStart.push(Date.now() - t0);
+    out.coldStartRenderer.push(await now(page));
+    await dismissOnboarding(page);
+    await installMeters(page);
+    // 首屏的加载、迁移、建索引都算启动；让它跑完再测交互，避免互相污染
+    await page.waitForTimeout(4000);
+
+    // 打开主题
+    await openTopicsGrid(page);
+    await page.waitForTimeout(500);
+    let since = await now(page);
+    out.openTopic.push(await clickAndMeasure(page, topicCard(page), TREE_READY));
+    await page.waitForTimeout(800);
+    out.longTasks.openTopic.push(...(await longTasksSince(page, since)));
+
+    // 打开 200 节大页面（不在预算表里，记作参考）
+    since = await now(page);
+    out.openBigPage.push(await clickAndMeasure(page, treeItem(page, BIG_PAGE), BIG_PAGE_READY));
+    await page.waitForTimeout(800);
+    out.longTasks.openBigPage.push(...(await longTasksSince(page, since)));
+
+    // 打字：点进第 3 节的正文段落末尾，逐字输入 60 个字符（间隔 60ms，接近正常打字速度）
+    const para = page.locator('.ProseMirror p').filter({ hasText: '第 3 节第 1 段' }).first();
+    await para.click();
+    await page.keyboard.press('End');
+    await page.evaluate(() => /** @type {any} */ (window).__perf.recordKeys(true));
+    since = await now(page);
+    const text = 'typing perf 打字测试 abcdefghij'.padEnd(60, 'x');
+    for (const ch of text) await page.keyboard.type(ch, { delay: 0 }).then(() => page.waitForTimeout(60));
+    await page.waitForTimeout(1500); // 等自动保存
+    out.longTasks.typing.push(...(await longTasksSince(page, since)));
+    out.typing.push(...(await page.evaluate(() => {
+      const p = /** @type {any} */ (window).__perf;
+      p.recordKeys(false);
+      return p.keys.splice(0);
+    })));
+
+    // 切标签：文件树单击开的是预览标签（斜体，下一次单击会被替换），双击标签把它留下；
+    // 留下大页面后再开一个普通页面，在两个标签间来回切
+    await tab(page, BIG_PAGE).dblclick();
+    await treeItem(page, `${BIG_TOPIC} 页面 3`).click();
+    await page.waitForTimeout(1000);
+    const tabs = await page.getByRole('tab').count();
+    if (tabs >= 2) {
+      since = await now(page);
+      for (let i = 0; i < 3; i++) {
+        out.switchTab.push(await clickAndMeasure(page, tab(page, BIG_PAGE), BIG_PAGE_READY));
+        await page.waitForTimeout(400);
+        await tab(page, `${BIG_TOPIC} 页面 3`).click();
+        await page.waitForTimeout(600);
+      }
+      out.longTasks.switchTab.push(...(await longTasksSince(page, since)));
+    } else {
+      out.notes.add(`第 ${round + 1} 轮：只有 ${tabs} 个标签，切标签场景跳过`);
+    }
+
+    // 打开 PDF：在文件树里点那本书，量到第一页画出来（不是白屏）
+    since = await now(page);
+    out.openPdf.push(await clickAndMeasure(page, treeItem(page, PDF_TITLE), PDF_READY));
+    await page.waitForTimeout(1500);
+    out.longTasks.openPdf.push(...(await longTasksSince(page, since)));
+  } catch (e) {
+    const shot = path.join(HERE, '.results', `fail-${Date.now()}.png`);
+    await fs.mkdir(path.dirname(shot), { recursive: true });
+    await page.screenshot({ path: shot }).catch(() => {});
+    throw new Error(`第 ${round + 1} 轮失败（截图 ${shot}）：${e.message}`);
+  } finally {
+    if (errors.length) out.notes.add(`界面报错：${[...new Set(errors)].slice(0, 3).join(' | ')}`);
+    await app.close();
+  }
+}
+
+// ── 场景：助手流式输出（独立页面，绕开模型） ──
+function serve(dir) {
+  return new Promise(resolve => {
+    const types = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.woff2': 'font/woff2' };
+    const srv = http.createServer(async (req, res) => {
+      const p = path.join(dir, decodeURIComponent(new URL(req.url, 'http://x').pathname));
+      if (!p.startsWith(dir)) return res.writeHead(403).end();
+      try {
+        const body = await fs.readFile(p);
+        res.writeHead(200, { 'content-type': types[path.extname(p)] ?? 'application/octet-stream' }).end(body);
+      } catch {
+        res.writeHead(404).end();
+      }
+    });
+    srv.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+}
+
+async function agentScenario(out) {
+  const dist = path.join(WORK, 'pages');
+  if (!flag('skip-build') || !(await fs.stat(dist).catch(() => null))) {
+    log('构建助手场景页面…');
+    execFileSync('pnpm', ['vite', 'build', '-c', 'scripts/perf/vite.perf.config.ts', '--outDir', dist], { cwd: REPO, stdio: 'inherit' });
+  }
+  const srv = await serve(dist);
+  const url = `http://127.0.0.1:${srv.address().port}/scripts/perf/pages/agent.html`;
+  const app = await _electron.launch({
+    executablePath: electronBinary(),
+    args: [...(process.platform === 'linux' ? ['--no-sandbox'] : []), path.join(HERE, 'page-host.cjs'), url],
+  });
+  try {
+    const page = await app.firstWindow();
+    await page.waitForFunction(() => /** @type {any} */ (window).__ready && /** @type {any} */ (window).bench, null, { timeout: 60_000 });
+    for (let r = 0; r < ROUNDS; r++) {
+      for (const [turns, kind] of [[20, 'text'], [20, 'thinking'], [0, 'text']]) {
+        const res = await page.evaluate(([t, k]) => /** @type {any} */ (window).bench(t, 200, k), [turns, kind]);
+        out.agent.push(res);
+      }
+    }
+  } finally {
+    await app.close();
+    srv.close();
+  }
+}
+
+// ── 汇总 ──
+function summarize(out) {
+  const lt = Object.fromEntries(Object.entries(out.longTasks).map(([k, v]) => [k, { count: v.length, perRound: r1(v.length / Math.max(1, out.rounds)), max: v.length ? Math.max(...v.map(e => e.duration)) : 0 }]));
+  const agent20 = out.agent.filter(a => a.turns === 20 && a.kind === 'text');
+  const res = {
+    typing: out.typing.length ? { ...stats(out.typing), value: r1(pct(out.typing, 0.95)) } : null,
+    switchTab: out.switchTab.length ? { ...stats(out.switchTab), value: r1(median(out.switchTab)) } : null,
+    openTopic: out.openTopic.length ? { ...stats(out.openTopic), value: r1(median(out.openTopic)) } : null,
+    agentStream: agent20.length ? { value: r1(median(agent20.map(a => a.avg))), p95: r1(median(agent20.map(a => a.p95))), detail: out.agent } : null,
+    openPdf: out.openPdf.length ? { ...stats(out.openPdf), value: r1(median(out.openPdf)) } : null,
+    coldStart: out.coldStart.length ? { ...stats(out.coldStart), value: r1(median(out.coldStart)), rendererMedian: r1(median(out.coldStartRenderer)) } : null,
+    longTasks: out.rounds ? { value: r1(Object.values(out.longTasks).reduce((a, v) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
+    openBigPage: out.openBigPage.length ? { ...stats(out.openBigPage), value: r1(median(out.openBigPage)), } : null,
+  };
+  return res;
+}
+
+async function main() {
+  if (!flag('skip-build')) build();
+  const out = {
+    rounds: 0,
+    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], agent: [],
+    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [] },
+    notes: new Set(),
+  };
+  const appScenarios = ['typing', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
+  if (appScenarios.some(want)) {
+    log('生成固定测试库…');
+    await prepareGolden(WORK);
+    for (let r = 0; r < ROUNDS; r++) {
+      log(`真 app 第 ${r + 1}/${ROUNDS} 轮…`);
+      await appRound(r, out);
+      out.rounds++;
+    }
+  }
+  if (want('agentStream')) await agentScenario(out);
+
+  const res = summarize(out);
+  const meta = {
+    at: new Date().toISOString(),
+    commit: spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim(),
+    platform: `${process.platform} ${os.release()} ${process.arch}`,
+    cpu: os.cpus()[0]?.model,
+    cpus: os.cpus().length,
+    memGB: r1(os.totalmem() / 2 ** 30),
+    rounds: ROUNDS,
+  };
+  console.log('\n场景                                          实测       预算    结论');
+  for (const [k, { label, budget }] of Object.entries(BUDGETS)) {
+    const v = res[k]?.value;
+    const verdict = v == null || Number.isNaN(v) ? '未测' : budget == null ? '记录' : v <= budget ? '达标' : '超出';
+    console.log(`${label.padEnd(36, '　')} ${String(v ?? '—').padStart(8)} ${String(budget ?? '—').padStart(8)}    ${verdict}`);
+  }
+  for (const n of out.notes) console.log('注：' + n);
+
+  const file = path.join(HERE, '.results', `${meta.at.replace(/[:.]/g, '-')}.json`);
+  await fs.mkdir(path.dirname(file), { recursive: true });
+  await fs.writeFile(file, JSON.stringify({ meta, budgets: BUDGETS, results: res, notes: [...out.notes], raw: { ...out, notes: undefined } }, null, 2));
+  log('结果写到', path.relative(REPO, file));
+}
+
+main().catch(e => {
+  console.error(e);
+  process.exit(1);
+});

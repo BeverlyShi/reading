@@ -29,7 +29,11 @@
     "checkForUpdates": "Check for updates",
     "checking": "Checking",
     "upToDate": "You're up to date",
-    "checkFailed": "Check failed. Try again later."
+    "checkFailed": "Check failed. Try again later.",
+    "exportDiagnostics": "Export diagnostics",
+    "exportDiagnosticsHint": "Errors, freezes and slow operations from the last 7 days, stored only on this device. Export and send them to the developer when something goes wrong.",
+    "exportDiagnosticsDone": "Exported to {{path}}",
+    "exportDiagnosticsFailed": "Export failed"
   },
   "connectClaude": {
     "heading": "Connect Claude",
