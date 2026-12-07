@@ -96,6 +96,17 @@ export const WikiEntry = Type.Object({
 });
 export type WikiEntry = Static<typeof WikiEntry>;
 
+/**
+ * wiki 里不成页的资料文件（1.3.0）：替身（kind = ref，页头 `type: source-ref`，bookId 是它指向的资料）与
+ * 原文快照（kind = snapshot，页头 `type: source`，bookId 是页头 book_id，可能没有）。
+ */
+export const SourceFile = Type.Object({
+  rel: Rel,
+  kind: Type.Union([Type.Literal('ref'), Type.Literal('snapshot')]),
+  bookId: Nullable(Type.String()),
+});
+export type SourceFile = Static<typeof SourceFile>;
+
 // ── 主题 ─────────────────────────────────────────────────────────────────
 
 /** 主题的身份是主题文件 / 文件夹（rel）；topicId 是旧分组表那一侧，可能没有 */

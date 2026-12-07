@@ -1,15 +1,13 @@
 /**
  * 界面跟随助手经服务做的写入（任务 14b）。
  *
- * 主题与页面那四件工具在知识库服务里执行，写完服务按发起方（agent / mcp / relay）发变更批次；主进程认得这些是服务写的盘，
- * 不再当外部改动报给界面（见 core/wiki/watch.serviceWriteRels）。界面据批次自己跟上：
+ * 主题与页面那四件工具在知识库服务里执行，写完服务按发起方（agent / mcp / relay）发变更批次；服务的文件监听认得是自己写的盘，
+ * 不会再经 wikiFs 当外部改动报给界面。页面索引是服务索引的镜像，随批次自己跟上（9b）；界面自己的那几样据批次跟上：
  * - 挪动 / 改名：界面自己记的 rel（固定的主题、存下的标签、最近、开着的标签与导航）换键；页面状态、地图坐标、原文位置、
  *   文件树顺序服务已经在同一个事务里改好（relocate 的 serviceApplied）。
  * - 删除：同上，只摘界面自己记的。
- * - 结构变了（新建、挪、删）刷文件树与全库索引；只是改了页面正文就逐页刷索引。
+ * - 结构变了（新建、挪、删）刷文件树。
  * - 改过的页告诉正开着它的编辑器（撞写防护：没有未保存改动就重载，有就出提示条）；待办文件改了重读待办。
- *
- * 9b 把界面索引换成服务索引的镜像之后，索引那一半由镜像接手，这里只剩界面自己的状态。
  */
 import type { ApiClient, Change, ChangeMessage } from '@reading/core/api';
 
@@ -33,7 +31,7 @@ export async function applyToolChanges(changes: readonly Change[]): Promise<void
   const { useWikiStore } = await import('@/stores/wikiStore');
   const root = useWikiStore.getState().root;
   if (!root) return;
-  const { useWikiIndexStore, refreshWikiPageNow } = await import('@/stores/wikiIndexStore');
+  const { useWikiIndexStore } = await import('@/stores/wikiIndexStore');
   const { rekeyRelState, relocateRemoved } = await import('./relocate');
 
   const moves: Array<{ from: string; to: string }> = [];
@@ -58,12 +56,7 @@ export async function applyToolChanges(changes: readonly Change[]): Promise<void
 
   if (moves.length > 0) await rekeyRelState(root, moves, { serviceApplied: true });
   if (removed.length > 0) await relocateRemoved(root, removed, { serviceApplied: true, refresh: false });
-  if (structural) {
-    await useWikiStore.getState().refreshTree();
-    await useWikiIndexStore.getState().refresh();
-  } else {
-    for (const rel of pages) await refreshWikiPageNow(root, rel);
-  }
+  if (structural) await useWikiStore.getState().refreshTree();
   for (const rel of new Set(pages)) useWikiStore.getState().noteExternalWrite(rel);
 
   const { TODO_FILE_REL } = await import('@/services/todos/todoFile');

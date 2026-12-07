@@ -1,18 +1,21 @@
 /**
  * run.ts — 跑批编排：每题每遍全新会话、串行跑，落 trace / summary.json / report.md。
  *
- * 读工具真读用户本机库（开库与建依赖照 server.ts），写工具默认拦截（见 kernel.ts）。
+ * 读工具真读数据目录里的库（开库与建依赖照 server.ts，不迁移），写工具默认拦截（见 kernel.ts）。
+ * 数据目录必须显式给（READING_DATA_DIR 或 RunOptions.dataDir），默认拒绝用户的真实目录：
+ * 要用真实目录得再给 READING_EVAL_REAL_DATA=1。用的不是真实目录时不连在跑的 app（那边写的是真实数据）。
  * runAsk 是手动模式（`pnpm eval ask "…"`）：临时造一道题跑一遍，默认真写，落盘与推 Phoenix 同跑批。
  */
 
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { openAppDb } from '@reading/core/db/node';
+import { acquireDataDirLock, openAppDb } from '@reading/core/db/node';
 import { createNodeToolDeps, readWikiRootFromDb } from '@reading/core/node';
+import { isRealAppDataDir } from '@reading/core/paths';
 import type { ToolDefLayout } from '@reading/core/tools';
 
-import { callApp, isAppRunning } from '../appBridge.js';
+import { AppBridgeError, callApp, isAppRunning } from '../appBridge.js';
 import type { DispatchPorts } from '../dispatch.js';
 import type { EvalCase } from './cases.js';
 import { caseVerdict, judge } from './judge.js';
@@ -48,6 +51,30 @@ export interface RunOptions {
   kernel?: KernelName;
   /** full 内核要的 wiki 根目录（prepare 从库里读） */
   wikiRoot?: string;
+  /** 数据目录；不给读 READING_DATA_DIR，都没有就拒绝跑（见 resolveEvalDataDir） */
+  dataDir?: string;
+}
+
+/**
+ * 评测用哪份数据：必须显式给；是用户的真实目录时，除非 READING_EVAL_REAL_DATA=1，一律拒绝。
+ * 返回目录和它是不是真实目录。
+ */
+export function resolveEvalDataDir(
+  explicit: string | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): { dataDir: string; real: boolean } {
+  const dataDir = explicit?.trim() || env.READING_DATA_DIR?.trim();
+  if (!dataDir) {
+    throw new Error(
+      '评测要显式给数据目录：READING_DATA_DIR=<目录> pnpm eval …（可以用 pnpm dev:branch 建的快照，在 .claude/dev-data/<分支>/）。' +
+        '真要用真实数据，再加 READING_EVAL_REAL_DATA=1。',
+    );
+  }
+  const real = isRealAppDataDir(dataDir);
+  if (real && env.READING_EVAL_REAL_DATA !== '1') {
+    throw new Error(`${dataDir} 是你的真实数据目录，评测默认不碰。确定要用就加 READING_EVAL_REAL_DATA=1。`);
+  }
+  return { dataDir, real };
 }
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
@@ -142,13 +169,23 @@ async function createRun(
 /** 跑批与手动模式共用的开场：查 key、提示 app 没开、开库、拼系统提示词、建本次的目录 */
 async function prepare(opts: Omit<RunOptions, 'cases' | 'runs'>) {
   const { provider, id } = resolveModel(opts.model);
+  const { dataDir, real } = resolveEvalDataDir(opts.dataDir);
   await assertApiKey(provider);
-  if (!(await isAppRunning())) {
-    log('⚠ Reading app 没开：读工具走本地降级档（check_feeds 不拉新、browse_topics map 用不了），写工具会报「app 没开」。继续跑。');
+  // 在跑的 app 写的是真实数据：用快照时不连它，当 app 没开
+  const appRunning = real ? isAppRunning : async () => false;
+  const appCall = real
+    ? callApp
+    : async () => {
+        throw new AppBridgeError('评测用的是快照数据，不连在跑的 Reading app（那边是真实数据）。');
+      };
+  if (!(await appRunning())) {
+    log('⚠ 不连 Reading app：读工具走本地降级档（check_feeds 不拉新、browse_topics map 用不了），写工具会报「app 没开」。继续跑。');
   }
-  const db = await openAppDb();
+  // 真写时拿着数据目录的锁跑完（进程退出放），别的进程开着这份数据就不跑；不迁移，迁移只由 app 跑
+  if (opts.writeMode === 'real') await acquireDataDirLock(dataDir, { kind: 'eval', version: '0' });
+  const db = await openAppDb(dataDir, { migrate: false });
   const deps = createNodeToolDeps(db);
-  const ports: DispatchPorts = { deps, isAppRunning, callApp };
+  const ports: DispatchPorts = { deps, isAppRunning: appRunning, callApp: appCall };
   const extra = opts.systemFile ? await readFile(opts.systemFile, 'utf8') : undefined;
   const layout = opts.layout ?? 'mcp';
   // full 内核的提示词由内置助手自己拼（trace 里记实际那份），这里拼的只给 bare 用

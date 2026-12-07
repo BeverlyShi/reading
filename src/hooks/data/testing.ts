@@ -59,6 +59,8 @@ export function createDataHooksMock(get: () => DataMockState) {
     return {
       pages: index.byRel ?? new Map(),
       backlinks: index.backlinks ?? new Map(),
+      topics: new Map(),
+      sources: new Map(),
       books: new Map(books.map(b => [b.id, b] as const)),
       bookList: books,
       progress,

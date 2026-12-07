@@ -11,7 +11,7 @@ import type { Origin } from '@reading/core/api';
 import path from 'node:path';
 import { getAppDataDir } from '@reading/core/paths';
 import { setHandedKeys } from '@reading/core/keychain';
-import { DiagLog, startKnowledgeService } from '@reading/core/service/node';
+import { DataDirLockedError, DiagLog, startKnowledgeService } from '@reading/core/service/node';
 import { fromPortMain } from './portMain';
 
 const ORIGINS: readonly Origin[] = ['ui', 'agent', 'mcp', 'relay', 'watcher', 'service'];
@@ -28,9 +28,15 @@ function errFields(e: unknown): { message: string; stack?: string } {
 setHandedKeys({});
 
 const parentPort = process.parentPort;
+/** 数据目录被别的活进程锁着：告诉主进程（它弹窗问用户），以这个退出码退，主进程据此不再重启 */
+export const EXIT_DATA_LOCKED = 3;
+
+const appPid = Number(process.env.WENJI_APP_PID) || undefined;
 const service = startKnowledgeService({
   appVersion: process.env.WENJI_APP_VERSION ?? '0.0.0',
   diag,
+  // 等 5 秒：开发版重启窗口、服务崩了重拉时，上一个服务进程可能还在收尾放锁
+  lock: { waitMs: 5_000, ...(appPid ? { appPid } : {}) },
 });
 
 service.then(
@@ -39,6 +45,14 @@ service.then(
     parentPort.postMessage({ type: 'ready' });
   },
   e => {
+    if (e instanceof DataDirLockedError) {
+      console.error(`[service] ${e.message}`);
+      diag.writeSync({ src: 'service', kind: 'data-locked', holderKind: e.holder?.kind ?? null, holderVersion: e.holder?.version ?? null });
+      parentPort.postMessage({ type: 'locked', dataDir: e.dataDir, holder: e.holder });
+      // 等消息送出去再退
+      setTimeout(() => process.exit(EXIT_DATA_LOCKED), 200);
+      return;
+    }
     console.error('[service] 知识库服务起不来', e);
     diag.writeSync({ src: 'service', kind: 'error', phase: 'start', ...errFields(e) });
     // 起不来：退出，由主进程按退避重启

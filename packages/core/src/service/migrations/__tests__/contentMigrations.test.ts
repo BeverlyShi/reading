@@ -144,7 +144,13 @@ describe('新布局老库', () => {
     const byRel = new Map(rows.map((r) => [r.rel, r]));
     expect(byRel.get('机器学习/反向传播.md')?.last_seen_hash).toBe(hashContent(await read('机器学习/反向传播.md')));
     expect(byRel.get('机器学习/反向传播.md')?.review_snapshot).toBe(await read('机器学习/反向传播.md'));
-    expect(byRel.get('机器学习/梯度下降.md')?.last_seen_hash).toBe(hashContent('stale'));
+    // 梯度下降的指纹本来就不是盘上那版（盘外改过）：迁移器不推它；索引对账（任务 9b 起在服务里）把这次变化记成助手改的，
+    // 指纹跟到盘上现在这版。和以前界面 pageAttribution.reconcile 的口径一样
+    await svc.wiki.refresh(); // 等索引把迁移后的盘对完（它和迁移器同时起）
+    const grad = await read('机器学习/梯度下降.md');
+    const [gradRow] = await svc.repo.db.select<Array<{ last_seen_hash: string }>>("SELECT last_seen_hash FROM wiki_page_state WHERE rel = '机器学习/梯度下降.md'");
+    expect(gradRow?.last_seen_hash).not.toBe(hashContent('stale'));
+    expect(gradRow?.last_seen_hash).toBe(hashContent(grad));
   });
 
   it('版本到顶后再启动：不扫盘、什么都不改；迁过的内容再跑一遍也不变（幂等）', async () => {

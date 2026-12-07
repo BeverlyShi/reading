@@ -64,12 +64,12 @@ function connect(s: KnowledgeService, origin: 'ui' | 'mcp' = 'ui') {
   return client;
 }
 
-async function start(): Promise<KnowledgeService> {
+async function start(wikiIndex: { watch?: boolean; watchDebounceMs?: number } = { watchDebounceMs: 30 }): Promise<KnowledgeService> {
   svc = await startKnowledgeService({
     appVersion: '9.9.9',
     dataDir,
     dbFile: path.join(dataDir, 'app.db'),
-    wikiIndex: { watchDebounceMs: 30 },
+    wikiIndex,
   });
   return svc;
 }
@@ -103,7 +103,7 @@ afterEach(async () => {
 });
 
 /** 第一次起服务、登记 wiki 根与两本书，关掉；返回之后无头再起的服务 */
-async function prepared(): Promise<KnowledgeService> {
+async function prepared(wikiIndex?: { watch?: boolean; watchDebounceMs?: number }): Promise<KnowledgeService> {
   const first = await start();
   await first.repo.db.execute("INSERT INTO settings (key, value) VALUES ('wiki_root', ?)", [wikiRoot]);
   await first.repo.db.execute(
@@ -113,7 +113,7 @@ async function prepared(): Promise<KnowledgeService> {
   await first.repo.db.execute("INSERT INTO topics (id, name, created_at, updated_at) VALUES ('t1', '认知科学', 0, 0)");
   first.close();
   // 无头：不连任何客户端，索引照样建
-  const s = await start();
+  const s = await start(wikiIndex);
   await s.wiki.ready;
   return s;
 }
@@ -257,6 +257,83 @@ describe('外部改盘 → 按页增量的变更批次', () => {
     } finally {
       await fs.rm(other, { recursive: true, force: true });
     }
+  });
+});
+
+describe('给界面用的（任务 9b）', () => {
+  it('快照带根与替身；pages.refresh 不等监听，返回时批次已经到了', async () => {
+    const s = await prepared({ watch: false });
+    const client = connect(s);
+    await client.ready();
+    const snap = await client.call('pages.snapshot', {});
+    checkResult('pages.snapshot', snap);
+    expect(snap.root).toBe(wikiRoot);
+    expect(snap.sources).toEqual([{ rel: '认知科学/另一本 引用.md', kind: 'ref', bookId: 'b2' }]);
+
+    const seen: ChangeMessage[] = [];
+    client.onChange((m) => seen.push(m));
+    const all = () => seen.flatMap((m) => (m.type === 'changes' ? m.changes : []));
+    // 监听关着：不调 pages.refresh 就永远看不到
+    await write('认知科学/新页.md', '新的一页 [[工作记忆]]\n');
+    await write('认知科学/又一本 引用.md', '---\ntype: source-ref\nbook_id: b1\n---\n');
+    const res = await client.call('pages.refresh', { rels: ['认知科学/新页.md', '认知科学/又一本 引用.md'] });
+    checkResult('pages.refresh', res);
+    expect(all().find((c) => c.entity === 'page' && c.key === '认知科学/新页.md')).toMatchObject({ op: 'upsert' });
+    expect(all().find((c) => c.entity === 'source' && c.key === '认知科学/又一本 引用.md')).toMatchObject({
+      op: 'upsert', data: { kind: 'ref', bookId: 'b1' },
+    });
+    expect(res.seq).toBe(seen[seen.length - 1].seq);
+    for (const m of seen) expect(Value.Check(ChangeBatch, m)).toBe(true);
+
+    // 不给 rels：整库按修改时间对账（删掉的页也认得）
+    await fs.rm(path.join(wikiRoot, '认知科学/新页.md'));
+    await client.call('pages.refresh', {});
+    expect(all().some((c) => c.entity === 'page' && c.op === 'remove' && c.key === '认知科学/新页.md')).toBe(true);
+  });
+
+  it('文件监听的原始路径先于页面变更推出（wikiFs）', async () => {
+    const s = await prepared();
+    const client = connect(s);
+    await client.ready();
+    const seen: ChangeMessage[] = [];
+    client.onChange((m) => seen.push(m));
+    const all = () => seen.flatMap((m) => (m.type === 'changes' ? m.changes : []));
+    await write('认知科学/外部新页.md', '外部 agent 写的\n');
+    await until(() => all().some((c) => c.entity === 'page' && c.key === '认知科学/外部新页.md'));
+    const fsAt = all().findIndex((c) => c.entity === 'wikiFs');
+    const pageAt = all().findIndex((c) => c.entity === 'page' && c.key === '认知科学/外部新页.md');
+    expect(fsAt).toBeGreaterThanOrEqual(0);
+    expect(fsAt).toBeLessThan(pageAt);
+    expect(all()[fsAt]).toMatchObject({ key: wikiRoot, resync: false, paths: expect.arrayContaining(['认知科学/外部新页.md']) });
+  });
+
+  it('编辑者对账在服务里做：盘上新出现的算 AI 写的；用户写过、指纹没变的补审查快照', async () => {
+    const s = await prepared({ watch: false });
+    const client = connect(s);
+    await client.ready();
+    type Row = { rel: string; last_seen_hash: string; edited_by_user: number; edited_by_ai: number; review_snapshot: string | null };
+    const row = async (rel: string) =>
+      (await s.repo.db.select<Row[]>('SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot FROM wiki_page_state WHERE root = ? AND rel = ?', [wikiRoot, rel]))[0];
+    // 冷启动建索引时已对过账：seed 的页都是「凭空出现」的
+    expect(await row('认知科学/工作记忆.md')).toMatchObject({ edited_by_ai: 1, edited_by_user: 0 });
+    expect((await client.call('pages.get', { rel: '认知科学/工作记忆.md' }))?.editedBy).toEqual({ user: false, ai: true });
+
+    // 用户在 app 里写过（指纹 = 盘上这一版）、还没有审查快照：补成快照，不算 AI 改
+    const text = '用户自己写的。\n';
+    await write('认知科学/用户页.md', text);
+    await s.repo.db.execute(
+      'INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, updated_at) VALUES (?, ?, ?, 1, 0, 0)',
+      [wikiRoot, '认知科学/用户页.md', contentHash(text)],
+    );
+    await client.call('pages.refresh', { rels: ['认知科学/用户页.md'] });
+    expect(await row('认知科学/用户页.md')).toMatchObject({ edited_by_user: 1, edited_by_ai: 0, review_snapshot: text });
+
+    // 之后外部改了它：打 AI 标，快照留着（审查才有得比）
+    await write('认知科学/用户页.md', '被 agent 改了。\n');
+    await client.call('pages.refresh', { rels: ['认知科学/用户页.md'] });
+    expect(await row('认知科学/用户页.md')).toMatchObject({ edited_by_user: 1, edited_by_ai: 1, review_snapshot: text });
+    const page = await client.call('pages.get', { rel: '认知科学/用户页.md' });
+    expect(page).toMatchObject({ editedBy: { user: true, ai: true }, review: 'dirty' });
   });
 });
 

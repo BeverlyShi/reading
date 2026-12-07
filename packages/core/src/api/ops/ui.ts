@@ -18,7 +18,7 @@ export const UI_OPS = {
     Type.Unknown(),
     { callers: ['service'] },
   ),
-  // 1.3.0（任务 14b，主题工具在服务里执行）：服务进程没有 canvas、也没有导入管线，这三件还要界面做
+  // 1.4.0（任务 14b，主题工具在服务里执行）：服务进程没有 canvas、也没有导入管线，这三件还要界面做
   'ui.imagePreview': query(
     '把一份图片资料转成给模型看的图（长边 maxEdge）；转不出来返回 null',
     Type.Object({ bookId: Id, maxEdge: Type.Integer({ minimum: 1 }) }),
