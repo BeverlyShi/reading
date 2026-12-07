@@ -178,19 +178,20 @@ async function appRound(round, out) {
     // 助手连写 20 页（任务 9b）：像助手子进程那样直接写盘（不经 app 的写盘命令，算外部改动），
     // 每页链到大主题的一页（反链跟着变），间隔 150ms（一次工具调用的量级）。界面开着这个主题，
     // 量第一页落盘到 20 页都出现在文件树里的时间，以及这段时间里界面的长任务。
-    // 文件树是虚拟列表，第 20 页可能在视口外不画，所以只看界面里有没有这一项（含不可见的），不看可见性
+    // 文件树是虚拟列表，第 20 页在视口外不画：每次检查前把文件树滚到底，再找这一行
     await page.waitForTimeout(1000);
     since = await now(page);
     const topicDir = path.join(paths(WORK).work, 'wiki', BIG_TOPIC);
     const agentPage = i => `助手连写 ${String(i).padStart(2, '0')}`;
     const AGENT_WAIT_MS = 180_000;
+    // 先打点再开始等：until 从上一次 mark 起算，顺序反了会拿上个场景的时间点算超时
+    await page.evaluate(() => /** @type {any} */ (window).__perf.mark());
     const lastVisible = page
-      .evaluate(([src, ms]) => /** @type {any} */ (window).__perf.until(src, ms), [`[...document.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(agentPage(20))})`, AGENT_WAIT_MS])
-      .catch(() => {
-        out.notes.add(`第 ${round + 1} 轮：助手连写的 20 页 ${AGENT_WAIT_MS / 1000} 秒内没有全部出现在文件树里，按 ${AGENT_WAIT_MS / 1000} 秒记`);
+      .evaluate(([src, ms]) => /** @type {any} */ (window).__perf.until(src, ms), [`(() => { const t = document.querySelector('[aria-label="主题文件"]'); const sc = t && [t, ...t.querySelectorAll('*')].find(e => e.clientHeight > 50 && e.scrollHeight > e.clientHeight + 4); if (sc) sc.scrollTop = sc.scrollHeight; return !!t && [...t.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(agentPage(20))}); })()`, AGENT_WAIT_MS])
+      .catch(e => {
+        out.notes.add(`第 ${round + 1} 轮：助手连写的 20 页 ${AGENT_WAIT_MS / 1000} 秒内没有全部出现在文件树里，按 ${AGENT_WAIT_MS / 1000} 秒记（${String(e?.message ?? e).slice(0, 80)}）`);
         return AGENT_WAIT_MS;
       });
-    await page.evaluate(() => /** @type {any} */ (window).__perf.mark());
     for (let i = 1; i <= 20; i++) {
       await fs.writeFile(path.join(topicDir, `${agentPage(i)}.md`), `---\ntopic: ${BIG_TOPIC}\n---\n助手写的第 ${i} 页，参见 [[${BIG_TOPIC} 页面 ${(i % 19) + 1}]]。\n\n${'正文一段。'.repeat(40)}\n`);
       await new Promise(r => setTimeout(r, 150));

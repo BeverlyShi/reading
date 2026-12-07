@@ -110,5 +110,5 @@ export function __setApiForTests(next: ApiClient | null): void {
   client = next;
   stubbed = next !== null;
   // 桩推的变更同样进实体缓存（同 getApi 里真客户端的接法）
-  next?.onChange(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
+  next?.onChange(msg => applyChangeMessage(adaptLibraryChanges(msg)));
 }
