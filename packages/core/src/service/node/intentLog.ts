@@ -109,14 +109,17 @@ export class IntentLog {
     validatePlan(op, plan, commitAfter);
     const header: IntentHeader = { id: randomUUID(), op, args, at: Date.now() };
     const file = await this.begin(header);
+    testCrashPoint();
 
     let i = 0;
     try {
       for (; i <= commitAfter; i++) {
         await plan.steps[i].do();
         await this.append(file, { done: plan.steps[i].name });
+        testCrashPoint();
       }
       await this.append(file, { committed: true });
+      testCrashPoint();
     } catch (e) {
       // 提交点前出错：已做的与做到一半的（第 i 步）逆序撤销
       const ok = await this.rollback(header, plan, i);
@@ -132,6 +135,7 @@ export class IntentLog {
       for (i = commitAfter + 1; i < plan.steps.length; i++) {
         await plan.steps[i].do();
         await this.append(file, { done: plan.steps[i].name });
+        testCrashPoint();
       }
       await this.finish(file);
     } catch (e) {
@@ -248,6 +252,19 @@ export class IntentLog {
   private async finish(file: string): Promise<void> {
     await fs.rm(file, { force: true });
   }
+}
+
+/**
+ * 仅测试用的崩溃开关（杀进程测试，service/__tests__/crashRecovery.test.ts）：环境变量 READING_TEST_INTENT_KILL_AT=k 时，
+ * 本进程里 run() 第 k 次落盘意图日志之后（0 = 刚写完意图头、还没动手；之后每做完一步、记下提交点各算一次）
+ * 立刻 SIGKILL 自己——不跑 finally、不关库，和断电 / 被系统杀掉一样。没设这个变量时什么都不做。
+ */
+let journalWrites = -1;
+function testCrashPoint(): void {
+  const at = process.env.READING_TEST_INTENT_KILL_AT;
+  if (at === undefined || at === '') return;
+  journalWrites++;
+  if (journalWrites === Number(at)) process.kill(process.pid, 'SIGKILL');
 }
 
 function validatePlan(op: string, plan: AtomicPlan, commitAfter: number): void {
