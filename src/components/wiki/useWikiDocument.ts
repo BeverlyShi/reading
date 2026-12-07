@@ -81,7 +81,7 @@ export interface WikiDocument {
    * 同步进 document / draft（随后才序列化、并进索引、排自动保存）；flush / 换页 / 失焦 / 卸载时直接现取，
    * 停笔前最后几个字也不丢。打字期间页面只在第一键重渲一次（unsaved 翻成 true）。
    */
-  onEdit: (read: () => JSONContent) => void;
+  onEdit: (read: () => JSONContent, markdown?: () => string) => void;
   /** 更新主题页的 book_ids 页头，不重建正文编辑器 */
   setBookIds: (bookIds: string[]) => void;
   /** 更新主题页页头的 status（工作区状态胶囊），同样不重建正文编辑器 */
@@ -116,6 +116,19 @@ export interface WikiDocument {
   pageType: WikiPageType | undefined;
 }
 
+/** 停笔同步时现取的那一版：全文 JSON 与 Markdown 各最多取一次（原生主题只要 JSON，Markdown 页只要 Markdown） */
+interface EditRead {
+  json: () => JSONContent;
+  markdown: () => string;
+}
+
+function editRead(read: () => JSONContent, markdown?: () => string): EditRead {
+  let json: JSONContent | undefined;
+  let md: string | undefined;
+  const getJson = () => (json ??= read());
+  return { json: getJson, markdown: () => (md ??= markdown ? markdown() : docToMarkdown(getJson())) };
+}
+
 /** 草稿并进索引前的去抖：插入 / 删掉链接后地图几乎立刻跟上，又不至于每个键都去比一次签名 */
 const DRAFT_INDEX_DELAY = 100;
 
@@ -128,7 +141,9 @@ interface PendingEdit {
   root: string | null;
   rel: string;
   read: () => JSONContent;
-  compose: (doc: JSONContent) => string;
+  /** 编辑器给的按块缓存的 Markdown 读法（docToMarkdownCached）；没给就按 read 的全文转 */
+  markdown?: () => string;
+  compose: (edit: EditRead) => string;
   baseline: string;
 }
 
@@ -207,14 +222,14 @@ export function useWikiDocument(rel: string): WikiDocument {
   const unsaved = loadedIdentity === identity && !loading && !error && (composed !== content || editing);
 
   // 拿编辑器现取的全文拼整份文件 / 写回状态：每次渲染换成最新的页头、资料、页尾
-  const composeEdit = (json: JSONContent) => native && document
-    ? serializeNativeTopic({ ...native, ...(materialsOverride ? { materials: materialsOverride } : {}), head, doc: json })
-    : head + docToMarkdown(json).replace(/\s+$/, '') + tail;
+  const composeEdit = (edit: EditRead) => native && document
+    ? serializeNativeTopic({ ...native, ...(materialsOverride ? { materials: materialsOverride } : {}), head, doc: edit.json() })
+    : head + edit.markdown().replace(/\s+$/, '') + tail;
   const composeEditRef = useRef(composeEdit);
   composeEditRef.current = composeEdit;
-  const applyEdit = (json: JSONContent) => {
-    if (native && document) setDocument(json);
-    else setDraft(docToMarkdown(json));
+  const applyEdit = (edit: EditRead) => {
+    if (native && document) setDocument(edit.json());
+    else setDraft(edit.markdown());
   };
   const applyEditRef = useRef(applyEdit);
   applyEditRef.current = applyEdit;
@@ -226,10 +241,10 @@ export function useWikiDocument(rel: string): WikiDocument {
     if (!pending) return null;
     pendingEdit.current = null;
     setEditing(false);
-    const json = pending.read();
+    const edit = editRead(pending.read, pending.markdown);
     const current = identityRef.current === pending.identity;
-    const text = (current ? composeEditRef.current : pending.compose)(json);
-    if (current) applyEditRef.current(json);
+    const text = (current ? composeEditRef.current : pending.compose)(edit);
+    if (current) applyEditRef.current(edit);
     return { root: pending.root, rel: pending.rel, text, baseline: current ? contentRef.current : pending.baseline };
   }, [setEditing]);
 
@@ -239,15 +254,18 @@ export function useWikiDocument(rel: string): WikiDocument {
     setEditing(false);
   }, [setEditing]);
 
-  const onEdit = useCallback((read: () => JSONContent) => {
+  const onEdit = useCallback((read: () => JSONContent, markdown?: () => string) => {
     const pending = pendingEdit.current;
-    if (pending && pending.identity === identityRef.current) pending.read = read;
-    else {
+    if (pending && pending.identity === identityRef.current) {
+      pending.read = read;
+      pending.markdown = markdown;
+    } else {
       pendingEdit.current = {
         identity: identityRef.current,
         root: rootRef.current,
         rel: relRef.current,
         read,
+        markdown,
         compose: composeEditRef.current,
         baseline: contentRef.current,
       };

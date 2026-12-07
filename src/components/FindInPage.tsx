@@ -14,6 +14,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from 're
 import { ChevronDown, ChevronUp, Search, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { listen } from '@/platform';
+import { suspendViewportWindows } from '@/components/wiki/viewportWindow';
 
 /** 命中太多时只标前这么多处，免得长页面每敲一个字都卡 */
 const MAX_HITS = 2000;
@@ -82,6 +83,9 @@ export function FindInPage() {
   const [index, setIndex] = useState(-1);
   const barRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  /** 查找框开着时大页面编辑器不做视窗化：藏起来的块里的字也要搜得到（见 viewportWindow） */
+  const resumeWindows = useRef<(() => void) | null>(null);
+  useEffect(() => () => { resumeWindows.current?.(); }, []);
 
   const run = useCallback((q: string, keepIndex = -1) => {
     const next = collectHits(q, barRef.current);
@@ -96,6 +100,7 @@ export function FindInPage() {
     // 先选中文字再按 ⌘F：选中的字直接填进去（与浏览器一致）
     const picked = String(window.getSelection() ?? '').trim();
     const fromPage = picked && !picked.includes('\n') && picked.length <= 80 && !barRef.current?.contains(document.activeElement);
+    resumeWindows.current ??= suspendViewportWindows();
     setOpen(true);
     if (fromPage) {
       setQuery(picked);
@@ -108,6 +113,8 @@ export function FindInPage() {
   }, [query, run]);
 
   const close = useCallback(() => {
+    resumeWindows.current?.();
+    resumeWindows.current = null;
     setOpen(false);
     setHits([]);
     setIndex(-1);

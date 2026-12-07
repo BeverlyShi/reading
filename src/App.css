@@ -494,6 +494,18 @@ body {
   -webkit-app-region: none !important;
 }
 
+/* 藏在后面的文档标签（WikiPageShell）：content-visibility: hidden 跳过它的样式、排版与绘制，但留着上一次的结果，
+   切回来不用整页重算；叠在当前标签下面、不占位。里面的拖窗条同上一条，一律不算区域。 */
+[data-tab-hidden] {
+  position: absolute;
+  inset: 0;
+  content-visibility: hidden;
+}
+/* 只点名拖窗条本身：写成 [data-tab-hidden] * 的话，标签一藏一显，里面每个元素都要重算样式 */
+.shell-electron [data-tab-hidden] [data-tauri-drag-region] {
+  -webkit-app-region: none !important;
+}
+
 /* 拖正文图片时落点只在段落之间，由 imageBlock 自己画蓝线；Dropcursor 那根插在字里的竖线藏掉 */
 [data-image-dragging] :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) {
   display: none;
