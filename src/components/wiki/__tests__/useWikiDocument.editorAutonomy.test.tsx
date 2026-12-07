@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/services/wiki/wikiService', () => ({ readFile: mocks.readFile, writeFile: mocks.writeFile, commitWiki: mocks.commitWiki }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit: mocks.markUserEdit }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: (select: (s: { root: string }) => unknown) => select({ root: '/wiki' }) }));
-vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: mocks.updatePageSoon, applyDraft: () => {} }) }));
+vi.mock('@/stores/wikiIndexStore', () => ({ useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: mocks.updatePageSoon, applyDraft: () => {} }), useWikiIndexStore: (select: (s: never) => unknown) => select(({ index: { byRel: new Map() }, updatePageSoon: mocks.updatePageSoon, applyDraft: () => {} }) as never) }));
 vi.mock('../usePageReview', () => ({ usePageReview: () => mocks.review }));
 
 const topic = 'questions/主题.md';

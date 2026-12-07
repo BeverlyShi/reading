@@ -48,6 +48,8 @@ vi.mock('@/stores/wikiStore', () => ({
     { getState: () => state },
   ),
 }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, loading: state.loading }),
   useWikiIndexStore: Object.assign(

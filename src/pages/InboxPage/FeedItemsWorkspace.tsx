@@ -31,8 +31,8 @@ import { usePageTabs } from '@/components/wiki/usePageTabs';
 import { useTabDrag, type TabDropTarget } from '@/components/wiki/useTabDrag';
 import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useInboxStore } from '@/stores/inboxStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
+import { useWikiStructure } from '@/hooks/data';
 
 export const ITEMS_TAB_REL = 'items';
 export const FEED_ITEMS_TABS_KEY = 'pageTabs:feedItems';
@@ -90,7 +90,7 @@ export function FeedItemsWorkspace({
   stateRef.current = state;
   const split = state.panes.length > 1;
   const items = useInboxStore(s => s.items);
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
 
   /** 回列表：主栏切到宿主标签（开着的原文标签都留着） */
   const showList = useCallback(() => {

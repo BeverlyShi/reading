@@ -6,21 +6,20 @@
  * 不再跟着「正在建」藏起来——否则每次重建侧栏「待归类」都消失又出现，下面的置顶主题跟着跳。
  */
 import { useMemo } from 'react';
-import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
-import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
+import { useBooks, useLibraryReady, useTopicsOfBooks } from '@/hooks/data';
 
 export function useUnclassifiedBooks(): Book[] {
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
+  // topics.ofBooks：只在主题页的资料挂载变了才变（保存一页正文不牵动侧栏）
+  const owned = useTopicsOfBooks();
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const books = useBookStore(s => s.books);
-  const booksLoaded = useBookStore(s => s.loaded);
+  const books = useBooks();
+  const booksLoaded = useLibraryReady();
   return useMemo(() => {
     if (!booksLoaded || !root || indexedRoot !== root) return [];
-    const owned = buildBookTopicIndex(index);
     return books.filter(book => !owned.has(book.id));
-  }, [books, booksLoaded, index, root, indexedRoot]);
+  }, [books, booksLoaded, owned, root, indexedRoot]);
 }

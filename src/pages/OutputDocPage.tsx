@@ -31,7 +31,8 @@ import { useWikiAutoSave, type WikiSaveState } from '@/components/wiki/useWikiAu
 import { WikiPageShell } from '@/components/wiki/WikiPageShell';
 import type { OpenBook } from '@/components/wiki/peekContext';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useWikiIndexLoader, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStructure } from '@/hooks/data';
 import { cn } from '@/lib/utils';
 import { needsDragRegion } from '@/lib/platform';
 import { LoadingVeil } from '@/components/LoadingVeil';
@@ -60,7 +61,11 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   const root = useWikiStore(s => s.root);
   const setDirty = useWikiStore(s => s.setDirty);
   const refreshTree = useWikiStore(s => s.refreshTree);
-  const { index, refreshSoon, updatePageSoon } = useWikiIndex();
+  useWikiIndexLoader();
+  // 结构视图：只改正文的保存（含本页自己）不让整页重渲
+  const index = useWikiStructure();
+  const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
+  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
   const names = useMemo(() => buildNameIndex(index), [index]);
   const page = index.byRel.get(rel);
 

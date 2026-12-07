@@ -12,10 +12,10 @@ import { findPhotoFences, parsePhotoFence } from '@reading/core/wikiPhotoFence';
 import { referencedBookIds } from '@/services/wiki/bookReference';
 import { extractLinks } from '@/services/wiki/links';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
-import { useBookStore } from '@/stores/bookStore';
 import type { Book } from '@/types/book';
 import { FormatTile } from '@/components/topics/topicVisuals';
 import type { OpenBook } from './peekContext';
+import { useBooks } from '@/hooks/data';
 
 /** 正文里各照片模块用到的照片：照片集 id → 不同照片 id */
 export function photosByAlbum(markdown: string): Map<string, Set<string>> {
@@ -37,7 +37,7 @@ export function PageReferences({ page, markdown, onOpenBook }: {
   onOpenBook?: OpenBook;
 }) {
   const { t } = useTranslation('editor');
-  const books = useBookStore(s => s.books);
+  const books = useBooks();
   const isOutput = page?.type === 'output';
 
   const rows = useMemo(() => {

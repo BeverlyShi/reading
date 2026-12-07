@@ -91,6 +91,8 @@ vi.mock('@/stores/inboxStore', async () => {
     unseenFeedIds: (items: FeedItem[]) => new Set(items.filter(i => i.status === 'unseen').map(i => i.feedId)),
   };
 });
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: Object.assign(
     (select: (s: unknown) => unknown) => select({ books: [] }),

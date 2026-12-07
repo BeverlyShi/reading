@@ -31,6 +31,8 @@ vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: (select: (s: typeof state) => unknown) => select(state),
 }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndexStore: (select: (s: typeof state) => unknown) => select(state),
 }));

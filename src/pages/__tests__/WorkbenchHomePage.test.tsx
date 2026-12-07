@@ -30,8 +30,11 @@ vi.mock('@/stores/wikiStore', () => {
   const store = () => ({ root: state.root, tree: [], loadRoot: state.loadRoot, refreshTree: vi.fn(async () => {}), chooseRoot: vi.fn() });
   return { useWikiStore: Object.assign((select: (s: unknown) => unknown) => select(store()), { getState: store }) };
 });
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, reviewStates: state.reviewStates }),
+  useWikiIndexLoader: () => {},
   useWikiIndexStore: (select: (s: unknown) => unknown) => select({ index: state.index, indexedRoot: state.indexedRoot }),
 }));
 vi.mock('@/stores/bookStore', () => ({

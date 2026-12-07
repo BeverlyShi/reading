@@ -12,7 +12,7 @@
 import { useState } from 'react';
 import { BookText, ChevronRight } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
+import { useWikiIndexLoader } from '@/stores/wikiIndexStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import type { RecentEntry } from '@/services/recent/recentStore';
 import { Breadcrumb } from '@/components/Breadcrumb';
@@ -39,7 +39,7 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic, onOpenT
   const { root } = useWikiTree();
   /** 页头右侧「主题介绍」：编辑 wiki 根的 主题介绍.md */
   const [introOpen, setIntroOpen] = useState(false);
-  useWikiIndex();
+  useWikiIndexLoader();
   const triageCount = useUnclassifiedBooks().length;
 
   const openRecent = (entry: RecentEntry) => {

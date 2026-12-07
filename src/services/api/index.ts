@@ -25,6 +25,7 @@ import { getKeychainKey } from '../apiKeyStore';
 import { appFetch } from '../httpClient';
 import { createFeedHandlers } from './feedHandlers';
 import { installLegacyBridges } from './legacyBridges';
+import { applyChangeMessage, type LocalChangeMessage } from '@/stores/entityCache';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
 const SERVICE_DOMAINS = ['settings', 'system', 'models'] as const;
@@ -78,6 +79,8 @@ export function getApi(): ApiClient {
   if (!client) {
     client = build();
     installLegacyBridges(client);
+    // 变更推送进界面的实体缓存（窄订阅 hook 的数据源，见 src/stores/entityCache）
+    client.onChange(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
   }
   return client;
 }

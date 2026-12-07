@@ -5,6 +5,8 @@ import type { Book } from '@/types/book';
 import { AddMaterialsDialog } from '../AddMaterialsDialog';
 
 const state = vi.hoisted(() => ({ books: [] as Book[] }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (select: (value: { books: Book[] }) => unknown) => select({ books: state.books }),
 }));
