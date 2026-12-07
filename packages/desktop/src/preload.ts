@@ -5,6 +5,15 @@
  */
 
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
+import type { ChangeMessage } from '@reading/core/api';
+import {
+  createPortApiClient,
+  fromMessagePort,
+  isServiceCommand,
+  toEnvelope,
+  type ServiceBridge,
+  type UiHandlers,
+} from '@reading/core/service/client';
 
 type Handler = (...args: unknown[]) => void;
 
@@ -14,20 +23,61 @@ function on(channel: string, handler: Handler): () => void {
   return () => ipcRenderer.removeListener(channel, listener);
 }
 
+// ── 知识库服务：端口留在预加载脚本（隔离世界）里，界面只拿到下面几个函数 ──
+// 主进程只在这里撮合一次（窗口加载 / 刷新 / 服务重启时推一个新端口），之后每条消息都直连服务进程。
+/** 等服务握手的上限：服务启动时先跑 schema 迁移，老库大版本升级可能要好几分钟，宁可等也别报错 */
+const CONNECT_TIMEOUT_MS = 10 * 60_000;
+const service = createPortApiClient({ origin: 'ui', connectTimeoutMs: CONNECT_TIMEOUT_MS });
+ipcRenderer.on('wenji:service-port', e => {
+  const port = e.ports[0];
+  if (port) service.attach(fromMessagePort(port));
+});
+ipcRenderer.send('wenji:service:connect');
+
+/** 老通道（裸 SQL、搬进服务的原 Tauri 命令）：错误只给 message，和以前经 ipcRenderer.invoke 时一样按文字处理 */
+function legacy(op: string, args: unknown): Promise<unknown> {
+  return service.request(op, args).catch(e => {
+    throw new Error(e instanceof Error ? e.message : String(e));
+  });
+}
+
+const cancels = new Map<number, AbortController>();
+const api: ServiceBridge & { serveUi(handlers: UiHandlers): void } = {
+  call(op, args, callId) {
+    const ctrl = new AbortController();
+    cancels.set(callId, ctrl);
+    return toEnvelope(service.request(op, args, { signal: ctrl.signal })).finally(() => cancels.delete(callId));
+  },
+  cancel: callId => cancels.get(callId)?.abort(),
+  onChange: (handler: (msg: ChangeMessage) => void) => service.onChange(handler),
+  /** 服务反向问界面的事（ui.appContext）；处理函数在界面里 */
+  serveUi: handlers => service.serveUi(handlers),
+};
+
 const bridge = {
   platform: process.platform,
 
-  invoke: (cmd: string, args?: Record<string, unknown>) => ipcRenderer.invoke('wenji:cmd', cmd, args),
+  /** 契约 v1 的 ApiClient 底座：界面用 @reading/core/service 的 createBridgeApiClient(window.wenji.api) 包一层 */
+  api,
+
+  invoke: (cmd: string, args?: Record<string, unknown>) =>
+    isServiceCommand(cmd)
+      ? legacy('x.cmd', { cmd, args: args ?? {} })
+      : // 界面的诊断记录直接交给服务写（统一诊断日志），不经主进程
+        cmd === 'diag_log'
+        ? legacy('x.diag.write', { records: args?.records ?? [] })
+        : ipcRenderer.invoke('wenji:cmd', cmd, args),
   /** 订阅主进程事件，返回取消订阅 */
   onEvent: (name: string, handler: (payload: unknown) => void) =>
     on('wenji:event', (eventName, payload) => {
       if (eventName === name) handler(payload);
     }),
 
+  /** 过渡期的裸 SQL（任务 16 删）：直接发给知识库服务，不经主进程 */
   db: {
-    load: (url: string) => ipcRenderer.invoke('wenji:db:load', url),
-    execute: (sql: string, params?: unknown[]) => ipcRenderer.invoke('wenji:db:execute', sql, params),
-    select: (sql: string, params?: unknown[]) => ipcRenderer.invoke('wenji:db:select', sql, params),
+    load: (url: string) => legacy('x.sql.load', { url }),
+    execute: (sql: string, params?: unknown[]) => legacy('x.sql.execute', { sql, params: params ?? [] }),
+    select: (sql: string, params?: unknown[]) => legacy('x.sql.select', { sql, params: params ?? [] }),
   },
 
   http: {

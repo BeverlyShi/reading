@@ -10,8 +10,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell, type OpenDialogOptions } fr
 import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
 import { runCommand } from './commands';
-import { dbExecute, dbSelect, openDb } from './db';
-import { sqlShape, timed } from './diagMain';
+import { timed } from './diagMain';
 import { installDownloadedUpdate } from './updater';
 
 interface DialogFilter {
@@ -43,15 +42,7 @@ export function registerIpc(): void {
   // ── 命令 ──
   ipcMain.handle('wenji:cmd', (_e, cmd: string, args?: Record<string, unknown>) => timed('cmd', cmd, () => runCommand(cmd, args ?? {})));
 
-  // ── 数据库 ──
-  ipcMain.handle('wenji:db:load', (_e, url: string) => {
-    if (url !== 'sqlite:reading-sby.db') throw new Error(`未知数据库：${url}`);
-    openDb();
-    return true;
-  });
-  // 慢于阈值的记进诊断日志（只记「动词 + 表名」）；耗时含排队，正是界面等的时间
-  ipcMain.handle('wenji:db:execute', (_e, sql: string, params?: unknown[]) => timed('db', sqlShape(sql), () => dbExecute(sql, params)));
-  ipcMain.handle('wenji:db:select', (_e, sql: string, params?: unknown[]) => timed('db', sqlShape(sql), () => dbSelect(sql, params)));
+  // 数据库不在这里：界面的 SQL 经预加载脚本里的端口直连知识库服务进程（serviceHost.ts），慢查询由服务记诊断日志
 
   // ── 打开链接 ──
   ipcMain.handle('wenji:shell:openUrl', (_e, url: string) => {

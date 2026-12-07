@@ -1,5 +1,5 @@
 /**
- * 界面侧 settings.* 进程内实现：存储格式与老数据兼容（字符串原样、其余 JSON）、不合 schema 当没设过、
+ * 界面侧 getApi() 的 settings.*（不在 Electron 里时进程内跑 core 的同一份实现）：存储格式与老数据兼容（字符串原样、其余 JSON）、不合 schema 当没设过、
  * 未登记的键被拒、写入发 setting 变更；以及 legacySettingsRows 的键白名单。用内存假库，不碰真库。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,14 +17,15 @@ vi.mock('@/services/db', () => ({
       return table.has(key) ? [{ value: table.get(key) }] : [];
     },
     execute: async (sql: string, params: unknown[] = []) => {
-      if (sql.startsWith('DELETE')) table.delete(String(params[0]));
-      else table.set(String(params[0]), String(params[1]));
+      if (sql.startsWith('DELETE')) return { rowsAffected: table.delete(String(params[0])) ? 1 : 0 };
+      table.set(String(params[0]), String(params[1]));
+      return { rowsAffected: 1 };
     },
   }),
 }));
 
 import { __setApiForTests, getApi } from '..';
-import { decodeSettingValue, encodeSettingValue } from '../settingsHandlers';
+import { decodeSetting as decodeSettingValue, encodeSetting as encodeSettingValue } from '@reading/core/service';
 import { deleteLegacyRow, markMigrationDone, readLegacyRow, writeLegacyRow } from '../legacySettingsRows';
 
 beforeEach(() => {

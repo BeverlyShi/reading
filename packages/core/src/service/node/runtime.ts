@@ -1,0 +1,255 @@
+/**
+ * 知识库服务的组装：仓储（SQLite）+ 意图日志 + 变更总线 + 各领域处理函数 + 协议服务端。
+ * 与传输无关：Electron 的 utilityProcess 入口（packages/desktop/src/service/entry.ts）只负责把端口接进来；
+ * 测试里直接起一个、用内存端点连。
+ *
+ * 任务 6 的范围：system / settings 两个领域走契约；其余领域还在界面的进程内适配器里，
+ * 界面的裸 SQL 与少数纯数据命令经过渡期扩展操作（legacy.ts）由这里接待——主进程不再碰数据库。
+ */
+import { randomUUID } from 'node:crypto';
+import path from 'node:path';
+
+import { ChangeBus, type PartialHandlers } from '../../api/client.js';
+import { ApiError } from '../../api/protocol.js';
+import {
+  deleteBookWithDegrade,
+  deleteTopicWithDegrade,
+  moveBookToTopic,
+  updateChunkContextsBatch,
+  writeChapterPhase1,
+} from '../../commands/index.js';
+import { backfillChunkFts, searchChunksFts } from '../../fts/index.js';
+import { migrate } from '../../db/migrate.js';
+import { latestSchemaVersion } from '../../db/node.js';
+import type { SqlExecutor } from '../../db/types.js';
+import { getAppDataDir } from '../../paths.js';
+import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/index.js';
+import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
+import { ServiceServer, type ExtensionOps } from '../server.js';
+import { createSettingsHandlers } from '../settings.js';
+import { createSystemHandlers } from '../system.js';
+import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
+import { IntentLog } from './intentLog.js';
+import { openRepository, type BatchStatement, type Repository } from './repository.js';
+
+/** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
+export const SLOW_DB_MS = 200;
+/** 其余调用慢于这个记一笔 */
+export const SLOW_CALL_MS = 1000;
+/** x.diag.write 一次最多收多少条（防止异常情况下刷爆） */
+const MAX_DIAG_BATCH = 200;
+
+export interface KnowledgeServiceOptions {
+  appVersion: string;
+  /** 数据目录（库文件、备份、意图日志都在这下面）；默认 core/paths 的 app 数据目录 */
+  dataDir?: string;
+  /** 直接给库文件（测试用 ':memory:'） */
+  dbFile?: string;
+  /**
+   * 统一诊断日志（服务是唯一写入方）。只记操作名、耗时、错误码这类元信息，不记正文、Key、网址查询串、SQL 参数。
+   * 不给就不记（测试）。
+   */
+  diag?: DiagLog;
+  /** 启动时把库的 schema 迁到最新（默认 true）。迁完才接待客户端，界面的 getDb() 再迁就是空跑 */
+  migrate?: boolean;
+}
+
+async function schemaVersion(ex: SqlExecutor): Promise<number> {
+  const rows = await ex
+    .select<Array<{ version: number }>>('SELECT version FROM schema_version LIMIT 1')
+    .catch(() => [] as Array<{ version: number }>);
+  return Number(rows[0]?.version ?? 0);
+}
+
+/**
+ * schema 迁移搬进服务：以前由界面在 getDb() 里推进，服务先起来接待了界面的设置读取，库还没建表就会读失败
+ * （新装第一次启动）。库比本份 core 认识的新（跑着更新的 app 又退回旧版）时只记一笔、不动，和 openAppDb 同口径。
+ */
+async function migrateSchema(repo: Repository, note: (r: DiagRecord) => void): Promise<void> {
+  await repo.exclusive(async (ex) => {
+    const from = await schemaVersion(ex);
+    const latest = latestSchemaVersion();
+    if (from > latest) {
+      note({ kind: 'schema-newer', from, latest });
+      return;
+    }
+    if (from === latest) return;
+    const t0 = performance.now();
+    await migrate(ex);
+    note({ kind: 'schema-migrated', from, to: await schemaVersion(ex), ms: Math.round(performance.now() - t0) });
+  });
+}
+
+export interface KnowledgeService {
+  server: ServiceServer;
+  bus: ChangeBus;
+  repo: Repository;
+  intents: IntentLog;
+  isReady(): boolean;
+  close(): void;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Args = Record<string, any>;
+
+/** 原 Tauri 命令在服务里的实现：名字与参数沿用 electron 主进程时的写法 */
+function legacyCommands(repo: Repository): Record<ServiceCommand, (a: Args) => Promise<unknown>> {
+  const x = repo.exclusive;
+  return {
+    db_execute_batch: (a) => repo.executeBatch((a.statements ?? []) as BatchStatement[]),
+    db_backup: () => repo.backup(),
+    write_chapter_phase1: (a) => x((ex) => writeChapterPhase1(ex, a.chapterChunk, a.paragraphChunks ?? [], a.sentences ?? [])),
+    write_chunk_embeddings_batch: (a) => x((ex) => writeChunkEmbeddingsBatch(ex, a.embeddings ?? [])),
+    search_similar_chunks: (a) =>
+      x((ex) =>
+        searchSimilarChunks(ex, {
+          bookId: a.bookId,
+          queryEmbedding: a.queryEmbedding,
+          topK: a.topK,
+          chapterChunkIds: a.chapterChunkIds ?? null,
+        }),
+      ),
+    search_chunks_fts: (a) =>
+      x((ex) => searchChunksFts(ex, { bookId: a.bookId, query: a.query, topK: a.topK, chapterChunkIds: a.chapterChunkIds ?? null })),
+    backfill_chunk_fts: (a) => x((ex) => backfillChunkFts(ex, a.bookId)),
+    update_chunk_contexts_batch: (a) => x((ex) => updateChunkContextsBatch(ex, a.items ?? [])),
+    delete_book_with_degrade: (a) => x((ex) => deleteBookWithDegrade(ex, a.input.bookId)),
+    delete_topic_with_degrade: (a) => x((ex) => deleteTopicWithDegrade(ex, a.topicId)),
+    move_book_to_topic: (a) => x((ex) => moveBookToTopic(ex, a.input.bookId, a.input.topicId ?? null, a.input.source)),
+  };
+}
+
+function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag?: DiagLog): ExtensionOps {
+  const commands = legacyCommands(repo);
+  const sqlArgs = (a: unknown) => {
+    const { sql, params } = (a ?? {}) as { sql?: unknown; params?: unknown };
+    if (typeof sql !== 'string') throw new ApiError('invalid_args', 'sql 必须是字符串');
+    if (params != null && !Array.isArray(params)) throw new ApiError('invalid_args', 'params 必须是数组');
+    return { sql, params: (params ?? undefined) as unknown[] | undefined };
+  };
+  // 界面（过渡期的裸 SQL）与主进程外壳（转写、照片导入等还没搬进服务的后台活）
+  const callers = ['ui', 'service'] as const;
+  /** 裸 SQL 计时：慢于阈值记「动词 + 表名」与耗时（含排队，正是调用方等的时间） */
+  const timedSql = async <T>(sql: string, fn: () => Promise<T>): Promise<T> => {
+    const t0 = performance.now();
+    let ok = true;
+    try {
+      return await fn();
+    } catch (e) {
+      ok = false;
+      throw e;
+    } finally {
+      const ms = performance.now() - t0;
+      if (ms >= SLOW_DB_MS) note({ kind: 'slow-command', via: 'db', name: sqlShape(sql), ms: Math.round(ms), ok });
+    }
+  };
+  return {
+    'x.sql.load': {
+      callers,
+      handler: async (a) => {
+        const url = (a as { url?: unknown } | null)?.url;
+        if (url !== APP_DB_URL) throw new ApiError('invalid_args', `未知数据库：${String(url)}`);
+        return true;
+      },
+    },
+    'x.sql.select': {
+      callers,
+      handler: async (a) => {
+        const { sql, params } = sqlArgs(a);
+        return timedSql(sql, () => repo.db.select(sql, params));
+      },
+    },
+    'x.sql.execute': {
+      callers,
+      handler: async (a) => {
+        const { sql, params } = sqlArgs(a);
+        return timedSql(sql, () => repo.db.execute(sql, params));
+      },
+    },
+    'x.cmd': {
+      callers,
+      handler: async (a) => {
+        const { cmd, args } = (a ?? {}) as { cmd?: unknown; args?: unknown };
+        if (typeof cmd !== 'string' || !isServiceCommand(cmd)) throw new ApiError('unknown_op', `服务不接待这个命令：${String(cmd)}`);
+        return commands[cmd]((args ?? {}) as Args);
+      },
+    },
+    /** 统一诊断日志的写入口：主进程与界面送来的记录。界面连接送来的 src 一律记 renderer，不信自报 */
+    'x.diag.write': {
+      callers,
+      handler: async (a, ctx) => {
+        const records = (a as { records?: unknown } | null)?.records;
+        if (!Array.isArray(records)) throw new ApiError('invalid_args', 'records 必须是数组');
+        let n = 0;
+        for (const r of records.slice(0, MAX_DIAG_BATCH)) {
+          if (r && typeof r === 'object' && typeof (r as DiagRecord).kind === 'string') {
+            const rec = r as DiagRecord;
+            // 界面送来的一律记 renderer；主进程可以替界面转（兜底路径），带着 src 就照它
+            const src = ctx.origin === 'ui' ? 'renderer' : typeof rec.src === 'string' ? rec.src : 'main';
+            void diag?.write({ ...rec, src });
+            n++;
+          }
+        }
+        return n;
+      },
+    },
+    /** 等排队的写完（导出前调） */
+    'x.diag.flush': { callers: ['service'], handler: async () => (await diag?.flush(), null) },
+  };
+}
+
+export async function startKnowledgeService(opts: KnowledgeServiceOptions): Promise<KnowledgeService> {
+  const note = (r: DiagRecord) => void opts.diag?.write({ src: 'service', ...r });
+  const dataDir = opts.dataDir ?? getAppDataDir();
+  const repo = openRepository({ dataDir, ...(opts.dbFile ? { file: opts.dbFile } : {}) });
+  const bus = new ChangeBus(randomUUID());
+  const intents = new IntentLog({
+    dir: path.join(dataDir, 'service', 'intents'),
+    log: (level, message, data) => {
+      if (level !== 'info') note({ kind: 'intent', level, message, ...data });
+      (level === 'error' ? console.error : level === 'warn' ? console.warn : console.log)(`[service] ${message}`);
+    },
+  });
+  let ready = false;
+
+  const handlers: PartialHandlers = {
+    ...createSettingsHandlers(repo.db, bus),
+    ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => repo.backup() }),
+  };
+
+  const server = new ServiceServer({
+    handlers,
+    bus,
+    extensions: legacyExtensions(repo, note, opts.diag),
+    isReady: () => ready,
+    onCall: (r) => {
+      // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
+      if (r.op.startsWith('x.sql.') || r.op.startsWith('x.diag.')) return;
+      if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict' && !r.op.startsWith('x.')) {
+        note({ kind: 'call-failed', name: r.op, origin: r.origin, ms: r.ms, code: r.error });
+      } else if (r.ms >= SLOW_CALL_MS || (!r.op.startsWith('x.') && r.ms >= SLOW_DB_MS)) {
+        note({ kind: 'slow-command', via: 'service', name: r.op, origin: r.origin, ms: r.ms, ok: !r.error });
+      }
+    },
+  });
+
+  if (opts.migrate !== false) await migrateSchema(repo, note);
+  // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
+  const outcomes = await intents.recover();
+  for (const o of outcomes) note({ kind: 'intent-recovered', ...o });
+  ready = true;
+  note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
+
+  return {
+    server,
+    bus,
+    repo,
+    intents,
+    isReady: () => ready,
+    close() {
+      ready = false;
+      server.closeAll();
+      repo.close();
+    },
+  };
+}
