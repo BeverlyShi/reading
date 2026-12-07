@@ -84,7 +84,12 @@ function KeyField({
 /** 转写后整理文字稿的开关：点了立即生效，不走弹窗的保存 */
 function TranscribeCleanupToggle() {
   const { t } = useTranslation('settings');
-  const [on, setOn] = useState(getTranscribeCleanup);
+  const [on, setOn] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    void getTranscribeCleanup().then(v => { if (alive) setOn(v); });
+    return () => { alive = false; };
+  }, []);
   return (
     <label className="flex items-center justify-between gap-4">
       <span className="text-meta text-muted-foreground">{t('apiSettings.transcribeCleanup')}</span>
@@ -93,7 +98,7 @@ function TranscribeCleanupToggle() {
         checked={on}
         onCheckedChange={checked => {
           setOn(checked);
-          setTranscribeCleanup(checked);
+          void setTranscribeCleanup(checked).catch(err => console.warn('[settings] transcribe cleanup', err));
         }}
       />
     </label>

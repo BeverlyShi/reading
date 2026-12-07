@@ -33,6 +33,8 @@ import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 import { createWikiHandlers } from './wikiHandlers.js';
+import { createLibraryHandlers } from './libraryHandlers.js';
+import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
 
 /** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
@@ -62,6 +64,8 @@ export interface KnowledgeServiceOptions {
    * 不挡启动：没有界面（无头）也照样跑。见 ../migrations/runner.ts
    */
   contentMigrations?: boolean;
+  /** 转写（任务 15）：测试替换 Key、模型调用、fetch、抽音频 */
+  transcribe?: Partial<Omit<TranscribeServiceDeps, 'db' | 'bus' | 'writeBatch'>>;
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -99,6 +103,8 @@ export interface KnowledgeService {
   wiki: WikiIndexService;
   /** wiki 内容迁移器（测试里 await migrator.idle() 等后台那轮跑完） */
   migrator: ContentMigrator;
+  /** 转写任务（测试里 await transcribe.idle() 等后台转写跑完） */
+  transcribe: TranscribeService;
   isReady(): boolean;
   close(): void;
 }
@@ -279,6 +285,16 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   });
   wiki = wikiIndex;
   Object.assign(handlers, createWikiHandlers({ wiki: wikiIndex, db: repo.db, bus }));
+  // 任务 15：资料原文、检索、段落块；转写在服务里跑
+  Object.assign(handlers, createLibraryHandlers({ db: repo.db }));
+  const transcribe = new TranscribeService({
+    db: repo.db,
+    bus,
+    writeBatch: statements => repo.executeBatch(statements),
+    note,
+    ...opts.transcribe,
+  });
+  Object.assign(handlers, createTranscribeHandlers(transcribe));
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
 
@@ -299,9 +315,11 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     intents,
     wiki: wikiIndex,
     migrator,
+    transcribe,
     isReady: () => ready,
     close() {
       ready = false;
+      transcribe.close();
       wikiIndex.close();
       unsubscribeRoot();
       server.closeAll();

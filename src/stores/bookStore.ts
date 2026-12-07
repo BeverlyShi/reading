@@ -9,11 +9,10 @@ import {
   startTranscription,
   startPodcastTranscription,
   startYouTubeTranscription,
+  type ServiceTranscribeProgress,
   type TranscribeOptions,
   type TranscribeProgress,
 } from '@/services/transcriptionService';
-import { getTranscribeCleanup } from '@/services/transcribePrefs';
-import { summarizeUsage } from '@reading/core/transcribe';
 import type { LightweightAiResult } from '@/services/lightweightAiService';
 import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
@@ -356,7 +355,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
     const id = bookArg.id;
     // 取内存里最新的那份：后台下载可能已经把 mediaPath 补上了
     const book = get().books.find(b => b.id === id) ?? bookArg;
-    const runOpts: TranscribeOptions = { ...opts, cleanup: opts.cleanup ?? getTranscribeCleanup() };
+    // cleanup 不给 = 服务按设置 transcribe_cleanup 决定（YouTube 字幕那条在界面按同一个设置）
+    const runOpts: TranscribeOptions = { ...opts };
     // ⑥ 已在转写中则忽略——挡住重复触发（重试/重复导入）导致的并发双跑双计费
     if (get().transcribingIds.has(id)) return;
     set(s => {
@@ -388,9 +388,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
           STALL_MS,
         );
       };
-      const onProgress = (p: TranscribeProgress) => {
+      // 两种进度：主进程事件（YouTube 字幕 / 下音频，带 phase）与服务的 job 进度（已是百分比与那句话）
+      const onProgress = (p: TranscribeProgress | ServiceTranscribeProgress) => {
         armWatchdog();
-        const d = deriveProgress(p);
+        const d: TranscribeView = 'phase' in p ? deriveProgress(p) : { phase: 'service', percent: p.percent, label: p.label };
         set(s => {
           const prev = s.transcribeProgress[id];
           const percent = d.percent < 0 ? prev?.percent ?? 0 : d.percent;
@@ -428,12 +429,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
       // 给助手读的文字版（.reading/texts/）：这次的转写（整理过的优先）覆盖旧的
       void import('@/services/bookTextService').then(m => m.refreshBookText(done));
       // 提取在后台跑，人可能早离开了那一页：提示写明是哪一条，带「打开」；实际计费放在第二行（有时长报分钟、有 token 报 token 数）
-      const usage = summarizeUsage(result?.usage);
+      // 服务给的完成那句话形如「转写完成 · 计费时长 12 分钟」，第二行只放计费那半句
+      const usage = result?.doneLabel?.split(' · ')[1];
       const title = truncate(get().books.find(b => b.id === id)?.title ?? book.title);
       toast.success(i18n.t('import:transcribe.doneTitled', { title }), {
-        description: usage?.kind === 'duration' ? i18n.t('import:transcribe.doneWithMinutes', { count: usage.minutes })
-          : usage?.kind === 'tokens' ? i18n.t('import:transcribe.doneWithTokens', { count: usage.tokens })
-            : undefined,
+        description: usage || undefined,
         action: { label: i18n.t('import:transcribe.open'), onClick: () => useOpenBookRequestStore.getState().open(id) },
       });
       // 转写完成即结束：不再接 AI 归类，也不再并入 RAG 管线

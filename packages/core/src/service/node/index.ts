@@ -7,3 +7,5 @@ export * from './runtime.js';
 export * from './diagLog.js';
 export * from './wikiIndex.js';
 export * from './wikiHandlers.js';
+export * from './libraryHandlers.js';
+export * from './transcribe/service.js';

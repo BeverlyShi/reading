@@ -52,6 +52,8 @@
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
 | `system.info`、`system.backup` | 正式实现。`jobs.*` 等长任务搬进服务后再做 |
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节）。`pages.relationMap` 与写入类（`pages.create / write`、`topics.create / rename …`）随任务 14 |
+| `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/libraryHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
+| `transcribe.start / state` | 正式实现（任务 15，见第 10 节） |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
@@ -141,3 +143,21 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 
 新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
 测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。
+
+## 10. 转写（任务 15，`core/service/node/transcribe/`）
+
+识别本身在服务里跑：`transcribe.start` 做完前置检查（书在不在、是不是音视频、百炼 Key、是否已在跑）立即返回 `jobId`，
+之后后台：本地媒体 → 抽音频（macOS afconvert）→ 上传百炼临时存储 → 提交 → 轮询 → 取结果 → 写 `transcript_segments`
+→ 按 `settings.transcribe_cleanup`（缺省整理；参数 `cleanup` 优先）让 DeepSeek 补标点、分自然段（红线①：逐批校验句子边界，
+逻辑在 `@reading/core/transcribe` 的 `cleanupSegments`）→ 回写 `clean_text / paragraph`。结果按「模型 + 文件指纹」缓存（缓存目录
+与以前主进程同一个），同一文件重转不计费。
+
+- **进度**：`job` 变更（`kind = transcribe`，`subject = bookId`），`label` 是界面语言的那句话，完成时带计费（「转写完成 · 计费时长 12 分钟」）。
+  界面 `bookStore.runTranscription` 跟着 job 变更更新卡片进度、出完成 / 失败提示、刷新文件夹里的转写稿。
+- **没下载的播客**：音频直链要解析播客页面（DOMParser，只能在界面），界面解析后作为 `audioUrl`（契约 1.2）交给服务；
+  服务下载到缓存、写回 `books.media_path`，用重定向后的直链识别（不上传）。
+- **还在主进程**：YouTube 取字幕与下纯音频（yt-dlp、借 Chrome 登录），下好音频后界面再调 `transcribe.start`；字幕那条的清洗
+  仍在界面（同一份 `cleanupSegments`，经 `write_transcript_cleanup` 回写）。播客导入后只下载不转写的 `download_media`、
+  播放前放行的 `allow_media_file`、删书清缓存的 `remove_transcribe_cache` 也还在主进程（共用 `transcribe/media.ts`）。
+- **Key**：每次开转写现读钥匙串（百炼 `dashscope`、DeepSeek `deepseek`），用户在设置里换了 Key 下一次就用上。
+- 测试：`service/__tests__/importTools.test.ts`（百炼与模型用桩，抽音频换成拷文件）。
