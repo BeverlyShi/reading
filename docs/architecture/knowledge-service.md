@@ -114,3 +114,30 @@
 - **性能**（`pnpm perf --only serviceIndexCold,serviceIndexChange`，固定测试库 117 页含 200 节大页面，云端 4 核）：
   无头冷启动到索引建好中位约 50ms；外部改一页到批次到达 p95 约 308ms，其中 300ms 是监听防抖，服务自己处理约 2–6ms
   （200 节大页面也一样）。
+
+## 9. wiki 内容迁移（`core/service/migrations/`）
+
+wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLite 的 schema 版本分开（架构评审任务 10）。
+
+- **版本号**：每个 wiki 根一行设置 `wiki_content_version:<root>`，只有服务读写（不在契约的设置登记表里，客户端碰不到）。
+- **什么时候跑**：服务 ready 之后在后台跑一轮（不挡启动；没有任何界面连上也照跑，助手与本地 MCP 读到的就是迁过的数据），
+  界面经 `settings.set` 换 `wiki_root` 时再跑一轮。版本已是最新只读这一行设置，不列树、不读页面。
+- **怎么跑**：`CONTENT_MIGRATIONS` 按版本排好，跑当前版本之后的每一个。全部页面迁成功才把版本推到这一版；有页失败
+  （写诊断日志 `content-migration-failed`）或前提不满足（`ready()` 为假）就停在它之前，后面的照跑（迁移都幂等），
+  下次启动从停下的那一版接着。每个迁移有改动时提交一次 git；整轮有改动推 `resync(wiki)`；结局写 `content-migrated`。
+- **改页面**：`ctx.rewrite(rel, transform)` 经意图日志 `content-migration.rewrite-page` 两步生效：先把
+  `wiki_page_state` 的指纹推到改写后（审查快照用同一 transform 改写），再写文件。文件监听在主进程，服务写盘对它是外部改动，
+  界面对账时指纹已经一致，就不会记成 AI 编辑、也不出待审查。写盘前再读一次，内容已被别人改过就不写、回滚指纹，记为失败。
+- **页面认定**：迁移自己扫一遍（`scan.ts`，与界面索引同口径），任务 9 把索引搬进服务后改用正式索引。
+
+| 版本 | 迁移 | 说明 |
+|---|---|---|
+| 1 | `page-relations` | 页头去掉老 `relations`：总结的 parent 换成 `topic`，其余关系搬进正文末尾「相关：」一行（英文界面 `Related:`） |
+| 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
+
+还在界面里的：内容总结迁移（`sources/` → 总结）与学习计划迁移（`.data/plan.json` → 计划文件夹）要挪文件、改反链、
+状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上。界面那 4 个 hook 与 `src/services/api/legacySettingsRows.ts`
+（一次性标记）在任务 7 合入后删除。
+
+新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
+测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。

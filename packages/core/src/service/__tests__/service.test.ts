@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
-import { ChangeBus, validateArgs, type ChangeMessage } from '../../api/index.js';
+import { API_VERSION, ChangeBus, validateArgs, type ChangeMessage } from '../../api/index.js';
 import { ApiError } from '../../api/protocol.js';
 import { createBridgeApiClient } from '../bridgeClient.js';
 import { toEnvelope } from '../envelope.js';
@@ -128,7 +128,7 @@ describe('握手与调用', () => {
   it('system.info 与 system.backup', async () => {
     const client = connect(svc);
     const info = await client.call('system.info', {});
-    expect(info).toMatchObject({ apiVersion: '1.0.0', appVersion: '9.9.9', wikiRoot: null, uiLanguage: 'zh', ready: true });
+    expect(info).toMatchObject({ apiVersion: API_VERSION, appVersion: '9.9.9', wikiRoot: null, uiLanguage: 'zh', ready: true });
     expect(info.dbVersion).toBe(latestSchemaVersion());
     // 启动时迁好了：记了一笔
     await diag.flush();

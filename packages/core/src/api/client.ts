@@ -9,11 +9,13 @@ import { Value } from 'typebox/value';
 import type { ChangeMessage } from './changes.js';
 import type { OpSpec } from './op.js';
 import { ApiError, type Origin } from './protocol.js';
-import { SERVICE_OPS, type ArgsOf, type ResultOf, type ServiceOpName, type ServiceOps } from './registry.js';
+import { SERVICE_OPS, isStreamOp, type ArgsOf, type ResultOf, type ServiceOpName, type ServiceOps } from './registry.js';
 import { settingSchema } from './settings.js';
 
 export interface CallOptions {
   signal?: AbortSignal;
+  /** 流式操作（OpSpec.chunk）每到一片调一次；最终结果仍是 call 的返回值。非流式操作不会调 */
+  onChunk?: (chunk: unknown) => void;
 }
 
 /** 调用方看到的接口（界面、助手、MCP 都用它） */
@@ -28,6 +30,8 @@ export interface HandlerContext {
   /** 同一连接内的请求 id，变更批次的 requestId 回填它 */
   requestId: number | null;
   signal?: AbortSignal;
+  /** 流式操作给处理函数的推送口：每调一次给客户端推一片 chunk。非流式操作没有 */
+  emit?: (chunk: unknown) => void;
 }
 
 /** 实现方要提供的全部处理函数（过渡期可以只实现一部分，见 PartialHandlers） */
@@ -121,7 +125,9 @@ export function createInProcessApi(handlers: PartialHandlers, bus: ChangeBus, or
       if (!handler) throw new ApiError('unavailable', `${op} 还没有实现`);
       if (opts?.signal?.aborted) throw new ApiError('cancelled', '已取消');
       try {
-        return (await handler(args, { origin, requestId: nextId++, signal: opts?.signal })) as never;
+        const onChunk = opts?.onChunk;
+        const emit = isStreamOp(op) ? (chunk: unknown) => onChunk?.(chunk) : undefined;
+        return (await handler(args, { origin, requestId: nextId++, signal: opts?.signal, ...(emit ? { emit } : {}) })) as never;
       } catch (e) {
         throw toApiError(e);
       }
