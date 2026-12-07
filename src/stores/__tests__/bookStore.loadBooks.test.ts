@@ -9,7 +9,7 @@ import type { Book, BookProgress } from '@/types/book';
 import { useBookStore } from '../bookStore';
 import { getProgress } from '../entityCache';
 
-vi.mock('@/services/bookService', () => ({ getAllBooks: vi.fn(), saveProgress: vi.fn() }));
+vi.mock('@/services/bookService', () => ({ getAllBooks: vi.fn(), saveProgress: vi.fn(), flushProgress: vi.fn(async () => {}) }));
 vi.mock('@/services/env', () => ({ isTauri: () => false }));
 vi.mock('@/services/transcriptionService', () => ({
   startTranscription: vi.fn(),
@@ -80,6 +80,8 @@ describe('bookStore.loadBooks 等进度落库', () => {
     await flush();
     expect(svc.getAllBooks).not.toHaveBeenCalled();
 
+    // 读库前先把防抖中的进度写出去
+    expect(svc.flushProgress).toHaveBeenCalledOnce();
     write.resolve();
     await Promise.all([saving, loading]);
     expect(svc.getAllBooks).toHaveBeenCalledOnce();
@@ -104,8 +106,9 @@ describe('bookStore.loadBooks 等进度落库', () => {
     expect(svc.getAllBooks).toHaveBeenCalledOnce();
     expect(useBookStore.getState()).toMatchObject({ loaded: true, loading: false, error: null });
 
-    // 集合已清空：再读一次不等任何写库，同步进到 getAllBooks
+    // 集合已清空：再读一次不等任何写库，直接进到 getAllBooks
     void useBookStore.getState().loadBooks();
+    await flush();
     expect(svc.getAllBooks).toHaveBeenCalledTimes(2);
   });
 });

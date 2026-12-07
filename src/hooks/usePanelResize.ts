@@ -11,6 +11,7 @@
  * - 跟手期间给 target 挂 `data-resizing`，调用方据此关掉宽度过渡；吸附那一下摘掉 200ms，让开合照常有动画。
  */
 import { useCallback, useEffect, useRef, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 
 const DRAG_THRESHOLD = 3;
 const RUBBER = 0.18;
@@ -52,8 +53,7 @@ export type PanelResizeOptions = {
 type Drag = { x0: number; w0: number; moved: boolean; open: boolean; width: number; max: number; target: HTMLElement | null };
 
 export function usePanelResize(options: PanelResizeOptions) {
-  const opts = useRef(options);
-  opts.current = options;
+  const opts = useLatest(options);
   const drag = useRef<Drag | null>(null);
   const swallowClick = useRef(false);
   const clickTimer = useRef<number | null>(null);

@@ -28,7 +28,7 @@
 - **设置面板**：只剩 EPUB 的 `EpubSettingsSheet`，受控、没有自己的触发器，右上角「阅读设置」开；目录与设置互斥。EPUB 目录浮层 `TocPanel contained` 落在阅读区容器内。
 - **进入阅读的副作用**：`enterReading(bookId)`。App 的 `openBookFromSidebar` 在导航前调；阅读器挂上后 `useEnterReadingOnce` 再补一次（同一实例同一本书不重复）。
 
-**进度**：没有「当前书」单例，所有实例读写同一份 `bookStore.saveProgress`，打开时从 `book.progress` 恢复。两条防抖落库（EPUB 的 `useSaveProgress`、PDF / 文章的 `useNonEpubProgress`，均 2s）**卸载时若还有没到期的那一笔就立刻写**。进出专注态不重挂阅读器，所以不再需要「先 flush 再走」。`saveProgress` 同步先改内存、`loadBooks` 整份重读前先等没写完的进度落定（写失败也不挡读），否则重读可能读到旧进度并盖回内存。
+**进度**：没有「当前书」单例，所有实例读写同一份 `bookStore.saveProgress`，打开时从 `book.progress` 恢复。两条防抖落库（EPUB 的 `useSaveProgress`、PDF / 文章的 `useNonEpubProgress`，均 2s）**卸载时若还有没到期的那一笔就立刻写**。进出专注态不重挂阅读器，所以不再需要「先 flush 再走」。`saveProgress` 同步先把进度发进实体缓存，再经 `progress.save` 落库（`services/library/progressWriter.ts` 按资料再防抖 1s 合并，窗口关时 flush）；`loadBooks` 整份重读前先 flush 并等没写完的进度落定（写失败也不挡读），否则重读可能读到旧进度并盖回内存。服务推回的 progress 批次比缓存里旧（lastReadAt 更早）的丢掉（`services/api/libraryChanges.ts`）。
 
 **多实例与隐藏**（批 B2b）：主题工作区可能同时挂着好几个阅读器（保活、分屏），也可能在同一次提交里卸载旧实例、挂上新实例（进整屏、移栏重挂）。
 

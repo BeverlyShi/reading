@@ -16,6 +16,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PaneId, PaneSide } from './pageTabs';
+import { useLatest } from '@/hooks/useLatest';
 
 /** 松手时命中的投放目标 */
 export type TabDropTarget =
@@ -90,8 +91,7 @@ export function useTabDrag(onDrop: (tabId: string, target: TabDropTarget) => voi
   /** 越过阈值之前不算拖动，只是普通一次点击 */
   const moved = useRef(false);
   const current = useRef<TabDragState | null>(null);
-  const latest = useRef(onDrop);
-  latest.current = onDrop;
+  const latest = useLatest(onDrop);
 
   const finish = useRef((commit: boolean) => {
     window.removeEventListener('pointermove', onMove.current);

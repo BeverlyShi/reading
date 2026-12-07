@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { RefObject } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 
 /** 跳不成时的重试节奏：正文（文章 html / PDF 页占位）还在渲染，等它出来 */
 const RETRY_DELAY = 120;
@@ -31,8 +32,7 @@ export function useReaderLocate({ locate, onLocated, isEpub, ready, nonEpubReade
   nonEpubReaderRef: RefObject<ReaderHandle | null>;
   displayToCfi: (cfiRange: string) => Promise<void>;
 }) {
-  const onLocatedRef = useRef(onLocated);
-  onLocatedRef.current = onLocated;
+  const onLocatedRef = useLatest(onLocated);
 
   useEffect(() => {
     if (!locate || !active) return;

@@ -12,6 +12,7 @@
  */
 
 import { readNativeTopicForIndex, type NativeReader } from './nativeDoc.js';
+import { parseNativeTopic, serializeNativeTopic } from '../service/migrations/nativeTopic.js';
 
 export type { NativeReader } from './nativeDoc.js';
 
@@ -300,4 +301,102 @@ export function parsePage(text: string, native: NativeReader = readNativeTopicFo
     body,
     warnings: [...warnings, ...parsed.warnings, ...normalized.warnings],
   };
+}
+
+// ── 定点回写（从界面 src/services/wiki/frontmatter.ts 搬来，任务 14：服务里改主题状态、建主题同一份） ──
+
+/**
+ * 改问题页的 status：只动 `status:` 那一行，页头其余内容与正文逐字节保留
+ * （不重新序列化 YAML——页头是 agent 写的，重排会把注释、空行、字段顺序全洗掉）。
+ *
+ * 顶层键的判定口径与 parseYamlSubset 一致（顶格才算），所以嵌在 `relations:` 底下的
+ * 缩进 `status:` 不会被误改；这种页按「没有 status」处理，在页头首行补一条。
+ */
+export function setQuestionStatus(text: string, status: QuestionStatus): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setQuestionStatus(native.head, status) });
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  // 没有页头 / 围栏没闭合：整篇当正文，头上补一个只含 status 的页头
+  if (end === -1) return `${bom}---\nstatus: ${status}\n---\n\n${clean}`;
+
+  const eol = lines[0].eol || '\n';
+  const at = lines.findIndex((l, i) => {
+    if (i === 0 || i >= end) return false;
+    if (indentOf(l.content) !== 0) return false;
+    return TOP_KEY.exec(l.content)?.[1] === 'status';
+  });
+  if (at === -1) lines.splice(1, 0, { content: `status: ${status}`, eol });
+  else lines[at] = { content: `status: ${status}`, eol: lines[at].eol || eol };
+
+  return bom + lines.map(l => l.content + l.eol).join('');
+}
+
+/**
+ * 改学习主题页的直接原书关联：只替换顶层 `book_ids` 字段块，其他页头、正文与行尾符原样保留。
+ * 书籍 ID 按出现顺序去重；空集合写成显式的 `book_ids: []`，方便后续稳定回读。
+ */
+export function setQuestionBookIds(text: string, bookIds: string[]): string {
+  const native = parseNativeTopic(text);
+  if (native) return serializeNativeTopic({ ...native, head: setQuestionBookIds(native.head, bookIds) });
+  const ids = [...new Set(bookIds.map(id => id.trim()).filter(Boolean))];
+  const bom = text.startsWith('\uFEFF') ? '\uFEFF' : '';
+  const clean = bom ? text.slice(1) : text;
+  const lines = splitLines(clean);
+  const opened = lines[0]?.content.trim() === '---';
+  const end = opened ? lines.findIndex((l, i) => i > 0 && FENCE.test(l.content.trim())) : -1;
+  if (end === -1) {
+    const body = clean;
+    const eol = lines[0]?.eol || '\n';
+    const value = ids.length === 0 ? 'book_ids: []' : ['book_ids:', ...ids.map(id => `  - ${id}`)].join(eol);
+    return `${bom}---${eol}${value}${eol}---${eol}${eol}${body}`;
+  }
+
+  const eol = lines[0].eol || '\n';
+  const valueLines = ids.length === 0
+    ? [{ content: 'book_ids: []', eol }]
+    : [{ content: 'book_ids:', eol }, ...ids.map(id => ({ content: `  - ${id}`, eol }))];
+  const starts: number[] = [];
+  for (let i = 1; i < end; i++) {
+    if (indentOf(lines[i].content) === 0 && TOP_KEY.exec(lines[i].content)?.[1] === 'book_ids') starts.push(i);
+  }
+  if (starts.length === 0) lines.splice(1, 0, ...valueLines);
+  else {
+    // 从后往前移除所有重复键；空行遇到下一个顶层键时留在原处，避免吞掉其他字段间的格式。
+    for (let s = starts.length - 1; s >= 0; s--) {
+      const start = starts[s];
+      let after = start + 1;
+      while (after < end) {
+        const line = lines[after].content;
+        if (line.trim() === '') {
+          let next = after + 1;
+          while (next < end && lines[next].content.trim() === '') next++;
+          if (next < end && indentOf(lines[next].content) === 0 && !LIST_ITEM.test(lines[next].content)) break;
+          after++;
+          continue;
+        }
+        if (indentOf(line) === 0 && !LIST_ITEM.test(line)) break;
+        after++;
+      }
+      lines.splice(start, after - start);
+    }
+    // 重算闭合围栏位置已不必：插入位置仍在页头首部，且所有待删区均位于围栏之前。
+    lines.splice(starts[0], 0, ...valueLines);
+  }
+  return bom + lines.map(line => line.content + line.eol).join('');
+}
+
+/**
+ * 页头列表项 / 标量里的一个值：本文件的页头解析器只做去空白 + 去一层引号，
+ * 所以多数标题原样写就能读回来；首尾有空白、自带外层引号、或带 `#`（会当行尾注释）的才包一层引号。
+ */
+export function yamlListValue(value: string): string {
+  const plain = value !== '' && value.trim() === value && !/^['"]/.test(value) && !/(^|[ \t])#/.test(value);
+  if (plain) return value;
+  const quote = value.includes('"') ? "'" : '"';
+  return `${quote}${value}${quote}`;
 }

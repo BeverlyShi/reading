@@ -4,10 +4,22 @@
  * 从 mcpBridgeService.ts 原样搬出（2026-12 拆分，行为不变）；分发与回执仍在 mcpBridgeService.ts。
  */
 
-import type { McpToolDeps } from '@reading/core/tools';
+import { McpToolError, type McpToolDeps } from '@reading/core/tools';
 import type { QuestionStatus } from '../wiki/frontmatter';
 import { pageTitleOfRel } from '../wiki/wikiLayout';
 import { noteWikiWrite, refreshWiki, wikiIndexNow, wikiRoot } from './shared';
+
+/**
+ * 撞写防护（任务 14a）：工具读过的页记下读到的指纹，写回时盘上已经不是那一版（用户在编辑器里接着改了、
+ * 或别的助手写过）就拒绝，让模型重新读再改，不拿旧稿盖掉别人刚写的。没读过就写（整页新写）不拦。
+ * 工具搬进服务执行后（任务 14b）改由服务的 pages.write 带 baseHash 做。
+ */
+const readHashes = new Map<string, string>();
+
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
 
 /** 页面 rel → 标题（文件名去扩展名；新布局的主题页是文件夹名） */
 const pageTitleOf = pageTitleOfRel;
@@ -71,7 +83,12 @@ export const topicMcpToolDeps = {
       };
     });
   },
-  readWikiPage: async rel => (await import('../wiki/wikiService')).readFile(await wikiRoot(), rel),
+  readWikiPage: async rel => {
+    const root = await wikiRoot();
+    const text = await (await import('../wiki/wikiService')).readFile(root, rel);
+    readHashes.set(`${root}\u0000${rel}`, await sha256(text));
+    return text;
+  },
   // 按路径列文件夹（不只 .md，带大小与修改时间）与替身（索引里的 sourceRefs）：browse_topics 按路径找文件用
   listWikiEntries: async (dirRel, recursive) =>
     (await import('../wiki/wikiService')).listDir(await wikiRoot(), dirRel, recursive),
@@ -288,7 +305,20 @@ export const topicMcpToolDeps = {
   },
   writeWikiPage: async (rel, content) => {
     const root = await wikiRoot();
-    await (await import('../wiki/wikiService')).writeFile(root, rel, content);
+    const wiki = await import('../wiki/wikiService');
+    const key = `${root}\u0000${rel}`;
+    const base = readHashes.get(key);
+    if (base !== undefined) {
+      const current = await wiki.readFile(root, rel).then(sha256, () => null);
+      if (current !== base) {
+        readHashes.delete(key);
+        const { message } = await import('@reading/core/wikiWrite/messages');
+        // i18n-exception: 返回给 Claude 的 MCP 结果
+        throw new McpToolError(message('zh', 'conflict', { rel }));
+      }
+    }
+    await wiki.writeFile(root, rel, content);
+    readHashes.set(key, await sha256(content));
     await noteWikiWrite(root, rel);
   },
 } satisfies Partial<McpToolDeps>;

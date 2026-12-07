@@ -19,7 +19,7 @@
  * 面包屑接「/ 标题 ⤢ Esc 退出」；⤢ 再点、面包屑的 ⤢、Esc 都退出；那个标签不再是所在栏的当前标签就自动退出。
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, Maximize2 } from '@/components/ui/icons';
 import { Breadcrumb } from '@/components/Breadcrumb';
@@ -33,6 +33,7 @@ import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useInboxStore } from '@/stores/inboxStore';
 import { FeedItemReaderPane } from './FeedItemReaderPane';
 import { useWikiStructure } from '@/hooks/data';
+import { useLatest } from '@/hooks/useLatest';
 
 export const ITEMS_TAB_REL = 'items';
 export const FEED_ITEMS_TABS_KEY = 'pageTabs:feedItems';
@@ -86,8 +87,7 @@ export function FeedItemsWorkspace({
   const { t } = useTranslation(['feeds', 'digest']);
   const tabs = usePageTabs(ITEMS_TAB_REL, { storageKey: FEED_ITEMS_TABS_KEY, pageExists: tabExists });
   const { state, dispatch, enabled } = tabs;
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const stateRef = useLatest(state);
   const split = state.panes.length > 1;
   const items = useInboxStore(s => s.items);
   const index = useWikiStructure();

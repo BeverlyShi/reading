@@ -65,6 +65,33 @@ export function isSelfWrite(absPath: string, now: number = Date.now()): boolean 
   return false;
 }
 
+/**
+ * 知识库服务写入命令（任务 14）的一个变更批次里动过的路径：主进程据此登记自写，它的监听就不把服务写的盘当成外部改动
+ * 再推给界面（界面对账会把挪动、改名再收尾一遍）。page 变更是逻辑 .md（主题另有原生 JSON），entry 可能是文件夹（连同底下的一切）。
+ * 文件监听（watcher）自己报的、服务自己做的（迁移、索引）不登记。
+ */
+export function serviceWriteRels(batch: {
+  origin: string;
+  changes: ReadonlyArray<{ entity: string; op: string; key: string; from?: string }>;
+}): Array<{ rel: string; prefix: boolean }> {
+  if (batch.origin === 'watcher' || batch.origin === 'service') return [];
+  const out: Array<{ rel: string; prefix: boolean }> = [];
+  const page = (rel: string) => {
+    out.push({ rel, prefix: false });
+    if (rel.toLowerCase().endsWith('.md')) out.push({ rel: `${rel.slice(0, -3)}.tiptap.json`, prefix: false });
+  };
+  for (const c of batch.changes) {
+    if (c.entity === 'page' || c.entity === 'topic') {
+      page(c.key);
+      if (c.from) page(c.from);
+    } else if (c.entity === 'entry') {
+      out.push({ rel: c.key, prefix: true });
+      if (c.from) out.push({ rel: c.from, prefix: true });
+    }
+  }
+  return out;
+}
+
 /** 仅测试用 */
 export function __resetSelfWrites(): void {
   selfWrites.clear();
@@ -134,8 +161,10 @@ export function startWikiWatch(rootC: string, opts: WikiWatchOptions): WikiWatch
   const flush = () => {
     timer = null;
     if (closed || pending.size === 0) return;
-    const rels = [...pending];
+    // 防抖结束再比一次：别的进程（知识库服务）写的盘，登记往往比事件晚到几毫秒（见 noteSelfWrite 的调用方）
+    const rels = [...pending].filter(rel => !isSelfWrite(path.join(rootC, rel)));
     pending = new Set();
+    if (rels.length === 0) return;
     try {
       opts.onChange(rels);
     } catch (e) {

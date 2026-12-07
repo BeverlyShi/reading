@@ -32,7 +32,8 @@ describe('bookStore.markOpened', () => {
 
     const updated = useBookStore.getState().books.find(b => b.id === 'fresh')!;
     expect(updated.firstOpenedAt).toEqual(expect.any(Number));
-    expect(svc.markBookOpened).toHaveBeenCalledExactlyOnceWith('fresh');
+    // 内存与库用同一个时间戳
+    expect(svc.markBookOpened).toHaveBeenCalledExactlyOnceWith('fresh', updated.firstOpenedAt);
   });
 
   it('已读的书：不改状态也不发请求', () => {

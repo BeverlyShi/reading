@@ -76,11 +76,11 @@
   摘录挂原文 `book`。父子 / 相关 / 依赖 / 冲突四种线、冲突红线与矛盾提示条一并下线；右栏「相关概念」只看出链 + 入链。
 - **写**：`setPageTopic` 只改 `topic` 那一行，顺手去掉老 relations 的 parent（另外四种都空就整块去掉，还有值的留给迁移）。
   新建模板（主题 / 摘录 / 概念实体 / 总结）都不再写 relations。
-- **迁移**：App 级 `hooks/useRelationsMigration.ts`（等内容总结与概念 / 实体两轮迁移都没活再跑），`services/topics/migratePageRelations.ts`
-  逐页：总结 / 概念 / 实体的 parent 里第一个是主题的写成 `topic`（页头已有 `topic` 以它为准，都不是主题就留第一个）；其余非空的老关系值
-  （parent 里多出来的、另外四种）去重后写成正文末尾一行「相关：[[A]]、[[B]]」（英文界面「Related: …」），原生主题文件追加成 doc 末尾一段；
-  整块 relations 删掉。逐页 `writeFile(commit:false)` + `noteAppRewrite`（不算用户编辑、不出批注），一轮写完 `commitWiki(root, undefined, message)`
-  只提交一次「wiki: 页头去掉页面关系（迁移）」（Rust `wiki_commit` 加了可选 `message`）。可重复跑；失败页 toast.error、本次会话不再重试。
+- **迁移**：知识库服务里的内容迁移器，内容版本 1（`packages/core/src/service/migrations/relations.ts`，见
+  [knowledge-service.md](knowledge-service.md) 第 8 节）。逐页：总结的 parent 里第一个是主题的写成 `topic`（页头已有 `topic` 以它为准，
+  都不是主题就留第一个）；其余非空的老关系值（parent 里多出来的、另外四种）去重后写成正文末尾一行「相关：[[A]]、[[B]]」
+  （英文界面「Related: …」），原生主题文件追加成 doc 末尾一段；整块 relations 删掉。改写经意图日志先推指纹再写盘（不算用户编辑、不出批注），
+  一轮写完只提交一次「wiki: 页头去掉页面关系（迁移）」。可重复跑；有页失败版本不前进，下次启动再迁。
   老迁移（内容总结、概念 / 实体归主题）也改写 `topic`，parent 里不是主题的名字同样进正文「相关」一行，几个迁移先后怎么跑都对。
 
 ### 概念 / 实体归到主题下（2026-10-16，运行时迁移）

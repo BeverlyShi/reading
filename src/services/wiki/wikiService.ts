@@ -7,7 +7,7 @@
  */
 
 import i18n, { currentUiLanguage } from '@/i18n';
-import { getApi } from '@/services/api';
+import { getApi, servedByService } from '@/services/api';
 import { isTauri } from '@/services/env';
 import { parseTopicDataRel } from '@reading/core/wikiModuleSpec';
 import { isTreeOrderRel } from '@reading/core/topicTreeOrder';
@@ -121,13 +121,46 @@ export async function readFile(root: string, rel: string): Promise<string> {
  * `commit: false` 只落盘不提交——编辑器的自动保存靠它：敲字期间频繁落盘保命，
  * 提交留到停笔／离开页面时由 commitWiki 收尾，一次编辑会话因此只留一个提交。
  */
+/** 撞写：盘上这一页在调用方读到之后被别人（助手、外部编辑器）改过，这次没有写入 */
+export class WikiWriteConflictError extends Error {
+  constructor(readonly rel: string, message: string) {
+    super(message);
+    this.name = 'WikiWriteConflictError';
+  }
+}
+
+/** 与 wiki_page_state.last_seen_hash、服务的 pages.read 同一算法（SHA-256 十六进制） */
+async function sha256(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+/**
+ * 写一页。opts.base 给了（调用方写之前知道的盘上那一版；null = 明知覆盖）且知识库服务在：走服务的 pages.write
+ * ——撞写防护在服务里（盘上已经不是 base 就抛 WikiWriteConflictError），编辑者归属与停笔提交也由服务记，返回 'service'。
+ * 没给 base、或没有服务（测试、浏览器预览）：照旧经主进程命令落盘。
+ */
 export async function writeFile(
   root: string,
   rel: string,
   content: string,
-  opts?: { commit?: boolean },
-): Promise<void> {
+  opts?: { commit?: boolean; base?: string | null },
+): Promise<void | 'service'> {
   if (!validateWikiRel(rel) && !parseTopicDataRel(rel) && !isTreeOrderRel(rel)) throw new Error(i18n.t('editor:wikiService.invalidPath'));
+  if (opts?.base !== undefined && servedByService('pages.write')) {
+    try {
+      await getApi().call('pages.write', {
+        rel,
+        content,
+        baseHash: opts.base === null ? null : await sha256(opts.base),
+        commit: opts.commit ?? true,
+      });
+    } catch (e) {
+      if ((e as { code?: string } | null)?.code === 'conflict') throw new WikiWriteConflictError(rel, (e as Error).message);
+      throw e;
+    }
+    return 'service';
+  }
   const { invoke } = await import('@/platform');
   await invoke('wiki_write_file', { root, rel, content, commit: opts?.commit ?? true });
 }

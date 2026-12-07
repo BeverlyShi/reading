@@ -2,9 +2,10 @@ import { invoke } from '@/platform';
 import { isTauri } from './env';
 import { getDb } from './db';
 import { getApi } from './api';
+import { coverToDataUrl, metaToBook } from './library/bookMeta';
+import { flushProgressWrites, queueProgressWrite } from './library/progressWriter';
 import { saveBookPages } from './contentRawService';
 import { refreshBookText, removeBookText } from './bookTextService';
-import { getParser, hasParserFor } from './parsers';
 import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
@@ -14,7 +15,7 @@ import { htmlToPlainText } from './podcast/util';
 import { canonicalYouTubeUrl, getYouTubeVideoId } from './youtube';
 import { fetchYouTubeCover, fetchYouTubeMeta } from './youtubeMeta';
 import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
-import type { Book, BookProgress, ReaderSettings, Topic, TopicSource } from '@/types/book';
+import type { Book, BookProgress, ReaderSettings, Topic, TocItem, TopicSource } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
 import i18n, { type UiLanguage } from '@/i18n';
 import { notifyBookLocationsChanged, setBookLocation } from './bookLocationService';
@@ -51,17 +52,10 @@ interface BookRow {
   file_hash?: string | null;
 }
 
-interface ProgressRow {
-  book_id: string;
-  cfi_position: string | null;
-  progress_percent: number;
-  current_chapter: string | null;
-  last_read_at: number | null;
-}
-
 // ── Mapping ────────────────────────────────────────────────────────────────
 
-function toBook(row: BookRow, progress?: ProgressRow): Book {
+/** 导入侧刚写进库的那一行 → Book（书库的读取改走 getApi()，见 library/bookMeta.metaToBook） */
+function toBook(row: BookRow): Book {
   let tags: string[] | undefined;
   try {
     const parsed = JSON.parse(row.tags ?? '[]');
@@ -91,14 +85,7 @@ function toBook(row: BookRow, progress?: ProgressRow): Book {
     // 还没落盘的书不带这两个键（不写成 null），老数据映射出来的对象与以前逐字段一致
     ...(row.rel_path ? { relPath: row.rel_path } : {}),
     ...(row.file_hash ? { fileHash: row.file_hash } : {}),
-    progress: progress
-      ? {
-          progressPercent: progress.progress_percent,
-          currentChapter: progress.current_chapter ?? undefined,
-          lastReadAt: progress.last_read_at ?? undefined,
-          cfiPosition: progress.cfi_position ?? undefined,
-        }
-      : undefined,
+    progress: undefined,
   };
 }
 
@@ -119,34 +106,32 @@ export function isLowInfoTitle(title: string): boolean {
 
 // ── Public API ─────────────────────────────────────────────────────────────
 
+/** 有目录可读的格式：其余格式库里存的是空目录，不必逐本去取 */
+const TOC_FORMATS: ReadonlySet<Book['format']> = new Set(['epub', 'pdf']);
+
+/**
+ * 整个书库（含封面、目录与进度快照），给书库 store 整份加载用。
+ * 经 getApi()：books.list + progress.list，有封面的逐本取 books.cover、epub / pdf 取 books.toc（任务 16b）。
+ */
 export async function getAllBooks(): Promise<Book[]> {
   if (!isTauri()) return [];
-  const db = await getDb();
-  const [books, progresses, transcriptReady] = await Promise.all([
-    db.select<BookRow[]>(
-      'SELECT id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at, rel_path, file_hash FROM books ORDER BY created_at DESC',
-    ),
-    db.select<ProgressRow[]>('SELECT * FROM reading_progress'),
-    // BEV-215：已有转写句的 transcript 才算「转写完成」，用于消除卡片「待解析」占位
-    db.select<Array<{ book_id: string }>>('SELECT DISTINCT book_id FROM transcript_segments'),
-  ]);
-  const progressMap = new Map(progresses.map(p => [p.book_id, p]));
-  const readySet = new Set(transcriptReady.map(r => r.book_id));
-  return books.map(row => {
-    const b = toBook(row, progressMap.get(row.id));
-    if (row.format === 'transcript') b.transcriptReady = readySet.has(row.id);
-    return b;
-  });
+  const api = getApi();
+  const [metas, progresses] = await Promise.all([api.call('books.list', {}), api.call('progress.list', {})]);
+  const progressMap = new Map(progresses.map(p => [p.bookId, p]));
+  return Promise.all(metas.map(async meta => {
+    const [cover, toc] = await Promise.all([
+      meta.hasCover ? api.call('books.cover', { id: meta.id }) : null,
+      TOC_FORMATS.has(meta.format) ? api.call('books.toc', { id: meta.id }) as Promise<TocItem[]> : undefined,
+    ]);
+    return metaToBook(meta, { coverData: coverToDataUrl(cover), toc, progress: progressMap.get(meta.id) });
+  }));
 }
 
 /** 每本书的文件位置（file_path / rel_path / 指纹）：原文被挪了之后内存里的书库据此就地更新，不整份重读 */
 export async function getBookPaths(): Promise<Array<Pick<Book, 'id' | 'filePath' | 'relPath' | 'fileHash'>>> {
   if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<Array<{ id: string; file_path: string; rel_path: string | null; file_hash: string | null }>>(
-    'SELECT id, file_path, rel_path, file_hash FROM books',
-  );
-  return rows.map(row => ({ id: row.id, filePath: row.file_path, relPath: row.rel_path, fileHash: row.file_hash }));
+  const metas = await getApi().call('books.list', {});
+  return metas.map(m => ({ id: m.id, filePath: m.filePath, relPath: m.relPath, fileHash: m.fileHash }));
 }
 
 /** 只含书目标识的轻量投影，见 getBookDigests */
@@ -157,70 +142,48 @@ export interface BookDigest {
   format: Book['format'];
 }
 
-function toDigest(row: { id: string; title: string; topic_id: string | null; format: Book['format'] }): BookDigest {
-  return { id: row.id, title: row.title, topicId: row.topic_id, format: row.format };
-}
-
 /**
- * 按 id 精确查书目，只回 id / title / topic_id / format（BEV-363）。
+ * 按 id 查书目，只回 id / title / topic_id / format（BEV-363）。
  *
- * 与 getAllBooks 的分工：那个是给资料列表用的，会把 cover_data（base64 封面）和 toc 一并
- * 拉回内存。只想把几个 ref 翻成书名的调用方不该付整个书库的代价。
+ * 与 getAllBooks 的分工：那个是给资料列表用的，会把封面和目录一并取回。
+ * 只想把几个 ref 翻成书名的调用方不该付这个代价：books.list 本身不带封面与目录。
  */
 export async function getBookDigests(ids: string[]): Promise<BookDigest[]> {
   if (!isTauri() || ids.length === 0) return [];
-  const db = await getDb();
-  const rows = await db.select<Array<{ id: string; title: string; topic_id: string | null; format: Book['format'] }>>(
-    `SELECT id, title, topic_id, format FROM books WHERE id IN (${ids.map(() => '?').join(',')})`,
-    ids,
-  );
-  return rows.map(toDigest);
+  const want = new Set(ids);
+  const metas = await getApi().call('books.list', {});
+  return metas.filter(m => want.has(m.id)).map(m => ({ id: m.id, title: m.title, topicId: m.topicId, format: m.format }));
 }
 
-/** 主题成员书的轻量投影。走 books.topic_id（已有列），不必新建关系表 */
+/** 主题成员书的轻量投影（按 books.topic_id，导入时间倒序） */
 export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]> {
   if (!isTauri()) return [];
-  const db = await getDb();
-  const rows = await db.select<Array<{ id: string; title: string; topic_id: string | null; format: Book['format'] }>>(
-    'SELECT id, title, topic_id, format FROM books WHERE topic_id = ? ORDER BY created_at DESC',
-    [topicId],
-  );
-  return rows.map(toDigest);
+  const metas = await getApi().call('books.list', {});
+  return metas.filter(m => m.topicId === topicId).map(m => ({ id: m.id, title: m.title, topicId: m.topicId, format: m.format }));
 }
-
-const BOOK_COLUMNS =
-  'id, file_path, title, author, language, cover_data, format, media_path, source_url, total_chars, toc, created_at, ai_summary, tags, topic_id, topic_source, first_opened_at, rel_path, file_hash';
 
 /**
  * 按来源 URL 查书（插件导入查重）：命中则走「更新已有条目」，不新建重复文章。
- * 同一 URL 理论上只该有一条，防御性取最近一条。
+ * 同一 URL 理论上只该有一条，服务防御性取最近一条。回来的书不带封面、目录与进度（查重只用 id 与元数据）。
  */
 export async function findBookBySourceUrl(url: string): Promise<Book | null> {
   if (!isTauri()) return null;
   // YouTube 按视频认：库里存的是规范链接，传进来的可能带 &list=、&t= 或是 youtu.be 短链
   const videoId = getYouTubeVideoId(url);
   if (videoId) return findYouTubeBook(videoId);
-  const db = await getDb();
-  const rows = await db.select<BookRow[]>(
-    `SELECT ${BOOK_COLUMNS} FROM books WHERE source_url = ? ORDER BY created_at DESC LIMIT 1`,
-    [url],
-  );
-  return rows.length > 0 ? toBook(rows[0]) : null;
+  const meta = await getApi().call('books.findBySourceUrl', { url });
+  return meta ? metaToBook(meta) : null;
 }
 
 /**
  * 库里这个 YouTube 视频的那本（同一视频只认一本）：source_url / file_path 里认得出同一个视频 ID 的都算，
- * 兼容早先带 &list= 等参数存进来的老链接。先按 ID 子串粗筛，再逐条解析网址精确比对。
+ * 兼容早先带 &list= 等参数存进来的老链接。按导入时间倒序取第一本。
  */
 export async function findYouTubeBook(videoId: string): Promise<Book | null> {
   if (!isTauri()) return null;
-  const db = await getDb();
-  const rows = await db.select<BookRow[]>(
-    `SELECT ${BOOK_COLUMNS} FROM books WHERE instr(source_url, ?) > 0 OR instr(file_path, ?) > 0 ORDER BY created_at DESC`,
-    [videoId, videoId],
-  );
-  const hit = rows.find(row => getYouTubeVideoId(row.source_url) === videoId || getYouTubeVideoId(row.file_path) === videoId);
-  return hit ? toBook(hit) : null;
+  const metas = await getApi().call('books.list', {});
+  const hit = metas.find(m => getYouTubeVideoId(m.sourceUrl) === videoId || getYouTubeVideoId(m.filePath) === videoId);
+  return hit ? metaToBook(hit) : null;
 }
 
 /**
@@ -254,6 +217,14 @@ export async function updateArticleRawText(bookId: string, rawText: string): Pro
      ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
     [bookId, rawText],
   );
+}
+
+/**
+ * 导入侧：订阅收录把文章的来源改成条目网址。契约 books.patch 不开放改来源，随导入类工具（任务 15）收进服务。
+ */
+async function updateImportedSourceUrl(id: string, sourceUrl: string | undefined): Promise<void> {
+  const db = await getDb();
+  await db.execute('UPDATE books SET source_url = ? WHERE id = ?', [sourceUrl ?? null, id]);
 }
 
 /**
@@ -395,8 +366,10 @@ export async function importBook(
       if (same.length > 0) throw new DuplicateBookError(same[0].id);
     }
   }
+  // 解析器（pdf.js、epub.js、Readability……）很重，导入时才加载，不进首包
+  const parsers = await import('./parsers');
   // 没有解析器的格式（图片、Office、压缩包……）：只存放，不解析
-  if (folderRoot() && source.type === 'path' && !isUrlSource && !hasParserFor(inputPath)) {
+  if (folderRoot() && source.type === 'path' && !isUrlSource && !parsers.hasParserFor(inputPath)) {
     return importPlainFile(inputPath, localHash, opts);
   }
 
@@ -419,7 +392,7 @@ export async function importBook(
     const arxivId = arxivIdOf(normalizedUrl);
     const metaTask = arxivId ? fetchArxivMeta(arxivId) : Promise.resolve(null);
     const parseSource: ParseSource = { type: 'path', path: localPath };
-    const parser = getParser(parseSource);
+    const parser = parsers.getParser(parseSource);
     const parsed = await parser.quickParse(parseSource);
     return {
       parseSource, parser, parsed,
@@ -434,7 +407,7 @@ export async function importBook(
   if (guessedPdfPath) {
     plan = await parseRemotePdf(guessedPdfPath);
   } else {
-    const parser = getParser(source);
+    const parser = parsers.getParser(source);
     try {
       plan = { parseSource: source, parser, parsed: await parser.quickParse(source), remote: null };
     } catch (err) {
@@ -728,28 +701,21 @@ async function importPodcastEpisode(
 }
 
 /**
- * 删一本书（BEV-173 / A-5）：走 Rust 原子命令 `delete_book_with_degrade`——软删该书的 canvas
- * 书锚行 + 清悬空 project_books + DELETE books(CASCADE 清子表)。project 锚的研究产出不被触及。
+ * 删一本书（BEV-173 / A-5）：走服务里的原子命令 `delete_book_with_degrade`——软删该书的 canvas
+ * 书锚行 + 清悬空 project_books + DELETE books(CASCADE 清子表)，同一事务里清掉全文检索行、
+ * 把订阅条目的「已收录」指向置空（core/commands）。project 锚的研究产出不被触及。
  * 注：A-2 已摘掉 canvas_*→books 的 CASCADE，故必须由应用层显式降级，不能再裸 DELETE（否则 canvas 行变孤儿）。
+ * 原文文件、图片、缓存这些库外的东西仍在这里清；整件事收成契约 books.delete 归任务 14。
  */
 export async function removeBook(id: string): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  const rows = await db.select<Array<{ file_path: string; format: string; source_url: string | null; media_path: string | null; rel_path: string | null }>>(
-    'SELECT file_path, format, source_url, media_path, rel_path FROM books WHERE id = ?',
-    [id],
-  );
+  const meta = await getApi().call('books.get', { id });
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
   // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
   notifyBookLocationsChanged();
   // 给助手读的文字版跟着删（删不掉只记日志）
   await removeBookText(id);
-  const row = rows[0];
-  // 级联删不到的几样：全文检索行（fts5 虚表没有外键）、订阅条目的「已收录」指向（不建外键，置空让条目退回没收录）
-  await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [id])
-    .catch(err => console.warn('[removeBook] chunk_fts', err));
-  await db.execute('UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?', [id])
-    .catch(err => console.warn('[removeBook] feed_items', err));
+  const row = meta ? { file_path: meta.filePath, format: meta.format, source_url: meta.sourceUrl, media_path: meta.mediaPath, rel_path: meta.relPath } : undefined;
   // 数据目录里本地化的文章图片、播客下载的音频与转写缓存
   await invoke('remove_article_images', { bookId: id })
     .catch(err => console.warn('[removeBook] remove_article_images', err));
@@ -785,58 +751,43 @@ export async function removeBook(id: string): Promise<void> {
   }
 }
 
+/** 改书名 / 作者（books.patch）。sourceUrl 只有订阅收录会改，属于导入侧，见 updateImportedSourceUrl */
 export async function updateBookMeta(
   id: string,
   data: Partial<Pick<Book, 'title' | 'author' | 'sourceUrl'>>
 ): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  const fields: string[] = [];
-  const values: unknown[] = [];
-  if (data.title !== undefined) { fields.push('title = ?'); values.push(data.title); }
-  if (data.author !== undefined) { fields.push('author = ?'); values.push(data.author); }
-  if (data.sourceUrl !== undefined) { fields.push('source_url = ?'); values.push(data.sourceUrl); }
-  if (!fields.length) return;
-  values.push(id);
-  await db.execute(`UPDATE books SET ${fields.join(', ')} WHERE id = ?`, values);
+  const patch: { title?: string; author?: string } = {};
+  if (data.title !== undefined) patch.title = data.title;
+  if (data.author !== undefined) patch.author = data.author;
+  if (patch.title !== undefined || patch.author !== undefined) await getApi().call('books.patch', { id, patch });
+  if (data.sourceUrl !== undefined) await updateImportedSourceUrl(id, data.sourceUrl);
 }
 
 /**
  * 记「这本书被点开过」（见迁移 v100）：进资料空间或进阅读器都算。
- * `AND first_opened_at IS NULL` 保证只写第一次，之后重复点开不覆盖时间戳。
+ * 服务只记第一次（books.patch 的 firstOpenedAt 不覆盖已有的时间），重复点开不改时间戳。
  */
 export async function markBookOpened(id: string, now = Date.now()): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    'UPDATE books SET first_opened_at = ? WHERE id = ? AND first_opened_at IS NULL',
-    [now, id],
-  );
+  await getApi().call('books.patch', { id, patch: { firstOpenedAt: now } });
 }
 
+/**
+ * 保存阅读进度（progress.save）：按资料防抖合并，返回这一笔落定的 Promise。
+ * 要立刻落定（整份重读书库前、窗口要关）调 flushProgress。
+ */
 export async function saveProgress(
   bookId: string,
   progress: BookProgress
 ): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    `INSERT INTO reading_progress
-       (book_id, cfi_position, progress_percent, current_chapter, last_read_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(book_id) DO UPDATE SET
-       cfi_position     = excluded.cfi_position,
-       progress_percent = excluded.progress_percent,
-       current_chapter  = excluded.current_chapter,
-       last_read_at     = excluded.last_read_at`,
-    [
-      bookId,
-      progress.cfiPosition ?? null,
-      progress.progressPercent,
-      progress.currentChapter ?? null,
-      progress.lastReadAt ?? null,
-    ]
-  );
+  await queueProgressWrite(bookId, progress);
+}
+
+/** 没到期的进度立刻全部写出去 */
+export function flushProgress(): Promise<void> {
+  return flushProgressWrites();
 }
 
 export async function getReaderSettings(): Promise<ReaderSettings> {

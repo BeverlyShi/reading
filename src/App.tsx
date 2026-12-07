@@ -1,20 +1,18 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import './App.css';
-import { ReaderFocusPage } from './pages/ReaderFocusPage';
-import { WikiPage } from './pages/WikiPage';
-import { QuestionsPage } from './pages/QuestionsPage';
-import { TriagePage } from './pages/TriagePage';
 import { WorkbenchHomePage } from './pages/WorkbenchHomePage';
-import { InboxPage } from './pages/InboxPage';
-import { OutputDocPage } from './pages/OutputDocPage';
+import {
+  AgentWidget, ApiKeySettingsDialog, ImportModal, InboxPage, ModuleLibraryDialog, OutputDocPage, QuestionsPage,
+  ReaderFocusPage, TriagePage, UpdateDialog, WikiPage, preloadScreens,
+} from './app/lazyScreens';
+import { useModuleLibraryStore } from '@/stores/moduleLibraryStore';
 import { useNavigationStack } from './hooks/useNavigationStack';
+import { useOpenedOnce } from './hooks/useOpenedOnce';
 import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
-import { useRetireKnowledgePages } from './hooks/useRetireKnowledgePages';
-import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useLearningPlanMigration } from './hooks/useLearningPlanMigration';
 import { useWikiWatcher } from './hooks/useWikiWatcher';
 import { useTopicIntroUpgrade } from './hooks/useTopicIntroUpgrade';
@@ -30,27 +28,17 @@ import { buildBookTopicIndex } from './services/wiki/topicBookIndex';
 import { WIDE_QUERY } from '@/components/wiki/usePageTabs';
 import type { OpenBookRequest } from '@/components/wiki/WikiPageShell';
 import { Toaster } from '@/components/ui/sonner';
-import { ModuleLibraryDialog } from '@/components/wiki/ModuleLibraryDialog';
 import { FindInPage } from '@/components/FindInPage';
-import { AgentWidget } from '@/components/agent/AgentWidget';
 import { agentAvailable } from '@/services/agentService';
-import { ApiKeySettingsDialog } from '@/components/ApiKeySettingsDialog';
 import { OnboardingKeyDialog } from '@/components/OnboardingKeyDialog';
-import { ImportModal } from '@/components/ImportModal';
 import { importDestDir } from '@/services/sources/bookFolders';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
-import { UpdateDialog } from '@/components/UpdateDialog';
 import { AppSidebar, readSidebarWidth, SIDEBAR_WIDTH_ICON, writeSidebarWidth, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BootSplash } from '@/components/BootSplash';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
-import { initExtensionImportListener } from '@/services/extensionImportService';
-import { initMcpBridgeListener } from '@/services/mcpBridgeService';
-import { startPdfPagesBackfill } from '@/services/pdfPagesBackfill';
-import { startBookTextBackfill } from '@/services/bookTextService';
-import { startYouTubeArticleRepair } from '@/services/youtubeArticleRepair';
 import { publishAppView } from '@/services/appContextService';
 import { setDiagView } from '@/services/diagSink';
 import { isOutputRel } from '@/services/output/outputService';
@@ -96,6 +84,17 @@ function readSidebarOpen(): boolean {
   } catch {
     return true;
   }
+}
+
+/**
+ * 后台任务的模块按需加载（解析器、PDF、导入链路都很重，不进首包）：加载完再起，返回的清理函数
+ * 在加载前卸载也认得（那就不起了）。
+ */
+function startLazily<M>(load: () => Promise<M>, start: (m: M) => () => void): () => void {
+  let stop: (() => void) | null = null;
+  let cancelled = false;
+  void load().then(m => { if (!cancelled) stop = start(m); });
+  return () => { cancelled = true; stop?.(); };
 }
 
 /** 「打开这本书」请求的序号：同一本书连开两次也认得出是新的一次 */
@@ -148,11 +147,11 @@ function App() {
   const topicImportSeq = useRef(0);
   // 浏览器插件导入：全局只挂一次监听（模块级防重，见 extensionImportService），
   // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
-  useEffect(() => { initExtensionImportListener(); }, []);
+  useEffect(() => { void import('@/services/extensionImportService').then(m => m.initExtensionImportListener()); }, []);
 
   // MCP 工具调用：同上，全局只挂一次监听（模块级防重，见 mcpBridgeService），
   // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
-  useEffect(() => { initMcpBridgeListener(); }, []);
+  useEffect(() => { void import('@/services/mcpBridgeService').then(m => m.initMcpBridgeListener()); }, []);
   // MCP 的 get_app_context 要知道用户停在哪一屏：栈顶一变就发布出去（见 appContextService）
   // 诊断日志与长任务探针也要知道当前在哪类页面（只记页面类型，不记文件名）
   useEffect(() => { publishAppView(view); setDiagView(view); }, [view]);
@@ -166,11 +165,11 @@ function App() {
   useEffect(() => { void useBookStore.getState().loadBooks(); }, []);
 
   // 存量 PDF 补抽逐页文字：wiki 根读完后缓几秒开始，一次一本，关窗时停在两本之间（见 pdfPagesBackfill）
-  useEffect(() => startPdfPagesBackfill(), []);
+  useEffect(() => startLazily(() => import('@/services/pdfPagesBackfill'), m => m.startPdfPagesBackfill()), []);
   // 存量 PDF / EPUB / 转写稿补文字版（给助手读，.reading/texts/）：每个 wiki 根只全量补一次（见 bookTextService）
-  useEffect(() => startBookTextBackfill(), []);
+  useEffect(() => startLazily(() => import('@/services/bookTextService'), m => m.startBookTextBackfill()), []);
   // 存量 YouTube「文章」改成音视频资料：wiki 根读完后跑一次，改到了就重读书库（见 youtubeArticleRepair）
-  useEffect(() => startYouTubeArticleRepair(() => useBookStore.getState().loadBooks()), []);
+  useEffect(() => startLazily(() => import('@/services/youtubeArticleRepair'), m => m.startYouTubeArticleRepair(() => useBookStore.getState().loadBooks())), []);
 
   // 界面语言：启动语言已按本机缓存 / 系统语言同步定好（见 src/i18n），这里再对一次 settings 表里的显式选择。
   // 语言一变，下面整棵界面按 key 重挂（类似刷新）：memo 过的文案、非 hook 的时间格式化都换成新语言。
@@ -184,10 +183,8 @@ function App() {
   // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
   // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
   useSourcePageMigration();
-  // 概念页 / 实体页已取消：存量页去掉页头退役的 type、book_ids 改成正文书引用行，CLAUDE.md 去掉对应规则（见 useRetireKnowledgePages）
-  useRetireKnowledgePages();
-  // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
-  useRelationsMigration();
+  // 页头去掉页面关系、概念页 / 实体页退役这两个内容迁移已搬进知识库服务，按内容版本号在服务启动时跑
+  // （见 packages/core/src/service/migrations/）。内容总结与下面的学习计划两个要挪文件，等后端有了 files.move 再搬。
   // 学习计划装进计划文件夹：老结构（计划建在主题根、数据 .data/plan.json）逐个主题迁一次，计划文件夹改了名对回登记表（见 useLearningPlanMigration）
   useLearningPlanMigration();
   // 「主题介绍.md」每行补上研究状态、缺行的主题补一行，每个 wiki 根一次（见 useTopicIntroUpgrade）
@@ -212,6 +209,13 @@ function App() {
   useUpdateCheck();
   const update = useUpdateStore(s => s.update);
   const updateDialogOpen = useUpdateStore(s => s.dialogOpen);
+  // 弹窗按需加载：第一次打开才挂（之后一直挂着，关闭动画和里面的状态照旧）
+  const importMounted = useOpenedOnce(importOpen);
+  const apiSettingsMounted = useOpenedOnce(apiSettingsOpen);
+  const updateDialogMounted = useOpenedOnce(updateDialogOpen);
+  const moduleLibraryMounted = useOpenedOnce(useModuleLibraryStore(s => s.editor !== null));
+  // 首屏画完、空闲时把其余屏预取进来，第一次进主题页等不用等加载
+  useEffect(() => { preloadScreens(); }, []);
   const setUpdateDialogOpen = useUpdateStore(s => s.setDialogOpen);
   const postponeUpdate = useUpdateStore(s => s.postpone);
 
@@ -509,6 +513,8 @@ function App() {
               />
             )}
             <div id="app-page-panel" className="flex-1 min-h-0 overflow-hidden">
+              {/* 概览之外的屏都按需加载（见 app/lazyScreens）；空闲预取过，一般等不到这个空白 */}
+              <Suspense fallback={null}>
               {view.page === 'tab' && view.tab === 'home' && (
                 <WorkbenchHomePage
                   onOpenPage={rel => void openWikiPage(rel)}
@@ -585,10 +591,12 @@ function App() {
                   onBrowse={() => void selectTab('questions')}
                 />
               )}
+              </Suspense>
             </div>
           </SidebarInset>
         </SidebarProvider>
-        <ImportModal
+        <Suspense fallback={null}>
+        {importMounted && <ImportModal
           open={importOpen}
           onOpenChange={setImportOpen}
           initialUrl={importUrl}
@@ -601,18 +609,19 @@ function App() {
               setTopicImports(items => [...items, { id, ...importTopic, ids }]);
             }
           }}
-        />
-        <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />
-        <UpdateDialog
+        />}
+        {apiSettingsMounted && <ApiKeySettingsDialog open={apiSettingsOpen} onOpenChange={setApiSettingsOpen} />}
+        {updateDialogMounted && <UpdateDialog
           open={updateDialogOpen}
           onOpenChange={setUpdateDialogOpen}
           update={update}
           onPostpone={postponeUpdate}
-        />
+        />}
+        </Suspense>
         {/* BYOK 首次引导：两把必填 Key 都没有时弹一次，「去设置」直接开上面那个弹窗 */}
         <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
       </Fragment>
-      <ModuleLibraryDialog />
+      {moduleLibraryMounted && <Suspense fallback={null}><ModuleLibraryDialog /></Suspense>}
       {/* dir 写死：不写的话 sonner 每次渲染都 getComputedStyle(documentElement)，大页面上会强制整页样式重算（实测一次 90ms） */}
       <Toaster dir="ltr" />
       {/* 老布局整理成主题即文件夹：征得同意才跑（见 useWikiLayoutMigration） */}
@@ -620,7 +629,7 @@ function App() {
       {/* 任何页面 ⌘F 页内查找 */}
       <FindInPage />
       {/* 内置助手：只在 Electron 版里有（主进程起助手子进程） */}
-      {agentAvailable() && <AgentWidget onOpenPage={openWikiPage} />}
+      {agentAvailable() && <Suspense fallback={null}><AgentWidget onOpenPage={openWikiPage} /></Suspense>}
       {/* Dev-only 分支角标：多 worktree 并行开发时区分当前窗口属于哪个分支；预览 app 里可点击切分支；生产构建不渲染 */}
       {import.meta.env.DEV && <BranchSwitcher />}
     </>

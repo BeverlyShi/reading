@@ -284,8 +284,9 @@
     `TopicWorkspace.focus = { title, onExit }`，头部面包屑接「/ 书名 ⤢ Esc 退出」、主题名变可点（也是退出）。
     阅读器不重挂，退出就是外壳换回来。进专注时顺手 `focusPane` 那一栏。
   - **进度与重挂**：从别处进主题页（App 只渲染导航栈顶）时 `WikiPage` 重挂、从 localStorage 恢复标签后阅读器才挂上，读的是上一个实例卸载时
-    刚存的进度。为此 `bookStore.saveProgress` 先改内存再落库；`WikiPage` 挂载就调 `loadBooks` 整份重读书单，SQL 插件底下是连接池，
-    读可能早于写落定——所以 `bookStore` 记下没写完的进度写库，`loadBooks` 读库前先 `Promise.allSettled` 等它们落定（写失败也不挡读）。
+    刚存的进度。为此 `bookStore.saveProgress` 先把进度发进实体缓存再落库（`progress.save`，按资料防抖 1s）；`WikiPage` 挂载就调
+    `loadBooks` 整份重读书单，读可能早于写落定——所以 `loadBooks` 读库前先把防抖中的进度写出去，再 `Promise.allSettled` 等没写完的
+    落定（写失败也不挡读）。
   - **Esc**：嵌入阅读器在 window **捕获阶段**处理 Esc，关了选区条 / 气泡 / 目录就 `stopPropagation`，工作区的 Esc（关聚焦栏当前未钉住的标签）
     收不到这一次；专注态时链尾多一步「退出专注」，同样截断；都没有就放行，原文标签上的 Esc 与其他标签一致（关掉它）。
     工作区的 Esc 遇到 `e.defaultPrevented` 也让路：谁先用掉这次 Esc 并 `preventDefault`，工作区就不再关标签。另外，项目的抽屉 / 菜单 /

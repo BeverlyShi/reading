@@ -120,11 +120,11 @@ describe('OutputDocPage · 统一地图引用', () => {
     expect(document.activeElement).toBe(editor);
     expect(state.toast).toHaveBeenCalledWith('已插入正文', { duration: 1500 });
     await save();
-    expect(state.writeFile).toHaveBeenCalledWith('/wiki', REL, '[[概念]]', { commit: false });
+    expect(state.writeFile).toHaveBeenCalledWith('/wiki', REL, '[[概念]]', expect.objectContaining({ commit: false }));
     refreshSavedIndex(view, '[[概念]]');
     fireEvent.click(screen.getByText('引用概念'));
     await save();
-    expect(state.writeFile).toHaveBeenLastCalledWith('/wiki', REL, '[[概念]][[概念]]', { commit: false });
+    expect(state.writeFile).toHaveBeenLastCalledWith('/wiki', REL, '[[概念]][[概念]]', expect.objectContaining({ commit: false }));
     expect(screen.getByRole('textbox', { name: '输出正文' }).getAttribute('data-instance')).toBe(instance);
     expect(screen.getByTestId('output-map-context').getAttribute('data-home')).toBe(REL);
   });
@@ -135,7 +135,7 @@ describe('OutputDocPage · 统一地图引用', () => {
     expect(callbacks.onBrowse).toHaveBeenCalledOnce();
     fireEvent.change(screen.getByRole('textbox', { name: '输出正文' }), { target: { value: '待保存正文' } });
     await act(async () => { fireEvent.click(screen.getByText('放大地图')); });
-    expect(state.writeFile).toHaveBeenCalledWith('/wiki', REL, '待保存正文', { commit: false });
+    expect(state.writeFile).toHaveBeenCalledWith('/wiki', REL, '待保存正文', expect.objectContaining({ commit: false }));
     expect(state.commitWiki).toHaveBeenCalledWith('/wiki', REL);
   });
 });

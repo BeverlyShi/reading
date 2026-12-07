@@ -3,8 +3,10 @@
  * seq 规则与服务进程同一套（契约的 ChangeBus），实例名固定为 ui-local。
  * 单独成文件是为了让 bookStore 能发进度变更而不和 entityBridge 循环引用。
  */
-import { ChangeBus, type Change, type ReadingProgress } from '@reading/core/api';
+import { ChangeBus, type Change } from '@reading/core/api';
+import { toReadingProgress } from '@/services/library/bookMeta';
 import type { BookProgress } from '@/types/book';
+export { toReadingProgress };
 import { applyChangeMessage, type LocalChange, type LocalChangeMessage } from './entityCache';
 
 const bus = new ChangeBus('ui-local');
@@ -13,17 +15,6 @@ bus.subscribe(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
 /** 发一批本地变更（形状与契约 Change 同构，仅 page / book 的 data 是过渡类型，见 entityCache 头注释） */
 export function publishLocal(changes: LocalChange[]): void {
   bus.publish('ui', null, changes as unknown as Change[]);
-}
-
-/** BookProgress（界面老形状）→ 契约 ReadingProgress */
-export function toReadingProgress(bookId: string, p: BookProgress): ReadingProgress {
-  return {
-    bookId,
-    progressPercent: Math.max(0, Math.min(100, p.progressPercent ?? 0)),
-    currentChapter: p.currentChapter ?? null,
-    lastReadAt: p.lastReadAt ?? null,
-    position: p.cfiPosition ?? null,
-  };
 }
 
 /** 阅读进度变了：只发 progress 变更，不动书库 */
