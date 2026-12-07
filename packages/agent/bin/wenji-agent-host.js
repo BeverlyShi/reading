@@ -13,5 +13,10 @@ const { runHost } = await import('../src/host.ts');
 const port = process.parentPort;
 runHost({
   post: message => port.postMessage(message),
-  onMessage: listener => port.on('message', e => listener(e.data)),
+  onMessage: listener => port.on('message', e => {
+    if (e.data?.type !== 'service-port') listener(e.data);
+  }),
+  onServicePort: listener => port.on('message', e => {
+    if (e.data?.type === 'service-port' && e.ports[0]) listener(e.ports[0]);
+  }),
 });

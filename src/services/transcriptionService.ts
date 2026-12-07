@@ -12,9 +12,8 @@
 import { invoke, listen, type Unlisten as UnlistenFn } from '@/platform';
 import { isTauri } from './env';
 import i18n from '@/i18n';
-import { chatComplete } from './llm/llmClient';
+import { chatComplete, hasDeepseekKey } from './llm/llmClient';
 import { buildCleanupPrompt } from './prompts/transcript';
-import { getApiKey as getDeepSeekKey } from './translationService';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import { resolvePodcastEpisode } from './podcast';
 import { youTubeVideoIdOf } from './youtube';
@@ -297,12 +296,11 @@ export function assembleCleanup(batches: NormalizedBatch[]): CleanupUpdate[] {
 /** 调 DeepSeek 清洗一批：补标点 + 分自然段。返回逐句文本与段落分组（含红线①所需的 idx 集合）。 */
 async function cleanupBatch(
   slice: TranscriptSegment[],
-  deepseekKey: string,
 ): Promise<{ cleaned: Map<number, string>; paragraphs: number[][] }> {
   const numbered = slice.map(s => `${s.idx}: ${s.text}`).join('\n');
   const { content } = await chatComplete('transcriptClean', [
     { role: 'user', content: buildCleanupPrompt(numbered) },
-  ], { temperature: 0, responseFormat: 'json', apiKey: deepseekKey });
+  ], { temperature: 0, responseFormat: 'json' });
   const parsed = JSON.parse(content || '{}');
 
   const cleaned = new Map<number, string>();
@@ -319,8 +317,8 @@ async function cleanupBatch(
  */
 async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]): Promise<void> {
   if (!segments.length) return;
-  const deepseekKey = await getDeepSeekKey().catch(() => '');
-  if (!deepseekKey) return; // 无 Key → 跳过清洗，阅读用原始转写
+  // 无 Key → 跳过清洗，阅读用原始转写（Key 在知识库服务里，界面只问有没有）
+  if (!(await hasDeepseekKey())) return;
 
   const batches: NormalizedBatch[] = [];
   for (let i = 0; i < segments.length; i += CLEANUP_BATCH_SIZE) {
@@ -329,7 +327,7 @@ async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]):
     const fallback: Record<number, string> = {};
     for (const s of slice) fallback[s.idx] = s.text;
     try {
-      const { cleaned, paragraphs } = await cleanupBatch(slice, deepseekKey);
+      const { cleaned, paragraphs } = await cleanupBatch(slice);
       // 红线①：本批边界守恒才采纳清洗，否则整批回退原文
       if (boundariesPreserved(idxs, [...cleaned.keys()])) {
         const cleanText: Record<number, string> = {};

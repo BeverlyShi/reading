@@ -39,6 +39,34 @@ export function fromMessagePort(port: EventPortLike): Endpoint {
   };
 }
 
+/** 事件发射器风格的端口（Electron 的 MessagePortMain：主进程、utilityProcess 里拿到的那种） */
+export interface EmitterPortLike {
+  postMessage(message: unknown): void;
+  on(event: 'message', listener: (e: { data: unknown }) => void): unknown;
+  off(event: 'message', listener: (e: { data: unknown }) => void): unknown;
+  on(event: 'close', listener: () => void): unknown;
+  off(event: 'close', listener: () => void): unknown;
+  start(): void;
+  close(): void;
+}
+
+export function fromEmitterPort(port: EmitterPortLike): Endpoint {
+  return {
+    post: (m) => port.postMessage(m),
+    onMessage(handler) {
+      const l = (e: { data: unknown }) => handler(e.data);
+      port.on('message', l);
+      port.start();
+      return () => port.off('message', l);
+    },
+    onClose(handler) {
+      port.on('close', handler);
+      return () => port.off('close', handler);
+    },
+    close: () => port.close(),
+  };
+}
+
 /** 测试用：一对直连的内存端点（异步投递，模拟真端口的时序；消息过一遍结构化克隆） */
 export function memoryEndpointPair(): [Endpoint, Endpoint] {
   type Side = { handlers: Set<(m: unknown) => void>; closeHandlers: Set<() => void>; closed: boolean };

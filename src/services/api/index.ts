@@ -18,15 +18,18 @@ import {
   type PartialHandlers,
 } from '@reading/core/api';
 import type { SqlExecutor } from '@reading/core/db';
-import { createBridgeApiClient, createLibraryHandlers, createSettingsHandlers } from '@reading/core/service';
+import { createBridgeApiClient, createLibraryHandlers, createModelService, createSettingsHandlers } from '@reading/core/service';
 import { getDb } from '@/services/db';
+import i18n from '@/i18n';
+import { getKeychainKey } from '../apiKeyStore';
+import { appFetch } from '../httpClient';
 import { createFeedHandlers } from './feedHandlers';
 import { installLegacyBridges } from './legacyBridges';
 import { applyChangeMessage } from '@/stores/entityCache';
 import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system', 'books', 'progress'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress'] as const;
 
 /** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
 const uiDb: SqlExecutor = {
@@ -39,6 +42,14 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
   return {
     // 没有服务进程时，搬进服务的领域也在进程内跑同一份实现
     ...(withServiceDomains ? createSettingsHandlers(uiDb, bus) : {}),
+    // 模型网关：Electron 里在服务进程（Key 不进界面）；没有服务时（测试、浏览器预览）同一份实现跑在这里
+    ...(withServiceDomains
+      ? createModelService({
+          fetch: (url, init) => appFetch(url, init),
+          readKey: provider => getKeychainKey(provider.keychainAccount ?? provider.id, provider.legacySettingsKey),
+          lang: async () => (i18n.language?.startsWith('en') ? 'en' : 'zh'),
+        }).handlers
+      : {}),
     ...(withServiceDomains ? createLibraryHandlers(uiDb, bus) : {}),
     // 订阅与速递（任务 13）
     ...createFeedHandlers(bus),
