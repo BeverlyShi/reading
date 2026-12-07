@@ -61,8 +61,8 @@ async function schemaVersionOf(file: string): Promise<number> {
 describe('schema 迁移前备份', () => {
   it('老库迁移前先备份一份（文件名带迁移前版本），备份里是迁移前的库', async () => {
     const from = await oldDb();
-    // 迁移后服务会在后台跑一次体检并落 service/doctor-last.json；关服务不等它，afterEach 删目录会撞上（ENOTEMPTY）
-    const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: dbFile(), contentMigrations: false, wikiIndex: { watch: false }, doctor: false });
+    // 迁移后服务会在后台跑一次体检并落 service/doctor-last.json：关服务前先 settle()，否则 afterEach 删目录会撞上（ENOTEMPTY）
+    const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: dbFile(), contentMigrations: false, wikiIndex: { watch: false } });
     try {
       const files = await fs.readdir(preMigrationBackupsDir(dataDir));
       expect(files).toHaveLength(1);
@@ -76,14 +76,17 @@ describe('schema 迁移前备份', () => {
       const rows = await s.repo.db.select<Array<{ version: number }>>('SELECT version FROM schema_version');
       expect(rows[0].version).toBe(latestSchemaVersion());
     } finally {
+      await s.settle();
       s.close();
     }
   });
 
   it('新装的空库（版本 0）与已是最新的库不备份', async () => {
     const s1 = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: dbFile(), contentMigrations: false, wikiIndex: { watch: false } });
+    await s1.settle();
     s1.close();
     const s2 = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: dbFile(), contentMigrations: false, wikiIndex: { watch: false } });
+    await s2.settle();
     s2.close();
     await expect(fs.readdir(preMigrationBackupsDir(dataDir))).rejects.toThrow();
   });
