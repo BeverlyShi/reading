@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { getProgress } from '@/stores/entityCache';
 import { useBookStore } from '@/stores/bookStore';
 import type { Book } from '@/types/book';
 
 export function useNonEpubProgress(book: Book | undefined) {
   const saveProgress = useBookStore(s => s.saveProgress);
-  const patchBook    = useBookStore(s => s.patchBook);
   const timerRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** 还没写出去的那一笔；写掉即清空，卸载时有就立刻写（见文末） */
   const pendingRef   = useRef<(() => void) | null>(null);
@@ -15,17 +15,13 @@ export function useNonEpubProgress(book: Book | undefined) {
     if (!book || book.format === 'epub') return;
     if (openedRef.current) return;
     openedRef.current = true;
-    const current = book.progress?.progressPercent ?? 0;
-    if (current === 0) {
-      const now = Date.now();
+    const progress = getProgress(book.id);
+    if ((progress?.progressPercent ?? 0) === 0) {
+      // saveProgress 自己发 progress 变更，不再另外 patchBook（以前这里一次保存替换两遍 books）
       saveProgress(book.id, {
-        cfiPosition: book.progress?.cfiPosition ?? undefined,
+        cfiPosition: progress?.position ?? undefined,
         progressPercent: 1,
-        lastReadAt: now,
-      }).then(() => {
-        patchBook(book.id, {
-          progress: { ...(book.progress ?? {}), progressPercent: 1, lastReadAt: now },
-        });
+        lastReadAt: Date.now(),
       }).catch(() => {});
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -38,20 +34,15 @@ export function useNonEpubProgress(book: Book | undefined) {
     const save = () => {
       pendingRef.current = null;
       const finalPct = percent >= 95 ? 100 : Math.max(percent, 1);
-      const now = Date.now();
       saveProgress(book.id, {
         cfiPosition: position,
         progressPercent: finalPct,
-        lastReadAt: now,
-      }).then(() => {
-        patchBook(book.id, {
-          progress: { cfiPosition: position, progressPercent: finalPct, lastReadAt: now },
-        });
+        lastReadAt: Date.now(),
       }).catch(() => {});
     };
     pendingRef.current = save;
     timerRef.current = setTimeout(save, 2000);
-  }, [book?.id, book?.format, saveProgress, patchBook]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [book?.id, book?.format, saveProgress]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // 卸载：没到期的那一笔立刻写掉（以最新位置为准），没有待写的就什么都不做
   useEffect(() => () => {
@@ -68,6 +59,8 @@ export function useNonEpubProgress(book: Book | undefined) {
     pendingRef.current?.();
   }, []);
 
-  const initialPosition = book?.progress?.cfiPosition ?? null;
+  // 上次读到的位置：现取一次（不订阅进度）
+  const bookId = book?.id;
+  const initialPosition = useMemo(() => (bookId ? getProgress(bookId)?.position ?? null : null), [bookId]);
   return { handleProgress, initialPosition, flush };
 }

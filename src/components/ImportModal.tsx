@@ -13,7 +13,6 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useBookStore } from '@/stores/bookStore';
 import { usePhotoStore } from '@/stores/photoStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { youTubeVideoIdOf } from '@/services/youtube';
 import { pickBookFiles, pickImportPaths, importSubDir, isSupportedImportPath, getExtension } from '@/services/fileService';
 import { importErrorText } from '@/services/importErrorMessages';
@@ -23,13 +22,13 @@ import type { ScanCategoryKind, ScanImportResult, ScanSkipReason } from '@/servi
 import type { ParseSource } from '@/services/parsers/base';
 import { refreshWikiViews } from '@/services/sources/bookFolders';
 import { removeBookRefs, settleDuplicates, type DuplicateOutcome } from '@/services/sources/bookRefs';
-import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import { INBOX_DIR } from '@/services/wiki/wikiLayout';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useWikiStore } from '@/stores/wikiStore';
 import { isTauri } from '@/services/env';
 import { pathForFile } from '@/platform';
 import type { Book } from '@/types/book';
+import { useBooks, useTopicsOfBooks } from '@/hooks/data';
 
 interface ImportModalProps {
   open: boolean;
@@ -70,9 +69,9 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
   const root = useWikiStore(s => s.root);
   /** 主题即文件夹布局：任何格式都收，一个文件一行；老布局照旧走照片集清点 */
   const anyFormat = isTauri() && isWikiLayoutV2(root);
-  const { importBooks } = useBookStore();
-  const books = useBookStore(s => s.books);
-  const wikiIndex = useWikiIndexStore(s => s.index);
+  const importBooks = useBookStore(s => s.importBooks);
+  const books = useBooks();
+  const topicsOf = useTopicsOfBooks();
   const photoJobs = usePhotoStore(s => s.importing);
   const [tab, setTab] = useState<Tab>('file');
   const [url, setUrl] = useState('');
@@ -117,9 +116,8 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
     if (step !== 'review') return [];
     const albums = books.filter(b => b.format === 'photos');
     if (!topicRel) return albums;
-    const topicsOf = buildBookTopicIndex(wikiIndex);
     return albums.filter(b => topicsOf.get(b.id)?.includes(topicRel));
-  }, [step, books, wikiIndex, topicRel]);
+  }, [step, books, topicsOf, topicRel]);
 
   const resolvedDest = dest
     ?? (scan?.existingAlbumId && albumOptions.some(a => a.id === scan.existingAlbumId) ? scan.existingAlbumId : NEW_ALBUM);

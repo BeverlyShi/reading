@@ -49,7 +49,7 @@ import { useBookStore } from '@/stores/bookStore';
 import { createAlbum } from '@/services/photoService';
 import { pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStore } from '@/stores/wikiStore';
-import { settleRenamedPages, useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { settleRenamedPages, useWikiIndexLoader, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { seedWikiDocument } from '@/components/wiki/useWikiDocument';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
@@ -76,6 +76,7 @@ import { setTreeOrderLevel, useTopicTreeOrder } from '@/services/topics/topicTre
 import { buildTopicTree, findTreeNode, treeBaseName, treeParentOf, type TopicTreeNode, type TreeOptimisticOp } from '@/components/topics/topicTreeModel';
 import { useAgentStore } from '@/stores/agentStore';
 import { topicDescriptionDoc, topicDescriptionOf } from '@/services/topics/topicDescription';
+import { useBooks, useWikiStructure } from '@/hooks/data';
 
 /**
  * 编辑器外面这一薄层只为拿到「开预览栏」：节点在 WikiPage 里构造，却渲染在 WikiPageShell 的
@@ -121,14 +122,17 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
   const refreshTree = useWikiStore(s => s.refreshTree);
   const wikiTree = useWikiStore(s => s.tree);
   // 编辑器的 NodeView 要靠它认 `[[链接]]`：与阅读态同一份索引，两态判断口径一致
-  const { index, refresh: refreshIndex } = useWikiIndex();
+  // 结构视图（src/hooks/data）：只改正文的保存（含本页自己停笔落盘）不让整页（文件树、地图、阅读态）重渲
+  useWikiIndexLoader();
+  const index = useWikiStructure();
+  const refreshIndex = useWikiIndexStore(s => s.refresh);
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   const doc = useWikiDocument(rel);
   useImperativeHandle(navigationRef, () => ({ flush: doc.flush }), [doc.flush]);
   const { content, draft, setDraft, setBookIds, materials, setMaterials, flush, loading, error, editorKey, review, saveState } = doc;
   const page = index.byRel.get(rel);
-  const books = useBookStore(state => state.books);
+  const books = useBooks();
   const loadBooks = useBookStore(state => state.loadBooks);
   const pins = useTopicPinsStore(state => state.pins);
   // 应用默认从主题页启动，引用资料不能依赖用户先访问一次资料列表。

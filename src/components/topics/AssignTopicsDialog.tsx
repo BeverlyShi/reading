@@ -21,7 +21,6 @@ import { moveBooksToTopic, revertBooksTopics } from '@/services/topics/setBooksT
 import { removeFolderTopic } from '@/services/topics/deleteTopic';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { dropTopicIntros } from '@/services/topics/topicIntro';
-import { useBookStore } from '@/stores/bookStore';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -31,6 +30,7 @@ import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
 import { DIALOG, FOOT, GHOST, BTN, NewTopicDialog, SUB, TITLE } from './TopicDialogs';
 import { HOME_STATUS_ORDER, StatusDot, truncateTitle } from './topicVisuals';
 import { useTranslation } from 'react-i18next';
+import { useBooks, useWikiStructure } from '@/hooks/data';
 
 export function AssignTopicsDialog({ bookIds, onOpenChange, onDone }: {
   /** 要放进主题的资料；null = 不开 */
@@ -75,8 +75,8 @@ function AssignBody({ bookIds, onCancel, onNewTopic, onFinish }: {
 }) {
   const { t } = useTranslation('topics');
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
-  const books = useBookStore(s => s.books);
+  const index = useWikiStructure();
+  const books = useBooks();
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   // 预选只在打开那一刻算一次：之后索引刷新也不该把用户手上的选择冲掉。
   // 选中资料同在一个主题 → 那个主题；各在各处（或一时还没主题）→ 不预选

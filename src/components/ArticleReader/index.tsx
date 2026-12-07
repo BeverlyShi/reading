@@ -22,6 +22,7 @@ import { LoadingVeil } from '@/components/LoadingVeil';
 import type { Highlight } from '@/services/wiki/highlights';
 import { NoteMarkers } from './NoteMarkers';
 import { useArticleHighlights } from './useArticleHighlights';
+import { getProgress } from '@/stores/entityCache';
 
 function plainTextToHtml(text: string): string {
   const lines = text.split(/\n+/).map(l => l.trim()).filter(Boolean);
@@ -249,7 +250,8 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     useEffect(() => {
       if (!html || restoredRef.current) return;
-      const pos = book.progress?.cfiPosition;
+      // 一次性恢复：进度现取（不订阅，存进度不让阅读器重渲）
+      const pos = getProgress(book.id)?.position ?? book.progress?.cfiPosition;
       if (!pos) return;
       const parsed = parsePosition(pos);
       if (parsed.type !== 'para') return;
@@ -259,7 +261,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         const el = articleRef.current?.querySelector(`[data-para-index="${parsed.para}"]`);
         el?.scrollIntoView({ block: 'start' });
       }, 100);
-    }, [html, book.progress?.cfiPosition]);
+    }, [html, book.id]);
 
     // ── Emit progress ─────────────────────────────────────────────────────────
     useEffect(() => {

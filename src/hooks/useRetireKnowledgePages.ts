@@ -10,7 +10,7 @@
  *   · 这是后台整理，成功不提示（界面上本来就已经按普通页面显示）；失败只记日志、本次会话不再重试，下次打开 app 再改。
  */
 
-import { useEffect } from 'react';
+import { useWikiWatch } from '@/hooks/data';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
 import { pendingRetiredRels, retireKnowledgePages, retireKnowledgeRules } from '@/services/topics/retireKnowledgePages';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -77,15 +77,10 @@ export async function runRetireKnowledgePages(): Promise<void> {
 }
 
 export function useRetireKnowledgePages() {
-  const root = useWikiStore(s => s.root);
-  const tree = useWikiStore(s => s.tree);
-  const index = useWikiIndexStore(s => s.index);
-  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const loading = useWikiIndexStore(s => s.loading);
-
-  useEffect(() => {
+  // 不订阅进 App 的渲染：状态变了在 store 外看一眼（见 useWikiWatch）
+  useWikiWatch(['root', 'tree', 'index', 'indexedRoot', 'loading'], ({ root, tree, index, indexedRoot, loading }) => {
     if (!root || indexedRoot !== root || loading) return;
     if ((rulesDone.has(root) || !isWikiLayoutV2(root)) && pendingRels(root, index, tree).length === 0) return;
     void runRetireKnowledgePages();
-  }, [root, tree, index, indexedRoot, loading]);
+  });
 }

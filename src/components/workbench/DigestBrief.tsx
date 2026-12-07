@@ -22,11 +22,11 @@ import { outputTopicRels } from '@/services/topics/topicStats';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import type { PeekOpenOptions } from '@/components/wiki/peekContext';
 import { DigestCalendar } from '@/pages/InboxPage/DigestCalendar';
 import { DigestDocument } from '@/pages/InboxPage/DigestDocument';
 import { DigestOnboardingDialog } from '@/pages/InboxPage/DigestOnboardingDialog';
+import { useWikiStructure } from '@/hooks/data';
 
 /** 报头日期用的宋体（速递是内容不是界面，按设计规范的正文例外处理） */
 const SERIF = 'font-serif';
@@ -84,7 +84,7 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
     return () => publishDigestDate(null, date);
   }, [date]);
 
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const names = useMemo(() => buildNameIndex(index), [index]);
   /** 速递正文里的链接：总结页落到它所在主题的工作区里开那篇，其余照常跳 */
   const openWikiTarget = useCallback((rel: string, _opts?: PeekOpenOptions) => {

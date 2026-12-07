@@ -21,7 +21,7 @@ vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: (select: (s: { root: string }) => unknown) => select({ root: '/wiki' }),
 }));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: (...args: unknown[]) => applyDraft(...args) }),
+  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: (...args: unknown[]) => applyDraft(...args) }), useWikiIndexStore: (select: (s: never) => unknown) => select(({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: (...args: unknown[]) => applyDraft(...args) }) as never),
 }));
 // 审查另有自己的测试，这里只要它别真去读库
 vi.mock('@/components/wiki/usePageReview', () => ({

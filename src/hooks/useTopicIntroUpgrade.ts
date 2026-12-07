@@ -5,22 +5,18 @@
  * 失败只记日志，下次打开 app 再来。静默进行，成功不提示。
  */
 
-import { useEffect } from 'react';
+import { useWikiWatch } from '@/hooks/data';
 import { upgradeTopicIntro } from '@/services/topics/topicIntroSync';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
-import { useWikiStore } from '@/stores/wikiStore';
 
 const tried = new Set<string>();
 
 export function useTopicIntroUpgrade(): void {
-  const root = useWikiStore(s => s.root);
-  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const loading = useWikiIndexStore(s => s.loading);
-
-  useEffect(() => {
+  // 不订阅进 App 的渲染：状态变了在 store 外看一眼（见 useWikiWatch）
+  useWikiWatch(['root', 'indexedRoot', 'loading'], ({ root, indexedRoot, loading }) => {
     if (!root || indexedRoot !== root || loading || tried.has(root)) return;
     tried.add(root);
     void upgradeTopicIntro(root, useWikiIndexStore.getState().index)
       .catch(e => console.warn('[topicIntroUpgrade] failed:', e));
-  }, [root, indexedRoot, loading]);
+  });
 }

@@ -39,6 +39,8 @@ vi.mock('sonner', () => ({ toast: state.toast }));
 vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: (select: (s: unknown) => unknown) => select({ refreshTree: state.refreshTree }),
 }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, reviewStates: new Map(), refresh: state.refreshIndex }),
   useWikiIndexStore: (select: (s: unknown) => unknown) => select({ indexedRoot: state.root }),

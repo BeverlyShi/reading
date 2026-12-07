@@ -48,7 +48,8 @@ import { DOC_H1, DOC_META } from './DocCard';
 import type { TopicWorkspace } from './topicWorkspace';
 import type { PageReview } from './usePageReview';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
-import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { usePage, usePages, useWikiIndexSelect, useWikiStructure } from '@/hooks/data';
 import { EditorAvatars, editorsLabel } from './EditorAvatars';
 import { OutputCitations } from './OutputCitations';
 import { ReviewBody } from './ReviewBody';
@@ -93,7 +94,9 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
   /** 主题即文件夹：工作区左边的文件树（见 WikiPageShell.tree）；只在问题页使用 */
   tree?: (workspace: TopicWorkspace) => ReactNode;
 }) {
-  const { index: storedIndex, attribution } = useWikiIndex();
+  // 结构视图：只改正文的保存不让阅读态整棵重渲；修改时间这类正文派生字段由下面的叶子组件按页订阅（usePage）
+  const storedIndex = useWikiStructure();
+  const editors = useWikiIndexSelect(s => s.attribution.get(rel), Object.is, [rel]);
   const index = displayIndex ?? storedIndex;
   const names = useMemo(() => buildNameIndex(index), [index]);
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
@@ -144,7 +147,7 @@ export function WikiReadingView({ rel, content, onOpenPage, onOpenBook, review, 
         body={renderBody}
         index={index}
         names={names}
-        editors={attribution?.get(rel)}
+        editors={editors}
         reviewBar={reviewBar}
         onOpenPage={onOpenPage}
         onOpenBook={onOpenBook}
@@ -299,7 +302,8 @@ function TopicNoteHeader({ page, meta }: { page: WikiPage; meta?: TopicMeta }) {
   const [renaming, setRenaming] = useState(false);
   // i18n-exception: frontmatter 的状态值（落盘数据），显示名走 STATUS_LABEL
   const status = (page.status ?? '未解答') as QuestionStatus;
-  const edited = formatRelativeEdited(page.mtimeMs);
+  // 修改时间按页现订（外层拿的是结构视图，只改正文时不重渲）
+  const edited = formatRelativeEdited((usePage(page.rel) ?? page).mtimeMs);
   const editable = !!meta?.editable;
   return (
     <div>
@@ -424,9 +428,12 @@ function TopicDocList({ outputs, onOpen, footer }: {
 }) {
   const { t } = useTranslation(['editor', 'page']);
   const reviewStates = useWikiIndexStore(s => s.reviewStates);
+  // 列表来自结构视图；修改时间按页现订，某篇只改了正文也能跟上
+  const live = usePages(outputs.map(output => output.rel));
+  const liveByRel = new Map(live.map(p => [p.rel, p] as const));
   return (
     <div className="overflow-hidden rounded-lg border border-border">
-      {outputs.map((output, i) => {
+      {outputs.map(stale => liveByRel.get(stale.rel) ?? stale).map((output, i) => {
         const edited = formatRelativeEdited(output.mtimeMs);
         return (
           <button
@@ -463,7 +470,7 @@ function PageMeta({ page, names, onOpenPage }: {
   onOpenPage: (rel: string) => void;
 }) {
   const { t } = useTranslation('editor');
-  const updated = formatMonthDayFromMs(page.mtimeMs);
+  const updated = formatMonthDayFromMs((usePage(page.rel) ?? page).mtimeMs);
   const created = formatMonthDay(page.createdAt);
   const merged = mergedFromEntries(page, names);
 

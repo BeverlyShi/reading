@@ -8,6 +8,7 @@
  */
 import { ChangeBus, createInProcessApi, type ApiClient } from '@reading/core/api';
 import { createSettingsHandlers } from './settingsHandlers';
+import { applyChangeMessage, type LocalChangeMessage } from '@/stores/entityCache';
 
 let bus: ChangeBus | null = null;
 let client: ApiClient | null = null;
@@ -15,6 +16,8 @@ let client: ApiClient | null = null;
 export function getApi(): ApiClient {
   if (!client) {
     bus = new ChangeBus(`ui-inprocess-${Date.now().toString(36)}`);
+    // 变更推送进界面的实体缓存（窄订阅 hook 的数据源，见 src/stores/entityCache）。换 MessagePort 版时照样接这一行
+    bus.subscribe(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
     client = createInProcessApi(
       {
         ...createSettingsHandlers(bus),

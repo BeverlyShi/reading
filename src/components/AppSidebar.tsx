@@ -48,6 +48,7 @@ import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
+import { useWikiStructure } from '@/hooks/data';
 
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
 export type TabKey = 'home' | 'questions' | 'feeds';
@@ -137,7 +138,7 @@ export function AppSidebar({
     apply: (wrapper, px) => wrapper.style.setProperty('--sidebar-width', `${px}px`),
   });
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const loading = useWikiIndexStore(s => s.loading);
   const error = useWikiIndexStore(s => s.error);

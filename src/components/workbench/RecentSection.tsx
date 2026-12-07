@@ -11,7 +11,6 @@
 
 import { useMemo, type ReactNode } from 'react';
 import { FileText, Folder, type LucideIcon, Quote } from '@/components/ui/icons';
-import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { readRecent, type RecentEntry } from '@/services/recent/recentStore';
@@ -25,6 +24,7 @@ import { STATUS_LABEL, TYPE_META } from '@/components/wiki/wikiVisuals';
 import { FormatIcon, formatTileClass } from '@/components/topics/topicVisuals';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
+import { useBooks, useLibraryReady, useWikiStructure } from '@/hooks/data';
 
 /** 首页显示几条 */
 export const RECENT_SHOWN = 8;
@@ -94,10 +94,10 @@ export function RecentSection({ onOpen }: {
 }) {
   const { t } = useTranslation('workbench');
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const books = useBookStore(s => s.books);
-  const booksLoaded = useBookStore(s => s.loaded);
+  const books = useBooks();
+  const booksLoaded = useLibraryReady();
 
   // 首页每次进来都重挂，挂上时读一次就够（记录都发生在别的屏）
   const entries = useMemo(() => readRecent(root), [root]);
