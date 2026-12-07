@@ -57,6 +57,7 @@
 | `transcribe.start / state` | 正式实现（任务 15，见第 10 节） |
 | `models.*` | 正式实现（`core/service/models.ts`，任务 11b）：模型网关在服务里跑，Key 由主进程交来（父进程消息 `{ type: 'keys' }`）。界面与助手都经它；助手经主进程给的另一条端口（origin = agent）连服务 |
 | `books.list / get / findBySourceUrl / cover / toc / patch`、`progress.get / list / save` | 正式实现（`core/service/library.ts`，任务 16b），写入发 `book` / `progress` 批次。`progress.save` 按资料合并排队中的写入、值没变不写；`BookMeta.version` 是服务实例内计数（表里没有版本列）；`firstOpenedAt` 只记第一次。`books.delete / moveToTopic` 要连 wiki 文件一起动，归任务 14；正文、逐页、转写等读取归任务 15。删书时全文检索行与订阅条目的「已收录」指向在 `delete_book_with_degrade` 的同一事务里清 |
+| `feeds.*`、`digests.*` | 正式实现（架构 v2 任务 B2，见第 13 节）。`feeds.directory`、`feeds.fetchFullContent` 例外，仍在界面进程内（不碰数据；目录跟界面语言、全文要 DOM） |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
@@ -307,3 +308,22 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 - **界面跟上**：主进程把服务写的盘都认作自写（不当外部改动报给界面），界面据批次自己跟（`src/services/wiki/toolWriteFollower.ts`）：
   挪动 / 删除只改界面自己记的 rel（固定的主题、标签、最近、开着的界面；页面状态、地图、原文位置、树顺序服务已在同一事务里改好），
   结构变了刷树与索引、只改正文逐页刷，改过的页通知开着的编辑器，待办改了重读。
+
+## 13. 订阅与速递（架构 v2 任务 B2）
+
+- 代码：抓取与解析整份在 `core/feeds/`（原 `src/services/feed/` 的 parseFeed / platformFeeds / discoverFeed / previewFeed /
+  fetchFeed / followFeed / scheduler / fetchFavicon / rsshub，读写 `repo.ts` 是原 feedRepo 改成按连接建的 `createFeedRepo`）；
+  handler 在 `core/service/feeds.ts`（不依赖 Node），服务装配在 `core/service/node/feedService.ts`。
+- 定时拉取：调度器在服务里，起服务就跑（每分钟看一次哪些源到期，最多 4 个并发，顺带 14 天归档），界面关着、在后台都照拉。
+  拉完一个源有新条目、失败或从失败里恢复才发 `feed` + `feedItems` 变更（origin = service），304 与无新增不发。
+- 网络：服务用 Node 自带的 fetch（`core/feeds/config.ts` 的缺省）。主进程原来替界面转发外网请求（`electron/http.ts`）
+  用的也是 Node 自带 fetch，代理口径不变。界面里还用到的预览（添加订阅面板）经 `src/services/feed/coreFeeds.ts` 配成 appFetch。
+- 消毒：条目正文入库时消毒（`repo.insertItemsIgnore` / `updateItemContent`，宿主给函数）。服务用 sanitize-html，白名单与界面
+  `htmlSanitize.ts` 同一份口径；解析（parseFeed）不再消毒。界面渲染时照旧再过一遍 DOMPurify。
+- 报错文案：关注失败、拉取失败（`last_error`）按 core 的 `tr()` 出，服务跟着设置 `ui_language` 切（`feedService.ts`）。
+- RSSHub 实例：设置 `rsshub_instance`；界面写本机一份并同步进设置，老的 localStorage 值第一次进订阅页时搬进去（`src/services/feed/rsshub.ts`）。
+- 速递文件：服务按自己持有的 wiki 根读写 `digests/YYYY-MM-DD.md`（core/wiki 的文件函数）。服务自写会被它的监听当自写滤掉，
+  所以界面认 `digest` 变更让开着的编辑器重读（`src/services/digest/followDigestWrites.ts`，原 legacyBridges）。
+- 界面：`src/services/feed/feedRepo.ts` 是经 `feeds.*` 的薄壳（函数名不变，inboxStore 不用改调用）；写操作记「本窗口在写」，
+  订阅页跳过自己引起的变更批次（乐观更新已改好内存）。没有服务进程时 `feeds.*` / `digests.*` 在进程内按需加载同一份实现。
+

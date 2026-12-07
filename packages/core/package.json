@@ -45,12 +45,15 @@
     "./service/node": "./src/service/node/index.ts",
     "./service/node/transcribe/*": "./src/service/node/transcribe/*.ts",
     "./service/client": "./src/service/clientEntry.ts",
+    "./service/feeds": "./src/service/feeds.ts",
     "./service/migrations": "./src/service/migrations/index.ts",
     "./service/migrations/*": "./src/service/migrations/*.ts",
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
     "./photos/*": "./src/photos/*.ts",
-    "./node": "./src/node/index.ts"
+    "./node": "./src/node/index.ts",
+    "./feeds/*": "./src/feeds/*.ts",
+    "./youtube": "./src/youtube.ts"
   },
   "scripts": {
     "test": "vitest run",
@@ -59,11 +62,14 @@
   "dependencies": {
     "@napi-rs/keyring": "^1.2.0",
     "@node-rs/jieba": "^2.0.2",
+    "feedsmith": "^2.9.6",
+    "sanitize-html": "^2.18.2",
     "sucrase": "^3.35.1",
     "typebox": "^1.3.37"
   },
   "devDependencies": {
     "@types/node": "^25.7.0",
+    "@types/sanitize-html": "^2.16.2",
     "tsx": "^4.23.5",
     "typescript": "~5.8.3",
     "vitest": "^4.1.7"

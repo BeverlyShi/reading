@@ -9,7 +9,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseFeed } from '../../src/services/feed/parseFeed';
+import { parseFeed } from '@reading/core/feeds/parseFeed';
 import { feedAudioUrl, plainTextToParagraphs, stripFeedAudio } from '../../src/services/feed/feedMedia';
 import { parseXiaoyuzhouPodcastPage } from '../../src/services/feed/platformFeeds';
 

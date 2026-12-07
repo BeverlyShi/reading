@@ -1,21 +1,21 @@
 /**
  * feed/followFeed.ts — 关注一个源：发现订阅地址 → 判重 → 登记 → 抓图标 → 首次拉取。
  *
- * 原先写在 inboxStore.addFeed 里；契约的 feeds.follow（助手关注）与界面的添加订阅都走这里，
- * 不经任何 store。图标是装饰，脱开主链慢慢抓，抓到落库后回调 onIcon（界面据此补一行，契约发 feed 变更）。
+ * 契约的 feeds.follow（助手关注、界面的添加订阅）在知识库服务里走这里（架构 v2 任务 B2 从界面搬进 core）。图标是装饰，脱开主链慢慢抓，抓到落库后回调 onIcon（界面据此补一行，契约发 feed 变更）。
  */
-import i18n from '@/i18n';
-import { appFetch } from '@/services/httpClient';
-import * as feedRepo from './feedRepo';
-import { fetchFeed } from './fetchFeed';
-import { fetchFeedDocument, xHandleOf } from './platformFeeds';
-import { normalizeFeedAddress } from './previewFeed';
-import { discoverFeed } from './discoverFeed';
-import { fetchFavicon } from './fetchFavicon';
-import { isRssHubUrl, resolveFeedUrl } from './rsshub';
-import type { Feed } from './types';
+import { feedFetch } from './config.js';
+import { errorText, feedMessages } from './messages.js';
+import type { FeedRepo } from './repo.js';
+import { fetchFeed } from './fetchFeed.js';
+import { fetchFeedDocument, xHandleOf } from './platformFeeds.js';
+import { normalizeFeedAddress } from './previewFeed.js';
+import { discoverFeed } from './discoverFeed.js';
+import { fetchFavicon } from './fetchFavicon.js';
+import { isRssHubUrl, resolveFeedUrl } from './rsshub.js';
+import type { Feed } from './types.js';
 
 export interface FollowFeedOptions {
+  repo: Pick<FeedRepo, 'listFeeds' | 'insertFeed' | 'updateFeed' | 'insertItemsIgnore'>;
   /** 放进哪个分类（null = 未分类） */
   folderId?: string | null;
   /** 已关注的源（X 账号判重用）；不给就现查库 */
@@ -26,7 +26,8 @@ export interface FollowFeedOptions {
   onIcon?: (feedId: string, iconDataUrl: string) => void;
 }
 
-export async function followFeed(rawUrl: string, options: FollowFeedOptions = {}): Promise<Feed> {
+export async function followFeed(rawUrl: string, options: FollowFeedOptions): Promise<Feed> {
+  const feedRepo = options.repo;
   const folderId = options.folderId ?? null;
   // 不带协议的域名、X 的 @handle 也能直接订（MCP 与面板之外的入口不一定先归一过）
   const url = normalizeFeedAddress(rawUrl);
@@ -35,7 +36,7 @@ export async function followFeed(rawUrl: string, options: FollowFeedOptions = {}
   const rssHub = isRssHubUrl(url);
   const discovered = rssHub ? { feedUrl: url.trim(), iconUrl: undefined } : await discoverFeed(url);
   if (!discovered) {
-    throw new Error(i18n.t('feeds:errors.noPublicFeed'));
+    throw new Error(feedMessages.noPublicFeed());
   }
   // 同一个 X 账号只订一次：x.com/h、x.com/h?reposts=1、rsshub 推特路由都算同一个（地址不同，库里 UNIQUE 拦不住）
   const xHandle = xHandleOf(discovered.feedUrl);
@@ -43,7 +44,7 @@ export async function followFeed(rawUrl: string, options: FollowFeedOptions = {}
     const existing = options.existing ?? await feedRepo.listFeeds();
     const sameAccount = existing.find(f => xHandleOf(f.url) === xHandle);
     if (sameAccount) {
-      throw new Error(i18n.t('feeds:errors.xAlreadySubscribed', { handle: xHandle, title: sameAccount.title }));
+      throw new Error(feedMessages.xAlreadySubscribed(xHandle, sameAccount.title));
     }
   }
   const requestUrl = resolveFeedUrl(discovered.feedUrl);
@@ -51,13 +52,13 @@ export async function followFeed(rawUrl: string, options: FollowFeedOptions = {}
   let title = rssHub ? discovered.feedUrl.slice('rsshub://'.length) : new URL(discovered.feedUrl).hostname;
   let siteUrl: string | null = null;
   try {
-    const { parse } = await fetchFeedDocument(discovered.feedUrl, appFetch, { headers: { 'User-Agent': 'Wenji/1.0' } });
+    const { parse } = await fetchFeedDocument(discovered.feedUrl, feedFetch, { headers: { 'User-Agent': 'Wenji/1.0' } });
     const parsed = await parse();
     if (parsed.title) title = parsed.title;
     siteUrl = parsed.siteUrl;
   } catch (e) {
     // rsshub 路由没有「发现」那步兜底，这一把拉不动就是真拉不动，早说比订上一个死源强
-    if (rssHub) throw new Error(i18n.t('feeds:errors.rssHubFailed', { reason: e instanceof Error ? e.message : String(e) }));
+    if (rssHub) throw new Error(feedMessages.rssHubFailed(errorText(e)));
     /* 名字取不到不算失败，先订上，拉取那步自己会记错误 */
   }
   // 平台那边给的名字（苹果播客节目名）比 feed 自报的更可靠
@@ -69,6 +70,6 @@ export async function followFeed(rawUrl: string, options: FollowFeedOptions = {}
     await feedRepo.updateFeed(feed.id, { iconDataUrl });
     options.onIcon?.(feed.id, iconDataUrl);
   }).catch(() => {});
-  await fetchFeed(feed);
+  await fetchFeed(feed, { repo: feedRepo });
   return feed;
 }

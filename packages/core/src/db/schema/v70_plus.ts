@@ -782,7 +782,7 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
     // v102: 收件箱 · 关注源监测（批 0）。两张新表：feeds 是用户登记的订阅源，feed_items 是
     //  拉回来的条目流。条目去重不在应用层比对，靠 UNIQUE(feed_id, guid) + INSERT OR IGNORE：
     //  guid 优先用 feed 自带的，缺失时由解析层退化为「link 归一化后的哈希」（见
-    //  services/feed/parseFeed.ts），所以这一列永远非空。
+    //  core/src/feeds/parseFeed.ts），所以这一列永远非空。
     //
     //  status 是条目的一生：unseen（新到）→ seen（扫过）→ saved（收进资料库）/ ignored（不要）；
     //  14 天没处理的由调度器 sweep 成 archived，收件箱不许变成第二个永远读不完的待读列表。
@@ -883,7 +883,7 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
     //
     //  换地址时一并重置抓取状态：
     //  - etag / last_modified 属于旧地址，带着去对新地址发条件请求会出错，必须清掉；
-    //  - last_fetched_at 置 NULL 是故意的：services/feed/fetchFeed.ts 以 lastFetchedAt == null
+    //  - last_fetched_at 置 NULL 是故意的：core/src/feeds/fetchFeed.ts 以 lastFetchedAt == null
     //    判定首次拉取，首次拉取走 limitFirstFetch 并以 seen 入库，新源带回的历史文章不会冲进
     //    收件箱当「新到」；
     //  - last_error / fail_count 是旧地址攒下的失败记录，一并归零。

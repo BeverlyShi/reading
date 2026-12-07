@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect, vi } from 'vitest';
-import { discoverFeed } from '../../src/services/feed/discoverFeed';
+import { discoverFeed } from '@reading/core/feeds/discoverFeed';
 
 const fixture = (name: string) =>
   readFileSync(resolve(process.cwd(), 'tests/fixtures/feed', name), 'utf-8');

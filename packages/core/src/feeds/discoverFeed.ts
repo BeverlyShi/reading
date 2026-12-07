@@ -9,9 +9,10 @@
  * favicon 只**返回地址不下载**：抓 blob 转 data URL 是入库侧的事（批 2 的订阅源管理页），
  * 发现阶段还没决定要不要这个源，不该先去拉一张图。
  */
-import { appFetch } from '../httpClient';
-import { parseFeed } from './parseFeed';
-import { NOT_A_FEED, resolvePlatformFeed } from './platformFeeds';
+import { feedFetch, type FetchImpl } from './config.js';
+import { linkTags } from './dom.js';
+import { parseFeed } from './parseFeed.js';
+import { NOT_A_FEED, resolvePlatformFeed } from './platformFeeds.js';
 
 /** 站点没写 link[rel=alternate] 时按顺序探这几个路径，命中即止。 */
 const COMMON_PATHS = ['/feed', '/rss.xml', '/atom.xml', '/index.xml', '/feed.xml'];
@@ -25,7 +26,6 @@ export interface DiscoveredFeed {
   candidates?: Array<{ url: string; title?: string }>;
 }
 
-type FetchImpl = typeof appFetch;
 
 async function fetchText(url: string, fetchImpl: FetchImpl): Promise<{ text: string; contentType: string } | null> {
   try {
@@ -62,21 +62,22 @@ function absolute(href: string, base: string): string | null {
 }
 
 /** 从站点 HTML 里取 favicon 地址；没写 link[rel~=icon] 就兜底 /favicon.ico。 */
-function findIcon(doc: Document, baseUrl: string): string | undefined {
-  const link = doc.querySelector('link[rel~="icon"], link[rel="shortcut icon"]');
-  const href = link?.getAttribute('href');
-  const resolved = href ? absolute(href, baseUrl) : absolute('/favicon.ico', baseUrl);
+function findIcon(links: Array<Record<string, string>>, baseUrl: string): string | undefined {
+  const rels = (link: Record<string, string>) => (link.rel ?? '').toLowerCase().split(/\s+/);
+  const link = links.find(l => l.href && rels(l).includes('icon'));
+  const resolved = link ? absolute(link.href, baseUrl) : absolute('/favicon.ico', baseUrl);
   return resolved ?? undefined;
 }
 
 /** 从站点 HTML 里取全部 feed 自动发现链接（按页面里的顺序、去重）。 */
-function findAlternates(doc: Document, baseUrl: string): Array<{ url: string; title?: string }> {
+function findAlternates(links: Array<Record<string, string>>, baseUrl: string): Array<{ url: string; title?: string }> {
   const out: Array<{ url: string; title?: string }> = [];
-  for (const link of doc.querySelectorAll('link[rel~="alternate"][href]')) {
-    if (!/rss|atom|json/i.test(link.getAttribute('type') ?? '')) continue;
-    const url = absolute(link.getAttribute('href') ?? '', baseUrl);
+  for (const link of links) {
+    if (!link.href || !(link.rel ?? '').toLowerCase().split(/\s+/).includes('alternate')) continue;
+    if (!/rss|atom|json/i.test(link.type ?? '')) continue;
+    const url = absolute(link.href, baseUrl);
     if (!url || out.some(item => item.url === url)) continue;
-    const title = link.getAttribute('title')?.trim();
+    const title = link.title?.trim();
     out.push({ url, ...(title ? { title } : {}) });
   }
   return out;
@@ -84,7 +85,7 @@ function findAlternates(doc: Document, baseUrl: string): Array<{ url: string; ti
 
 export async function discoverFeed(
   url: string,
-  fetchImpl: FetchImpl = appFetch,
+  fetchImpl: FetchImpl = feedFetch,
 ): Promise<DiscoveredFeed | null> {
   // ⓪ 平台链接（YouTube / Apple Podcasts / 小宇宙）：直接换成订阅地址；认出了但取不到会抛带原因的错
   const platform = await resolvePlatformFeed(url, fetchImpl);
@@ -101,9 +102,9 @@ export async function discoverFeed(
   // ② 当页面看：找 <link rel="alternate">
   let iconUrl: string | undefined;
   if (first) {
-    const doc = new DOMParser().parseFromString(first.text, 'text/html');
-    iconUrl = findIcon(doc, url);
-    const alternates = findAlternates(doc, url);
+    const links = linkTags(first.text);
+    iconUrl = findIcon(links, url);
+    const alternates = findAlternates(links, url);
     if (alternates.length) {
       return { feedUrl: alternates[0].url, iconUrl, ...(alternates.length > 1 ? { candidates: alternates } : {}) };
     }

@@ -10,7 +10,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, it, expect } from 'vitest';
-import { parseFeed, normalizeLink, hashString, toSummary } from '../../src/services/feed/parseFeed';
+import { parseFeed, normalizeLink, hashString, toSummary } from '@reading/core/feeds/parseFeed';
 
 const fixture = (name: string) =>
   readFileSync(resolve(process.cwd(), 'tests/fixtures/feed', name), 'utf-8');
@@ -30,9 +30,8 @@ describe('parseFeed · RSS 2.0', () => {
     expect(item.title).toBe('为什么我们记不住读过的书');
     expect(item.link).toContain('/posts/why-we-forget');
     expect(item.publishedAt).toBe(Date.parse('Tue, 09 Sep 2026 08:30:00 GMT'));
-    // content:encoded 进 contentHtml，且过一遍白名单消毒
+    // content:encoded 原样进 contentHtml：消毒在入库那一步（repo.insertItemsIgnore，见 feedRepo / feedServiceSanitize 的测试）
     expect(item.contentHtml).toContain('<p>');
-    expect(item.contentHtml).not.toContain('<script>');
   });
 
   it('摘要是纯文本、超长截到 300 字加省略号', () => {

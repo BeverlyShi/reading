@@ -12,6 +12,7 @@
  */
 import {
   ChangeBus,
+  SERVICE_OPS as CONTRACT_OPS,
   createInProcessApi,
   type ApiClient,
   type ChangeMessage,
@@ -19,17 +20,17 @@ import {
 } from '@reading/core/api';
 import type { SqlExecutor } from '@reading/core/db';
 import { createBridgeApiClient, createLibraryHandlers, createModelService, createSettingsHandlers } from '@reading/core/service';
-import { getDb } from '@/services/db';
+import { executeBatchAtomic, getDb } from '@/services/db';
 import i18n from '@/i18n';
 import { getKeychainKey } from '../apiKeyStore';
 import { appFetch } from '../httpClient';
-import { createFeedHandlers } from './feedHandlers';
-import { installLegacyBridges } from './legacyBridges';
+import { UI_FEED_OPS, createUiFeedHandlers } from './feedHandlers';
+import { followDigestWrites } from '@/services/digest/followDigestWrites';
 import { applyChangeMessage } from '@/stores/entityCache';
 import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'pages', 'topics'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'pages', 'topics', 'feeds', 'digests'] as const;
 
 /**
  * 任务 15 搬进服务的导入侧领域：检索、段落块、转写（books 的原文 / 转写稿 / 章节 / 逐页 / 索引进度随 books 领域）。
@@ -76,9 +77,27 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
         }).handlers
       : {}),
     ...(withServiceDomains ? createLibraryHandlers(uiDb, bus) : {}),
-    // 订阅与速递（任务 13）
-    ...createFeedHandlers(bus),
+    // 订阅与速递（架构 v2 任务 B2 搬进服务）：没有服务时同一份实现按需加载进来
+    ...(withServiceDomains ? lazyInProcessFeedHandlers(bus) : {}),
+    // 订阅里留在界面的两个查询（内置目录、现抓全文），有没有服务都在这里
+    ...createUiFeedHandlers(),
   };
+}
+
+/** feeds.* / digests.* 的进程内实现，第一次调用时才加载（抓取与解析不进首包） */
+function lazyInProcessFeedHandlers(bus: ChangeBus): PartialHandlers {
+  let loaded: Promise<PartialHandlers> | null = null;
+  const load = () => (loaded ??= import('./inProcessFeeds').then(m => m.createInProcessFeedHandlers(uiDb, statements => executeBatchAtomic(statements), bus)));
+  const handlers: Record<string, (args: never, ctx: never) => Promise<unknown>> = {};
+  for (const op of Object.keys(CONTRACT_OPS)) {
+    if (!/^(feeds|digests)\./.test(op) || UI_FEED_OPS.has(op)) continue;
+    handlers[op] = async (args, ctx) => {
+      const handler = (await load())[op as keyof PartialHandlers] as ((a: never, c: never) => Promise<unknown>) | undefined;
+      if (!handler) throw new Error(`no in-process handler: ${op}`);
+      return handler(args, ctx);
+    };
+  }
+  return handlers as PartialHandlers;
 }
 
 let client: ApiClient | null = null;
@@ -91,6 +110,7 @@ export function hasServiceApi(): boolean {
 }
 
 function isServiceOpName(op: string): boolean {
+  if (UI_FEED_OPS.has(op)) return false;
   if (SERVICE_OPS.has(op) || SERVICE_IMPORT_DOMAINS.some(d => op.startsWith(`${d}.`))) return true;
   return SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
 }
@@ -122,7 +142,8 @@ function build(): ApiClient {
 export function getApi(): ApiClient {
   if (!client) {
     client = build();
-    installLegacyBridges(client);
+    // 服务写了速递文件：正开着它的 wiki 编辑器重读（速递不进索引，没有 page 变更）
+    followDigestWrites(client);
     // 变更推送进界面的实体缓存（窄订阅 hook 的数据源，见 src/stores/entityCache）
     // 服务推来的资料是契约 BookMeta，先合进缓存里那本的界面形状（封面、目录沿用），见 libraryChanges
     client.onChange(msg => applyChangeMessage(adaptLibraryChanges(msg)));

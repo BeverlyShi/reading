@@ -9,11 +9,10 @@
  * 条件请求（If-None-Match / If-Modified-Since）不是优化，是礼貌：每小时敲一次别人的站，
  * 至少让对方能回 304。
  */
-import { appFetch } from '../httpClient';
-import { fetchFeedDocument } from './platformFeeds';
-import * as feedRepo from './feedRepo';
-import type { FeedPatch } from './feedRepo';
-import type { Feed, FeedItemStatus, ParsedItem } from './types';
+import { feedFetch, type FetchImpl } from './config.js';
+import { fetchFeedDocument } from './platformFeeds.js';
+import type { FeedPatch } from './repo.js';
+import type { Feed, FeedItemStatus, ParsedItem } from './types.js';
 
 /** 单源超时：一个卡死的源不该拖住整轮。 */
 const TIMEOUT_MS = 15000;
@@ -28,8 +27,8 @@ export interface FetchFeedRepo {
 }
 
 export interface FetchFeedDeps {
-  fetchImpl?: typeof appFetch;
-  repo?: FetchFeedRepo;
+  fetchImpl?: FetchImpl;
+  repo: FetchFeedRepo;
   now?: () => number;
 }
 
@@ -48,9 +47,9 @@ function limitFirstFetch(items: ParsedItem[]): ParsedItem[] {
     .slice(0, FIRST_FETCH_LIMIT);
 }
 
-export async function fetchFeed(feed: Feed, deps: FetchFeedDeps = {}): Promise<FetchFeedResult> {
-  const fetchImpl = deps.fetchImpl ?? appFetch;
-  const repo = deps.repo ?? feedRepo;
+export async function fetchFeed(feed: Feed, deps: FetchFeedDeps): Promise<FetchFeedResult> {
+  const fetchImpl = deps.fetchImpl ?? feedFetch;
+  const repo = deps.repo;
   const now = deps.now ?? Date.now;
 
   const headers: Record<string, string> = { 'User-Agent': USER_AGENT };
