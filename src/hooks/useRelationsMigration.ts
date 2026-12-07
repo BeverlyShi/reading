@@ -10,7 +10,7 @@
  *   · 这是后台整理，成功不提示；失败的页 toast.error、本次会话不再重试，下次打开 app 再迁。
  */
 
-import { useEffect } from 'react';
+import { useWikiWatch } from '@/hooks/data';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import { discardWikiWrites, resumeWikiWrites } from '@/components/wiki/useWikiAutoSave';
@@ -80,15 +80,10 @@ export async function runRelationsMigration(): Promise<void> {
 }
 
 export function useRelationsMigration() {
-  const root = useWikiStore(s => s.root);
-  const tree = useWikiStore(s => s.tree);
-  const index = useWikiIndexStore(s => s.index);
-  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const loading = useWikiIndexStore(s => s.loading);
-
-  useEffect(() => {
+  // 不订阅进 App 的渲染：状态变了在 store 外看一眼（见 useWikiWatch）
+  useWikiWatch(['root', 'tree', 'index', 'indexedRoot', 'loading'], ({ root, tree, index, indexedRoot, loading }) => {
     if (!root || indexedRoot !== root || loading) return;
     if (pendingRels(root, index, tree).length === 0) return;
     void runRelationsMigration();
-  }, [root, tree, index, indexedRoot, loading]);
+  });
 }

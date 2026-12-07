@@ -8,14 +8,14 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useWikiStore } from '@/stores/wikiStore';
-import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiIndexLoader, useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useBookStore } from '@/stores/bookStore';
 
 const MAX_WAIT_MS = 8000;
 const FADE_MS = 320;
 
 function WaitForData({ onReady }: { onReady: () => void }) {
-  useWikiIndex();
+  useWikiIndexLoader();
   useEffect(() => {
     if (!useWikiStore.getState().rootLoaded) void useWikiStore.getState().loadRoot();
   }, []);

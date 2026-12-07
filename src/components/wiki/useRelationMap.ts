@@ -3,11 +3,11 @@ import { getBookDigests, type BookDigest } from '@/services/bookService';
 import { buildRelationMap, relationMapBookIds } from '@/services/wiki/relationMap';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
-import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { isIndexOrDraftOf } from './useTopicDraftIndex';
 import i18n from '@/i18n';
+import { useBooks, useWikiStructure } from '@/hooks/data';
 
 /**
  * 书库里已没有的书：relationMap 给的标题与说明是存储 / MCP 共用的中文口径，界面上换成当前语言的显示名。
@@ -32,9 +32,9 @@ export function useRelationMap(index: WikiIndex) {
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const indexLoading = useWikiIndexStore(s => s.loading);
   const indexError = useWikiIndexStore(s => s.error);
-  const storedIndex = useWikiIndexStore(s => s.index);
+  const storedIndex = useWikiStructure();
   // 书库变了（删书、改名）也要重取：正文里的引用还在，ids 不变，光看 ids 会一直拿着删掉之前的书名
-  const library = useBookStore(s => s.books);
+  const library = useBooks();
   const ids = useMemo(() => relationMapBookIds(index), [index]);
   const key = JSON.stringify([root, ids]);
   const [books, setBooks] = useState<{ key: string; values: BookDigest[]; error: string | null }>({ key: '', values: [], error: null });

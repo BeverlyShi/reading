@@ -19,7 +19,6 @@ import { cn } from '@/lib/utils';
 import { pickImportPaths } from '@/services/fileService';
 import { photoUrl, scanImportPaths, type AlbumVideo, type Photo } from '@/services/photoService';
 import { usePhotoStore } from '@/stores/photoStore';
-import { useBookStore } from '@/stores/bookStore';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { DOC_H1 } from '@/components/wiki/DocCard';
@@ -30,6 +29,7 @@ import { usePhotoSelection, videoKey, type PickModifiers } from '@/components/ph
 import { useMarqueeSelect } from '@/components/photos/useMarqueeSelect';
 import { formatDateRange, formatDayLabel, formatDayYear, groupByDay, UNKNOWN_DAY, type PhotoDay } from '@/components/photos/photoDays';
 import type { ReaderEmbedded } from '@/types/reader';
+import { useBook } from '@/hooks/data';
 
 const EMPTY_PHOTOS: Photo[] = [];
 const EMPTY_VIDEOS: AlbumVideo[] = [];
@@ -78,7 +78,7 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
   tabElementFor?: (rel: string) => Element | null;
 }) {
   const { t } = useTranslation('photos');
-  const book = useBookStore(s => s.books.find(b => b.id === bookId));
+  const book = useBook(bookId);
   const photos = usePhotoStore(s => s.photosByAlbum[bookId] ?? EMPTY_PHOTOS);
   const videos = usePhotoStore(s => s.videosByAlbum[bookId] ?? EMPTY_VIDEOS);
   const loadAlbum = usePhotoStore(s => s.loadAlbum);
@@ -411,7 +411,7 @@ function AlbumVideoCard({ video, onOpenBook, on, selecting, onPick, onItemClick 
   onItemClick: (key: string, e: ReactMouseEvent, open: () => void) => void;
 }) {
   const { t } = useTranslation('photos');
-  const book = useBookStore(s => s.books.find(b => b.id === video.bookId));
+  const book = useBook(video.bookId);
   const key = videoKey(video.bookId);
   const base = cn(
     'flex h-14 w-full items-center gap-2 rounded-lg border border-border pr-3 pl-9 text-left',

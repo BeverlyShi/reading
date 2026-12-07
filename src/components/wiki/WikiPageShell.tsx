@@ -92,6 +92,7 @@ import type { ReaderEmbedded } from '@/types/reader';
 import { isFocusedTab, pickMountedOriginalTabs, touchRecentOriginals, visibleOriginalTabIds } from './originalTabs';
 import { useRelationMap } from './useRelationMap';
 import { WikiDocCard, type RenameOutput } from './WikiDocCard';
+import { useBook, useBooks } from '@/hooks/data';
 
 /** 主题首页上的地图比抽屉里高一些（抽屉 300） */
 const HOME_MAP_HEIGHT = 340;
@@ -223,7 +224,7 @@ function BookTabCard({ bookId, active, onFocusIn, onRead, onOpenOtherBook, onOpe
   onLocated?: () => void;
 }) {
   const { t } = useTranslation('page');
-  const book = useBookStore(s => s.books.find(item => item.id === bookId));
+  const book = useBook(bookId);
   // 在工作区里打开过就算读过，左栏的未读点消掉：所有格式都走这一处（音视频、照片集、只剩原文卡片的都算），
   // 不靠各个阅读器自己记——音视频页就漏过。书库还没读到这本时等它到了再记
   const loaded = !!book;
@@ -395,7 +396,7 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
     useTopicTabRequestStore.getState().clear();
     if (index.byRel.has(tabRequest.rel)) openTab(tabRequest.rel);
   }, [tabRequest, page.rel, tabsEnabled, tabsRestored, index, openTab]);
-  const books = useBookStore(s => s.books);
+  const books = useBooks();
   const documentScrollRef = useRef<HTMLDivElement | null>(null);
   // 地图上标「已开着」的节点：主题页本身不算，它永远在
   const openRels = new Set(state.panes.flatMap(pane => pane.tabs.filter(tab => !tab.main).map(tab => tab.rel)));

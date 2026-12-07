@@ -16,7 +16,7 @@ import { truncateTitle } from '@/components/topics/topicVisuals';
 import { detectStageDone, type StatusBaseline } from '@/services/todos/autoComplete';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { useTodoStore } from '@/stores/todoStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiWatch } from '@/hooks/data';
 import { useWikiStore } from '@/stores/wikiStore';
 import i18n from '@/i18n';
 
@@ -43,8 +43,6 @@ async function completeFor(root: string, page: WikiPage) {
 
 export function useTodoAutoComplete() {
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
-  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
   const baseline = useRef<StatusBaseline | null>(null);
   const lastFocusAt = useRef(0);
 
@@ -61,11 +59,12 @@ export function useTodoAutoComplete() {
     return () => window.removeEventListener('focus', onFocus);
   }, []);
 
-  useEffect(() => {
+  // 不订阅进 App 的渲染：索引变了在 store 外比一下阶段（见 useWikiWatch）
+  useWikiWatch(['index', 'indexedRoot'], ({ index, indexedRoot }) => {
     // 索引还没建好 / 换根途中：基线作废，等新索引上来重新记
     if (!indexedRoot) { baseline.current = null; return; }
     const { baseline: next, jumped } = detectStageDone(baseline.current, indexedRoot, index);
     baseline.current = next;
     for (const page of jumped) void completeFor(indexedRoot, page);
-  }, [index, indexedRoot]);
+  });
 }

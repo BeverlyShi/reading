@@ -25,7 +25,6 @@ import { formatMonthDayFromMs, type WikiNameIndex } from '@/services/wiki/pageVi
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { isUntitledOutputTitle, untitledOutputName } from '@/services/topics/createOutput';
-import { useBookStore } from '@/stores/bookStore';
 import { cn } from '@/lib/utils';
 import { truncateTitle } from '@/components/topics/topicVisuals';
 import { Input } from '@/components/ui/input';
@@ -40,6 +39,7 @@ import { CollapsibleOutline } from './TopicDocumentOutline';
 import { SAVE_LABEL, useWikiDocument } from './useWikiDocument';
 import { WikiEditor } from './WikiEditor';
 import { LoadingVeil } from '@/components/LoadingVeil';
+import { useBooks } from '@/hooks/data';
 
 /** 标题框：平时看着就是 h1，聚焦时底色轻轻一提 */
 const TITLE_INPUT = cn(
@@ -98,7 +98,7 @@ export function WikiDocCard({
   const { content, draft, setDraft, loading, error, editorKey, review, saveState, flush } = doc;
   useImperativeHandle(navigationRef, () => ({ flush }), [flush]);
   const { t } = useTranslation('page');
-  const books = useBookStore(s => s.books);
+  const books = useBooks();
   const body = useMemo(() => splitFrontmatter(content).body, [content]);
   const [titleBusy, setTitleBusy] = useState(false);
   const lastPage = useRef(indexedPage);

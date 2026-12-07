@@ -24,6 +24,7 @@ import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { useBookStore } from '@/stores/bookStore';
 import { useInboxStore, type SaveOrigin } from '@/stores/inboxStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
+import { useWikiStructure } from '@/hooks/data';
 
 /** 已收录去向的说法：没有主题 → 未归类；一个 → 「名」；多个 → 「名」 等多个主题（名取前 10 字，照原型「等」前空一格） */
 export function savedTopicLabel(rels: string[], index: WikiIndex): string {
@@ -35,7 +36,7 @@ export function savedTopicLabel(rels: string[], index: WikiIndex): string {
 
 /** 按 bookId 查已收录去向；索引一变（放进主题、移出）标签就跟着变 */
 export function useSavedTopicLabel(): (bookId: string | null) => string {
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const bookTopics = useMemo(() => buildBookTopicIndex(index), [index]);
   return useCallback(
     (bookId: string | null) => savedTopicLabel(bookId ? bookTopics.get(bookId) ?? [] : [], index),

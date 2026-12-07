@@ -29,6 +29,7 @@ import { useEnterReadingOnce } from './hooks/useEnterReadingOnce';
 import { useReaderLocate } from './hooks/useReaderLocate';
 import { useReaderHighlights } from './hooks/useReaderHighlights';
 import { isMagazineIssueBook } from '@/services/feed/magazineFeeds';
+import { getProgress, useBook } from '@/hooks/data';
 
 export interface UseReaderPageParams {
   bookId: string;
@@ -73,12 +74,18 @@ const NOOP_SAVE_PROGRESS = () => {};
  * 打乱顺序会静默改变 effect 执行时序或触发 TDZ。
  */
 export function useReaderPage({ bookId, active = true, embedded, locate, onLocated, transient, startAt, onPositionChange }: UseReaderPageParams): ReaderViewModel {
-  const storeBook    = useBookStore(s => (transient ? undefined : s.books.find(b => b.id === bookId)));
+  const storeBook    = useBook(transient ? undefined : bookId);
   const book         = transient?.book ?? storeBook;
   const isTransient  = !!transient;
   // 杂志模式：订阅里点开的外刊一期，或收录进库的外刊一期（主题里打开也一样排）
   const magazine     = transient ? !!transient.magazine : !!book && isMagazineIssueBook(book);
   const storeSaveProgress = useBookStore(s => s.saveProgress);
+  // 上次读到的位置：书出现时现取一次（不订阅进度，存进度不让阅读页重渲）
+  const hasBook = !!storeBook;
+  const initialCfi = useMemo(
+    () => (hasBook ? getProgress(bookId)?.position ?? undefined : undefined),
+    [bookId, hasBook],
+  );
   const saveProgress = isTransient ? NOOP_SAVE_PROGRESS : storeSaveProgress;
 
   const { reader: readerSettings, loaded: settingsLoaded, load: loadSettings, update: updateSettings } =
@@ -173,7 +180,7 @@ export function useReaderPage({ bookId, active = true, embedded, locate, onLocat
     setFontFamily, setFontSize,
     addHighlight, removeHighlight, getHighlightRect, getBook,
     reflowNow,
-  } = useEpub(source, transient?.startHref ?? startAt ?? book?.progress?.cfiPosition, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, magazine);
+  } = useEpub(source, transient?.startHref ?? startAt ?? initialCfi, handleIframeMouseMove, readerSettings.fontFamily, handleSelected, toggleImmersive, handleBlankClick, closeBubble, bookId, magazine);
 
   // ── Selection bubble actions ──────────────────────────────────────────────
   const { handleActionBarTranslate, handleActionBarSave, handleActionBarCopy, handleSaveTranslation, handleRetryTranslation } =

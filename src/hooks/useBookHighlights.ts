@@ -21,6 +21,7 @@ import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
+import { usePageList } from '@/hooks/data';
 
 export interface NewHighlight {
   text: string;
@@ -40,7 +41,8 @@ function applyLocally(list: Highlight[], id: string, change: HighlightChange): H
 export function useBookHighlights(book: Pick<Book, 'id' | 'title'> | undefined, enabled = true) {
   const { t } = useTranslation('reader');
   const root = useWikiStore(s => s.root);
-  const index = useWikiIndexStore(s => s.index);
+  // 只跟这本书的摘录页：它们任何一页变了（含只改正文）才重读高亮；别的页保存不牵动阅读页
+  const excerpts = usePageList({ type: 'excerpt', bookId: enabled ? book?.id : undefined });
   const saveExcerpt = useSaveExcerpt();
   const [highlights, setHighlights] = useState<Highlight[]>([]);
   const bookId = enabled ? book?.id : undefined;
@@ -53,14 +55,15 @@ export function useBookHighlights(book: Pick<Book, 'id' | 'title'> | undefined, 
       return;
     }
     try {
-      const onDisk = await readBookHighlights(root, index, bookId);
+      const onDisk = await readBookHighlights(root, useWikiIndexStore.getState().index, bookId);
       // 还没写进去的那几条留着（连同写盘前的改动），不然重读一次它们会闪掉
       setHighlights(current => [
         ...onDisk,
         ...current.filter(h => pendingRef.current.has(h.id) && !onDisk.some(d => d.id === h.id)),
       ]);
     } catch { /* 摘录页读不到就当没有高亮，不打断阅读 */ }
-  }, [root, index, bookId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- excerpts 是重读的触发条件，读的是现取的索引
+  }, [root, excerpts, bookId]);
 
   useEffect(() => { void reload(); }, [reload]);
 

@@ -54,6 +54,7 @@ import { useYouTubeStream, YouTubeStreamStatus } from '@/components/ArticleReade
 import { YouTubePoster } from '@/components/transcript/YouTubePoster';
 import { grantChromeLoginConsent, hasChromeLoginConsent } from '@/services/youtubePlayback';
 import type { MediaTruncation } from '@reading/core/transcribe';
+import { useBook } from '@/hooks/data';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 /** 跟随滚动的节流间隔 */
@@ -222,7 +223,7 @@ export function TranscriptReaderPage({
   ref?: Ref<TranscriptReaderHandle>;
 }) {
   const { t } = useTranslation('reader');
-  const book = useBookStore(s => s.books.find(b => b.id === bookId));
+  const book = useBook(bookId);
   const saveProgress = useBookStore(s => s.saveProgress);
   const transcribing = useBookStore(s => s.transcribingIds.has(bookId));
   const transcribeView = useBookStore(s => s.transcribeProgress[bookId]);

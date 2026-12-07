@@ -7,6 +7,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as svc from '@/services/bookService';
 import type { Book, BookProgress } from '@/types/book';
 import { useBookStore } from '../bookStore';
+import { getProgress } from '../entityCache';
 
 vi.mock('@/services/bookService', () => ({ getAllBooks: vi.fn(), saveProgress: vi.fn() }));
 vi.mock('@/services/env', () => ({ isTauri: () => false }));
@@ -68,8 +69,11 @@ describe('bookStore.loadBooks 等进度落库', () => {
     useBookStore.setState({ books: [{ ...book('a'), progress: progress(10) }] });
     const write = deferredWrite();
 
+    const before = useBookStore.getState().books;
     const saving = useBookStore.getState().saveProgress('a', progress(40));
-    expect(useBookStore.getState().books[0].progress?.progressPercent).toBe(40);
+    // 进度只进 progress 实体，不替换 books（存进度不牵动书库订阅方）
+    expect(getProgress('a')?.progressPercent).toBe(40);
+    expect(useBookStore.getState().books).toBe(before);
 
     vi.mocked(svc.getAllBooks).mockResolvedValueOnce([{ ...book('a'), progress: progress(40) }]);
     const loading = useBookStore.getState().loadBooks();
@@ -79,7 +83,7 @@ describe('bookStore.loadBooks 等进度落库', () => {
     write.resolve();
     await Promise.all([saving, loading]);
     expect(svc.getAllBooks).toHaveBeenCalledOnce();
-    expect(useBookStore.getState().books[0].progress?.progressPercent).toBe(40);
+    expect(getProgress('a')?.progressPercent).toBe(40);
   });
 
   it('写库失败：loadBooks 照常读库不卡住，之后不再等待', async () => {

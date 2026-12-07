@@ -13,9 +13,9 @@
 
 import { useMemo, type Ref } from 'react';
 import { buildNameIndex } from '@/services/wiki/pageView';
-import { useWikiIndex } from '@/stores/wikiIndexStore';
 import { WikiEditor, type WikiEditorHandle } from '@/components/wiki/WikiEditor';
 import type { OpenBook, OpenPeek } from '@/components/wiki/peekContext';
+import { useWikiStructure } from '@/hooks/data';
 
 export function OutputEditor({ markdown, onChange, rel, onOpenPage, onOpenBook, onSuggestingChange, editorRef }: {
   /** 挂载时的初始正文（markdown）；之后的变化由外层换 key 重建来接 */
@@ -34,7 +34,7 @@ export function OutputEditor({ markdown, onChange, rel, onOpenPage, onOpenBook, 
   editorRef?: Ref<WikiEditorHandle>;
 }) {
   // 与 wiki 同一份索引：`[[链接]]` 判存在、补全候选都按全库口径来
-  const { index } = useWikiIndex();
+  const index = useWikiStructure();
   const names = useMemo(() => buildNameIndex(index), [index]);
 
   return (

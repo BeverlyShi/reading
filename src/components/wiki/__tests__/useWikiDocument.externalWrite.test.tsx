@@ -17,7 +17,7 @@ const { readFile, writeFile, commitWiki, markUserEdit, review } = vi.hoisted(() 
 vi.mock('@/services/wiki/wikiService', () => ({ readFile, writeFile, commitWiki }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ markUserEdit }));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: () => {} }),
+  useWikiIndex: () => ({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: () => {} }), useWikiIndexStore: (select: (s: never) => unknown) => select(({ index: { byRel: new Map() }, updatePageSoon: () => {}, applyDraft: () => {} }) as never),
 }));
 // 审查另有自己的测试，这里只要它别真去读库；state 可调，验「待审查不锁页」
 vi.mock('@/components/wiki/usePageReview', () => ({

@@ -27,6 +27,8 @@ const state = vi.hoisted(() => {
   };
 });
 
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (selector: (value: unknown) => unknown) => selector({ saveProgress: state.saveProgress, patchBook: state.patchBook, books: state.books }),
   getBookSource: () => ({ type: 'file' }),

@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { DANGER, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicDialogs';
 import { MENU_ITEM } from '@/components/topics/TopicActionsMenu';
+import { useWikiStructure } from '@/hooks/data';
 
 const BAR_BTN = 'inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs whitespace-nowrap outline-hidden hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50';
 
@@ -125,7 +126,7 @@ export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onO
   onClear: () => void;
 }) {
   const { t } = useTranslation('photos');
-  const index = useWikiIndexStore(s => s.index);
+  const index = useWikiStructure();
   const barRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);

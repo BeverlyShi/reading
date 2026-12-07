@@ -23,6 +23,8 @@ import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
+import { publishProgress, publishProgressList } from '@/stores/localChanges';
+import { connectBookBridge } from '@/stores/entityBridge';
 
 /** 转写完成 / 失败提示里的标题：太长截断，提示一行放得下 */
 function truncate(title: string, max = 24): string {
@@ -46,6 +48,20 @@ export function getBookSource(book: Book): ParseSource | null {
   return file ? { type: 'file', file, path: book.filePath } : null;
 }
 
+/** 两本书的元数据相同（进度以外的字段逐个比；数组按内容比） */
+function sameBookMeta(a: Book, b: Book): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const key of keys) {
+    if (key === 'progress') continue;
+    const x = (a as unknown as Record<string, unknown>)[key];
+    const y = (b as unknown as Record<string, unknown>)[key];
+    if (x === y) continue;
+    if (Array.isArray(x) && Array.isArray(y) && JSON.stringify(x) === JSON.stringify(y)) continue;
+    return false;
+  }
+  return true;
+}
+
 // ── Store ──────────────────────────────────────────────────────────────────
 
 interface BookStore {
@@ -54,6 +70,8 @@ interface BookStore {
   /** 至少成功加载过一次书库；之前的 books 是空数组占位，计数类展示要等它为真再报数，免得先闪一个 0 */
   loaded: boolean;
   error: string | null;
+  /** 最近一次整份重读书库（loadBooks）的时间：变更桥据此把这次当整块替换，而不是逐条差分 */
+  booksLoadedAt: number;
   /** BEV-189：正在等待 AI 分类的书（暂存区显示，整卡极光呼吸；不落未归类） */
   classifyingIds: Set<string>;
   /** BEV-189：刚移入分组的书（slot-in 展开淡入动画，约 2s 后清除） */
@@ -119,6 +137,7 @@ export const useBookStore = create<BookStore>((set, get) => ({
   books: [],
   loading: false,
   loaded: false,
+  booksLoadedAt: 0,
   error: null,
   classifyingIds: new Set<string>(),
   arrivedIds: new Set<string>(),
@@ -133,8 +152,16 @@ export const useBookStore = create<BookStore>((set, get) => ({
     // 写失败也不挡读：失败照旧由 saveProgress 抛给它的调用方
     if (pendingProgressWrites.size > 0) await Promise.allSettled([...pendingProgressWrites]);
     try {
-      const books = await svc.getAllBooks();
-      set({ books, loading: false, loaded: true });
+      const fresh = await svc.getAllBooks();
+      // 内容没变的书沿用旧对象：按条目订阅（useBook）的组件不因整份重读而重渲。进度不参与比较（它单独走 progress）
+      const prevById = new Map(get().books.map(b => [b.id, b] as const));
+      const books = fresh.map(b => {
+        const old = prevById.get(b.id);
+        return old && sameBookMeta(old, b) ? old : b;
+      });
+      // 库里的进度是最新的（上面等过没落定的写入）：先灌进 progress 实体，书对象沿用旧的也不丢进度
+      publishProgressList(fresh);
+      set({ books, loading: false, loaded: true, booksLoadedAt: Date.now() });
     } catch (err) {
       set({ loading: false, error: String(err) });
     }
@@ -227,12 +254,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   // 先改内存再落库：阅读器卸载时补写的那一笔，紧接着挂上的另一个阅读器（整屏返回主题标签）
   // 在同一次提交里就要读到，等落库回来再改就晚了
+  // 进度只进 progress 实体（entityCache），不替换 books：存一次进度只牵动订阅这本书进度的组件
   saveProgress: async (bookId, progress) => {
-    set(s => ({
-      books: s.books.map(b =>
-        b.id === bookId ? { ...b, progress } : b
-      ),
-    }));
+    publishProgress(bookId, progress);
     const write = svc.saveProgress(bookId, progress);
     pendingProgressWrites.add(write);
     try {
@@ -257,7 +281,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
   },
 
   patchBook: (id, data) => {
-    set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
+    // 进度改走 progress 实体；其余字段就地换这一本（只这一本换新对象，其余引用不变）
+    const { progress, ...meta } = data;
+    if (progress) publishProgress(id, progress);
+    if (Object.keys(meta).length === 0) return;
+    set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...meta } : b)) }));
   },
 
   addImportedBook: book => {
@@ -461,3 +489,6 @@ export const useBookStore = create<BookStore>((set, get) => ({
 onBookLocationsChanged(() => {
   void useBookStore.getState().syncLocations().catch(err => console.warn('[bookStore] syncLocations', err));
 });
+
+// 过渡期，任务 6/9 推真批次后删除：books 变化本地差分成资料变更批次，喂给 entityCache（窄订阅 hook 的数据源）
+connectBookBridge(useBookStore);

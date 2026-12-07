@@ -29,7 +29,6 @@ import { toast } from 'sonner';
 import { Plus, Search } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndex, useWikiIndexStore } from '@/stores/wikiIndexStore';
-import { useBookStore } from '@/stores/bookStore';
 import { pinTopic, selectPinnedRels, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useTopicsHomeRequestStore } from '@/stores/topicsHomeRequestStore';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
@@ -67,6 +66,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { isFolderTopicRel, pageTitleOfRel as titleOf } from '@/services/wiki/wikiLayout';
 import { folderTopicPageRels, removeFolderTopic, restorePageBackup } from '@/services/topics/deleteTopic';
+import { useBooks, useLibraryReady } from '@/hooks/data';
 
 const ZONE_HEAD = 'mb-3.5 flex min-h-9 items-center gap-2';
 
@@ -80,8 +80,8 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   const refreshTree = useWikiStore(s => s.refreshTree);
   const { index, refresh: refreshIndex } = useWikiIndex();
   const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const books = useBookStore(s => s.books);
-  const booksLoaded = useBookStore(s => s.loaded);
+  const books = useBooks();
+  const booksLoaded = useLibraryReady();
   const pins = useTopicPinsStore(s => s.pins);
   const scrollRef = useRef<HTMLDivElement>(null);
 
