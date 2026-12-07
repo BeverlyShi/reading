@@ -31,6 +31,8 @@ export const SETTINGS = {
   wiki_graph_groups_v1: Json,
   /** 转写后是否让模型清洗（今天在 localStorage 的 transcribe.cleanup，后端要读，迁进来） */
   transcribe_cleanup: Type.Boolean(),
+  /** RSSHub 实例地址（rsshub:// 订阅源拉取时用；定时拉取在服务里跑，今天在 localStorage 的 inbox.rsshubInstance 迁进来） */
+  rsshub_instance: Type.String({ minLength: 1 }),
 } as const satisfies Record<string, TSchema>;
 
 /** 带参数的键：前缀 → 值 schema。参数（bookId、wiki 根路径等）由前缀的说明定义 */
