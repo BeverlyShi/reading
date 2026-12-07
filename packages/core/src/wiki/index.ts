@@ -883,6 +883,7 @@ export {
   isSelfWrite,
   noteSelfWrite,
   SELF_WRITE_TTL_MS,
+  serviceWriteRels,
   startWikiWatch,
   WATCH_DEBOUNCE_MS,
   type WikiWatchHandle,

@@ -44,7 +44,7 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { usePageSelect } from '@/hooks/data';
 import { usePageReview, type PageReview } from './usePageReview';
-import { discardWikiWrites, resumeWikiWrites, useWikiAutoSave, type WikiSaveState } from './useWikiAutoSave';
+import { discardWikiWrites, forceNextWikiWrite, resumeWikiWrites, useWikiAutoSave, type WikiSaveState } from './useWikiAutoSave';
 
 /**
  * 把整份文件切成「页头 + 正文 + 文末空白」三段：编辑器只碰中间那段，
@@ -423,11 +423,12 @@ export function useWikiDocument(rel: string): WikiDocument {
     })();
   }, [root, rel, applyExternalContent]);
 
-  /** 保留我的改动：恢复自动保存，下一次落盘就把磁盘上那一版覆盖掉 */
+  /** 保留我的改动：恢复自动保存，下一次落盘就把磁盘上那一版覆盖掉（明知覆盖，不再比指纹） */
   const keepLocalVersion = useCallback(() => {
     resolvedExternalAt.current = lastExternalWriteRef.current?.at ?? 0;
+    if (root) forceNextWikiWrite(root, rel);
     setExternalChange(null);
-  }, []);
+  }, [root, rel]);
 
   const rebuildEditor = useCallback(() => { setEditorKey(k => k + 1); }, []);
   const setMaterials = useCallback((next: TopicMaterials) => {

@@ -27,6 +27,26 @@ import { applyChangeMessage, type LocalChangeMessage } from '@/stores/entityCach
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
 const SERVICE_DOMAINS = ['settings', 'system'] as const;
 
+/**
+ * 领域还没整个搬进服务、但已经由服务实现的单个操作（任务 14a：wiki 写入命令）。领域整个挪进 SERVICE_DOMAINS 后从这里删
+ */
+const SERVICE_OPS: ReadonlySet<string> = new Set([
+  'pages.write',
+  'pages.create',
+  'pages.markReviewed',
+  'pages.relationMap',
+  'topics.create',
+  'topics.rename',
+  'topics.setStatus',
+  'topics.delete',
+  'files.mkdir',
+  'files.move',
+  'files.rename',
+  'files.delete',
+  'files.addAliases',
+  'files.removeAliases',
+]);
+
 /** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
 const uiDb: SqlExecutor = {
   execute: async (sql, params) => (await getDb()).execute(sql, params),
@@ -46,7 +66,12 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
 let client: ApiClient | null = null;
 
 function isServiceOpName(op: string): boolean {
-  return SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
+  return SERVICE_OPS.has(op) || SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
+}
+
+/** 这个操作现在由知识库服务进程接待（Electron 里有服务连接，且操作已搬进服务）；测试与浏览器预览里为 false */
+export function servedByService(op: string): boolean {
+  return typeof window !== 'undefined' && !!window.wenji?.api && isServiceOpName(op);
 }
 
 function build(): ApiClient {
