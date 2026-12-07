@@ -3,7 +3,7 @@
  * 与传输无关：Electron 的 utilityProcess 入口（packages/desktop/src/service/entry.ts）只负责把端口接进来；
  * 测试里直接起一个、用内存端点连。
  *
- * 任务 6 的范围：system / settings 两个领域走契约；其余领域还在界面的进程内适配器里，
+ * 任务 6 的范围：system / settings 两个领域走契约（任务 9a 起加上 wiki 索引的查询：pages.* / topics.* 的读、files.aliases、system.setWikiRoot）；其余领域还在界面的进程内适配器里，
  * 界面的裸 SQL 与少数纯数据命令经过渡期扩展操作（legacy.ts）由这里接待——主进程不再碰数据库。
  */
 import { randomUUID } from 'node:crypto';
@@ -29,9 +29,12 @@ import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createSettingsHandlers } from '../settings.js';
 import { createLibraryHandlers } from '../library.js';
 import { createSystemHandlers } from '../system.js';
+import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
+import { createWikiHandlers } from './wikiHandlers.js';
+import { WikiIndexService } from './wikiIndex.js';
 
 /** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
 export const SLOW_DB_MS = 200;
@@ -53,6 +56,13 @@ export interface KnowledgeServiceOptions {
   diag?: DiagLog;
   /** 启动时把库的 schema 迁到最新（默认 true）。迁完才接待客户端，界面的 getDb() 再迁就是空跑 */
   migrate?: boolean;
+  /** wiki 页面索引（任务 9a）：watch 关掉文件监听（测试自己喂变化），watchDebounceMs 改防抖 */
+  wikiIndex?: { watch?: boolean; watchDebounceMs?: number };
+  /**
+   * wiki 内容迁移（默认 true）：ready 之后在后台按内容版本号跑一轮，换 wiki 根时再跑。
+   * 不挡启动：没有界面（无头）也照样跑。见 ../migrations/runner.ts
+   */
+  contentMigrations?: boolean;
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -86,6 +96,10 @@ export interface KnowledgeService {
   bus: ChangeBus;
   repo: Repository;
   intents: IntentLog;
+  /** wiki 页面索引：启动时在后台建（不挡 ready），查询先等它 */
+  wiki: WikiIndexService;
+  /** wiki 内容迁移器（测试里 await migrator.idle() 等后台那轮跑完） */
+  migrator: ContentMigrator;
   isReady(): boolean;
   close(): void;
 }
@@ -94,10 +108,21 @@ export interface KnowledgeService {
 type Args = Record<string, any>;
 
 /** 原 Tauri 命令在服务里的实现：名字与参数沿用 electron 主进程时的写法 */
-function legacyCommands(repo: Repository): Record<ServiceCommand, (a: Args) => Promise<unknown>> {
+/** 过渡期界面经裸 SQL / 老命令写了库：告诉依赖这些表的内存状态（wiki 索引）对一下 */
+type DbWriteHook = (sql: string, params?: readonly unknown[]) => void;
+
+/** 这些老命令动了 books / topics（原文位置、主题归属） */
+const BOOK_TOPIC_COMMANDS = new Set<ServiceCommand>(['delete_book_with_degrade', 'delete_topic_with_degrade', 'move_book_to_topic']);
+
+function legacyCommands(repo: Repository, onWrite: DbWriteHook): Record<ServiceCommand, (a: Args) => Promise<unknown>> {
   const x = repo.exclusive;
   return {
-    db_execute_batch: (a) => repo.executeBatch((a.statements ?? []) as BatchStatement[]),
+    db_execute_batch: async (a) => {
+      const statements = (a.statements ?? []) as BatchStatement[];
+      const out = await repo.executeBatch(statements);
+      for (const st of statements) onWrite(st.sql, st.params);
+      return out;
+    },
     db_backup: () => repo.backup(),
     write_chapter_phase1: (a) => x((ex) => writeChapterPhase1(ex, a.chapterChunk, a.paragraphChunks ?? [], a.sentences ?? [])),
     write_chunk_embeddings_batch: (a) => x((ex) => writeChunkEmbeddingsBatch(ex, a.embeddings ?? [])),
@@ -120,8 +145,8 @@ function legacyCommands(repo: Repository): Record<ServiceCommand, (a: Args) => P
   };
 }
 
-function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag?: DiagLog): ExtensionOps {
-  const commands = legacyCommands(repo);
+function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag: DiagLog | undefined, onWrite: DbWriteHook): ExtensionOps {
+  const commands = legacyCommands(repo, onWrite);
   const sqlArgs = (a: unknown) => {
     const { sql, params } = (a ?? {}) as { sql?: unknown; params?: unknown };
     if (typeof sql !== 'string') throw new ApiError('invalid_args', 'sql 必须是字符串');
@@ -164,7 +189,9 @@ function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag?
       callers,
       handler: async (a) => {
         const { sql, params } = sqlArgs(a);
-        return timedSql(sql, () => repo.db.execute(sql, params));
+        const out = await timedSql(sql, () => repo.db.execute(sql, params));
+        onWrite(sql, params);
+        return out;
       },
     },
     'x.cmd': {
@@ -172,7 +199,9 @@ function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag?
       handler: async (a) => {
         const { cmd, args } = (a ?? {}) as { cmd?: unknown; args?: unknown };
         if (typeof cmd !== 'string' || !isServiceCommand(cmd)) throw new ApiError('unknown_op', `服务不接待这个命令：${String(cmd)}`);
-        return commands[cmd]((args ?? {}) as Args);
+        const out = await commands[cmd]((args ?? {}) as Args);
+        if (BOOK_TOPIC_COMMANDS.has(cmd)) onWrite('UPDATE books, topics', []);
+        return out;
       },
     },
     /** 统一诊断日志的写入口：主进程与界面送来的记录。界面连接送来的 src 一律记 renderer，不信自报 */
@@ -212,6 +241,7 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     },
   });
   let ready = false;
+  let wiki: WikiIndexService | null = null;
 
   const handlers: PartialHandlers = {
     ...createSettingsHandlers(repo.db, bus),
@@ -223,7 +253,7 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   const server = new ServiceServer({
     handlers,
     bus,
-    extensions: legacyExtensions(repo, note, opts.diag),
+    extensions: legacyExtensions(repo, note, opts.diag, (sql, params) => wiki?.noteDbWrite(sql, params)),
     isReady: () => ready,
     onCall: (r) => {
       // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
@@ -238,19 +268,45 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
 
   if (opts.migrate !== false) await migrateSchema(repo, note);
   // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
+  registerRewritePage(intents, repo.db);
   const outcomes = await intents.recover();
   for (const o of outcomes) note({ kind: 'intent-recovered', ...o });
+  // wiki 索引：库迁完再起（要读 settings / books / wiki_page_state）。不等它建完就接待客户端：
+  // 设置、裸 SQL 照常；索引类查询自己等 wiki.ready。界面没开（无头启动）也照样建好、照样监听
+  const wikiIndex = new WikiIndexService({
+    db: repo.db,
+    bus,
+    note,
+    ...(opts.wikiIndex?.watch === false ? { watch: false } : {}),
+    ...(opts.wikiIndex?.watchDebounceMs !== undefined ? { watchDebounceMs: opts.wikiIndex.watchDebounceMs } : {}),
+  });
+  wiki = wikiIndex;
+  Object.assign(handlers, createWikiHandlers({ wiki: wikiIndex, db: repo.db, bus }));
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
+
+  const migrator = new ContentMigrator({ db: repo.db, intents, bus, note });
+  let unsubscribeRoot = () => {};
+  if (opts.contentMigrations !== false) {
+    void migrator.schedule();
+    // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
+    unsubscribeRoot = bus.subscribe((m) => {
+      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) void migrator.schedule();
+    });
+  }
 
   return {
     server,
     bus,
     repo,
     intents,
+    wiki: wikiIndex,
+    migrator,
     isReady: () => ready,
     close() {
       ready = false;
+      wikiIndex.close();
+      unsubscribeRoot();
       server.closeAll();
       repo.close();
     },

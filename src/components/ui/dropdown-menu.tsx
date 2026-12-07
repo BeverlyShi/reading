@@ -2,6 +2,7 @@ import * as React from "react"
 import { Menu as MenuPrimitive } from "@base-ui/react/menu"
 import { cn } from "@/lib/utils"
 import { ChevronRightIcon, CheckIcon } from "lucide-react"
+import { YieldDragRegion } from "@/lib/dragRegionYield"
 
 function DropdownMenu({ ...props }: MenuPrimitive.Root.Props) {
   return <MenuPrimitive.Root data-slot="dropdown-menu" {...props} />
@@ -31,6 +32,7 @@ function DropdownMenuContent({
   Pick<MenuPrimitive.Portal.Props, "container">) {
   return (
     <MenuPrimitive.Portal container={container}>
+      <YieldDragRegion />
       <MenuPrimitive.Positioner
         className="isolate z-50 outline-none"
         align={align}

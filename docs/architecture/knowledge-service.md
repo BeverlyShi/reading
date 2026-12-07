@@ -50,7 +50,8 @@
 | 通道 | 说明 |
 |---|---|
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
-| `system.info`、`system.backup` | 正式实现。`system.setWikiRoot`、`jobs.*` 等索引与长任务搬进服务后再做 |
+| `system.info`、`system.backup` | 正式实现。`jobs.*` 等长任务搬进服务后再做 |
+| `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节）。`pages.relationMap` 与写入类（`pages.create / write`、`topics.create / rename …`）随任务 14 |
 | `books.list / get / findBySourceUrl / cover / toc / patch`、`progress.get / list / save` | 正式实现（`core/service/library.ts`，任务 16b），写入发 `book` / `progress` 批次。`progress.save` 按资料合并排队中的写入、值没变不写；`BookMeta.version` 是服务实例内计数（表里没有版本列）；`firstOpenedAt` 只记第一次。`books.delete / moveToTopic` 要连 wiki 文件一起动，归任务 14；正文、逐页、转写等读取归任务 15。删书时全文检索行与订阅条目的「已收录」指向在 `delete_book_with_degrade` 的同一事务里清 |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
@@ -84,3 +85,60 @@
 
 服务里的调用记录（操作名、发起方、耗时、错误码，不记参数内容）：失败与超过 500ms 的慢调用写诊断日志；
 意图日志的恢复结局也写进去。
+
+## 8. wiki 页面索引（任务 9a）
+
+服务自己扫描 wiki 根、解析页面、监听文件变化，在内存里维护索引，按页增量更新，并按实体推变更批次。
+代码：`core/service/node/wikiIndex.ts`（`WikiIndexService`）、`wikiHandlers.ts`（契约处理函数）；
+解析与装配是 `@reading/core/wikiIndex`（从界面 `src/services/wiki/` 搬来的纯函数，界面原位置只留再导出）。
+
+- **无头也建好**：`startKnowledgeService` 迁完库就起索引（不挡 `ready`），界面没开也照样建、照样监听。
+  索引类查询自己等冷启动建完（`wiki.ready`）。
+- **数据来源**：wiki 根是 settings 的 `wiki_root`（改了就换根重建，发 `resync`）；页面来自盘（`wikiListTree` /
+  `wikiReadFile`，原生主题 JSON 映射成 `主题.md`）；原文位置是 `books.rel_path`；指纹（sha256，与
+  `wiki_page_state.last_seen_hash` 同一算法，主题按原生 JSON 算）、编辑者、审查快照来自 `wiki_page_state`。
+- **一条队列**：冷启动、监听的一批、换根、库写入引起的重查都排队执行，变更批次与内存索引始终一致，
+  `pages.snapshot` 的 `seq` 正好对应它给的页面。
+- **增量**：监听报上来一批 rel。全是 `.md` 且没有主题文件增删 → 只重读这几页，整批装配一次
+  （`applyWikiIndexUpdates`）；有文件夹挪动 / 删除、主题新建 / 删除 → 列一次树按 mtime 对账，只读变了的。
+  之后把新旧两份元数据逐页比，变了的发 `page upsert / remove`、反链集合变了的发 `backlinks upsert`（完整列表）、
+  主题变了的发 `topic upsert / remove`，一批 `origin = watcher`。
+- **过渡期的库写入**：界面还经裸 SQL / 老命令写 `books`、`topics`、`wiki_page_state`。服务在 `x.sql.execute`、
+  `db_execute_batch` 与动书 / 主题的老命令之后通知索引（合批 50ms）：原文位置、主题 id 重查，状态行按语句参数里的
+  页 rel 重读那几页。任务 16 去掉裸 SQL 后这条旁路一起删。
+- **和界面的口径差异**：原生主题文档的正文，界面用编辑器的 `docToMarkdown`（逐字节保真），服务用 core 的轻量转写
+  （`nativeDoc.ts`），只保证链接与摘要算出来一样（`wikiIndexCoreParity.test.ts` 对拍）。审查状态服务按「正文与快照
+  在去掉块 id、行尾空白、多余空行后是否相同」判，界面的 reviewEngine 再细一层（按块 diff），审查引擎随任务 14 搬进
+  core 后合成一份。
+- **还在两处跑**：任务 9b 之前界面仍自己 `buildWikiIndex`、主进程仍为界面开一个文件监听（`desktop/src/wikiWatcher.ts`）；
+  9b 让界面改为 `pages.snapshot` + 订阅批次，再删掉这两处。
+- **性能**（`pnpm perf --only serviceIndexCold,serviceIndexChange`，固定测试库 117 页含 200 节大页面，云端 4 核）：
+  无头冷启动到索引建好中位约 50ms；外部改一页到批次到达 p95 约 308ms，其中 300ms 是监听防抖，服务自己处理约 2–6ms
+  （200 节大页面也一样）。
+
+## 9. wiki 内容迁移（`core/service/migrations/`）
+
+wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLite 的 schema 版本分开（架构评审任务 10）。
+
+- **版本号**：每个 wiki 根一行设置 `wiki_content_version:<root>`，只有服务读写（不在契约的设置登记表里，客户端碰不到）。
+- **什么时候跑**：服务 ready 之后在后台跑一轮（不挡启动；没有任何界面连上也照跑，助手与本地 MCP 读到的就是迁过的数据），
+  界面经 `settings.set` 换 `wiki_root` 时再跑一轮。版本已是最新只读这一行设置，不列树、不读页面。
+- **怎么跑**：`CONTENT_MIGRATIONS` 按版本排好，跑当前版本之后的每一个。全部页面迁成功才把版本推到这一版；有页失败
+  （写诊断日志 `content-migration-failed`）或前提不满足（`ready()` 为假）就停在它之前，后面的照跑（迁移都幂等），
+  下次启动从停下的那一版接着。每个迁移有改动时提交一次 git；整轮有改动推 `resync(wiki)`；结局写 `content-migrated`。
+- **改页面**：`ctx.rewrite(rel, transform)` 经意图日志 `content-migration.rewrite-page` 两步生效：先把
+  `wiki_page_state` 的指纹推到改写后（审查快照用同一 transform 改写），再写文件。文件监听在主进程，服务写盘对它是外部改动，
+  界面对账时指纹已经一致，就不会记成 AI 编辑、也不出待审查。写盘前再读一次，内容已被别人改过就不写、回滚指纹，记为失败。
+- **页面认定**：迁移自己扫一遍（`scan.ts`，与界面索引同口径），任务 9 把索引搬进服务后改用正式索引。
+
+| 版本 | 迁移 | 说明 |
+|---|---|---|
+| 1 | `page-relations` | 页头去掉老 `relations`：总结的 parent 换成 `topic`，其余关系搬进正文末尾「相关：」一行（英文界面 `Related:`） |
+| 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
+
+还在界面里的：内容总结迁移（`sources/` → 总结）与学习计划迁移（`.data/plan.json` → 计划文件夹）要挪文件、改反链、
+状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上。界面那 4 个 hook 与 `src/services/api/legacySettingsRows.ts`
+（一次性标记）在任务 7 合入后删除。
+
+新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
+测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。

@@ -9,13 +9,7 @@ import type { FeedItem } from '@/services/feed/types';
 
 const PREFIX = 'feed:';
 
-/** `feed:<id>` → id；不是订阅条目目标返回 null */
-export function feedItemIdFromTarget(target: string): string | null {
-  const text = target.trim();
-  if (!text.startsWith(PREFIX)) return null;
-  const id = text.slice(PREFIX.length).trim();
-  return id && !/[\s[\]|#?]/.test(id) ? id : null;
-}
+export { feedItemIdFromTarget } from '@reading/core/wikiIndex/refs';
 
 export function feedCitationRaw(itemId: string): string {
   return `[[${PREFIX}${itemId}]]`;

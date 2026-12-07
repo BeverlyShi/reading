@@ -34,6 +34,9 @@ function currentGitBranch(): string {
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react(), tailwindcss(), reactModulePlugin()],
+  // 后台线程都按 ES 模块起（new Worker(..., { type: 'module' })）；markdown 解析线程的依赖里有动态 import，
+  // 默认的 iife 格式不支持拆块
+  worker: { format: 'es' as const },
   // 预构建缓存放在当前检出自己的目录里，不用默认的 node_modules/.vite：worktree / 预览目录的
   // node_modules 是整体软链回主仓库的，默认位置等于全仓共用一份 deps。别处起停一次 vite 就会
   // 重建或清掉它，正在跑的预览之后的懒加载全部 504（2026-10-15 交互模块「显示」报

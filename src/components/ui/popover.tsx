@@ -1,5 +1,6 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover"
 import { cn } from "@/lib/utils"
+import { YieldDragRegion } from "@/lib/dragRegionYield"
 
 function Popover({ ...props }: PopoverPrimitive.Root.Props) {
   return <PopoverPrimitive.Root {...props} />
@@ -23,6 +24,7 @@ function PopoverContent({
   }) {
   return (
     <PopoverPrimitive.Portal>
+      <YieldDragRegion />
       <PopoverPrimitive.Positioner
         className={cn("isolate z-50 outline-none", positionerClassName)}
         side={side}

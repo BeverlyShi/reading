@@ -183,10 +183,14 @@ function dropLine(): HTMLElement {
   return line;
 }
 
-/** 拖图片期间在编辑器根上挂个标记，CSS 据此藏掉 Dropcursor 那根插在字里的竖线（它直接监听 DOM，拦不住） */
+/**
+ * 拖图片期间在根元素上挂个标记，CSS 据此藏掉 Dropcursor 那根插在字里的竖线（它直接监听 DOM，拦不住）。
+ * 标记打在根元素上、不打在编辑器上再用 `body:has(...)` 去找：根上的 :has() 会让页面每插一个节点都整页重算样式
+ */
 function markDragging(view: EditorView, on: boolean) {
-  if (on) view.dom.setAttribute('data-image-dragging', '');
-  else view.dom.removeAttribute('data-image-dragging');
+  const root = view.dom.ownerDocument.documentElement;
+  if (on) root.setAttribute('data-image-dragging', '');
+  else root.removeAttribute('data-image-dragging');
 }
 
 function clearDrop(view: EditorView) {
