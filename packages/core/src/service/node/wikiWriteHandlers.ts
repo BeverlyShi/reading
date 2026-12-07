@@ -83,7 +83,18 @@ function ruleError(e: WriteRuleError): ApiError {
   return new ApiError(code, e.message);
 }
 
-export function createWikiWriteHandlers(deps: WikiWriteDeps): { handlers: PartialHandlers; flush(): Promise<void>; close(): void } {
+export interface WikiWrites {
+  handlers: PartialHandlers;
+  /**
+   * 服务自己发起的一条规划型写入（内容迁移用）：和写入命令排同一条队，批次记在 service 名下。
+   * root 与服务当前的根对不上（换根还没换完）就抛错，不往别的根上写
+   */
+  runPlan<T>(root: string, message: string | null, plan: (p: Planner) => Promise<T>): Promise<T>;
+  flush(): Promise<void>;
+  close(): void;
+}
+
+export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
   const { wiki, repo, intents } = deps;
   const db = repo.db;
   const settings = settingsRepo(db);
@@ -301,8 +312,15 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): { handlers: Partia
       command(ctx, 'wiki: 删除替身', p => planRemoveAliases(p, rels)),
   };
 
+  const serviceCtx: HandlerContext = { origin: 'service', requestId: null };
+
   return {
     handlers,
+    runPlan: (root, gitMessage, plan) =>
+      command(serviceCtx, gitMessage, async p => {
+        if (p.root !== root) throw new Error(`wiki 根已经换了（${p.root}），不往 ${root} 上写`);
+        return plan(p);
+      }),
     /** 欠着的停笔提交现在就提交（关服务前） */
     async flush() {
       const pending = [...commitTimers];

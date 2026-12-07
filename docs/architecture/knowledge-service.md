@@ -129,7 +129,12 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
   界面经 `settings.set` 换 `wiki_root` 时再跑一轮。版本已是最新只读这一行设置，不列树、不读页面。
 - **怎么跑**：`CONTENT_MIGRATIONS` 按版本排好，跑当前版本之后的每一个。全部页面迁成功才把版本推到这一版；有页失败
   （写诊断日志 `content-migration-failed`）或前提不满足（`ready()` 为假）就停在它之前，后面的照跑（迁移都幂等），
-  下次启动从停下的那一版接着。每个迁移有改动时提交一次 git；整轮有改动推 `resync(wiki)`；结局写 `content-migrated`。
+  下次启动从停下的那一版接着。每个迁移有改动时提交一次 git；改过的路径进服务索引、发 service 名下的变更批次；结局写 `content-migrated`。
+- **挪文件的迁移**：`ctx.plan(message, p => …)` 拿第 11 节的规划器（`Planner`）规划一条写入事务，经 `wikiWriteHandlers.runPlan`
+  和写入命令排同一条队执行（意图日志 `wiki.txn`，要么全成要么全回滚），动到的路径进索引、批次记在 service 名下，挪动合成 move。
+  每篇 / 每个主题一条事务，一个失败不拦别的（`ctx.fail` 记失败，版本不前进）。
+- **迁完还盯着**（`ContentMigration.watch`）：外部 AI 照老规矩又写出老结构（文件监听报上来、或写入命令写的路径匹配 `watch.matches`），
+  或有挪动（任意批次里带 move，`watch.onMoves`），合批 500ms 后只重跑这一个迁移，版本号不动；重跑里失败的项本次会话不再试，下次启动再迁。
 - **改页面**：`ctx.rewrite(rel, transform)` 经意图日志 `content-migration.rewrite-page` 两步生效：先把
   `wiki_page_state` 的指纹推到改写后（审查快照用同一 transform 改写），再写文件。文件监听在主进程，服务写盘对它是外部改动，
   界面对账时指纹已经一致，就不会记成 AI 编辑、也不出待审查。写盘前再读一次，内容已被别人改过就不写、回滚指纹，记为失败。
@@ -139,13 +144,15 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 |---|---|---|
 | 1 | `page-relations` | 页头去掉老 `relations`：总结的 parent 换成 `topic`，其余关系搬进正文末尾「相关：」一行（英文界面 `Related:`） |
 | 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
+| 3 | `legacy-source-pages` | `sources/X.md`（内容总结）迁成总结：新布局落进书所在的主题文件夹（不在主题里进 `待整理/`），老布局落 `输出/` 并写页头 topic；去 `book_id`、正文开头补书链接；反链、待办、主题介绍跟着改，状态行改键。盯着 `sources/*.md` |
+| 4 | `learning-plan-folders` | 老结构学习计划（`<主题>/.data/plan.json`）装进计划文件夹：指南与单元挪进去，写 `plan-<id>` / `progress-<id>` 与登记表 `plans`，老数据改名 `.bak`；每次跑顺带把改了名的计划文件夹对回登记表。盯着 `.data/plan(s).json` 与挪动 |
 
-还在界面里的：内容总结迁移（`sources/` → 总结，`hooks/useSourcePageMigration.ts`）与学习计划迁移（`.data/plan.json` → 计划文件夹，
-`hooks/useLearningPlanMigration.ts`）要挪文件、改反链、状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上再删。
+界面跟随这些批次（标签、最近、固定主题按 move 换键）随任务 14b 一起做；在那之前，迁移动过的盘经主进程监听当外部改动报给界面，
+界面照旧刷新树与索引。老数据改名 `.bak` 时，正开着那个计划模块的界面可能把它当外部删除出一张批注卡（启动时迁移先于打开页面，实际很少遇到）。
 一次性标记（`src/services/api/legacySettingsRows.ts`）还有布局整理、原文补存、主题介绍升级等界面里的修复在用，随它们搬进服务再收。
 
 新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
-测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。
+测试照 `__tests__/contentMigrations.test.ts`（只改内容）或 `structuralMigrations.test.ts`（挪文件）用老库样本起服务验证。
 
 ## 10. 转写（任务 15，`core/service/node/transcribe/`）
 

@@ -359,14 +359,31 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
 
-  const migrator = new ContentMigrator({ db: repo.db, intents, bus, note });
+  const migrator = new ContentMigrator({
+    db: repo.db,
+    intents,
+    bus,
+    note,
+    plan: (root, message, fn) => wikiWrites.runPlan(root, message, fn),
+    // 只改内容的迁移改过的页：进服务索引、发批次（服务自己写的盘监听不报）
+    afterWrite: async (root, rels) => {
+      if (wikiIndex.currentRoot === root) await wikiIndex.applyWrite(rels, { origin: 'service', requestId: null });
+      else bus.resync('wiki', 'content-migration');
+    },
+  });
   let unsubscribeRoot = () => {};
+  let unsubscribePaths = () => {};
   if (opts.contentMigrations !== false) {
     void migrator.schedule();
-    // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
     unsubscribeRoot = bus.subscribe((m) => {
-      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) void migrator.schedule();
+      if (m.type !== 'changes') return;
+      // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
+      if (m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) void migrator.schedule();
+      // 挪动 / 改名（写入命令或监听认出的）：计划文件夹对回登记表
+      else if (m.changes.some((c) => c.op === 'move')) migrator.noteMoves();
     });
+    // 外部又按老结构写了（sources/ 下的内容总结、.data/plan.json）：重跑对应的迁移
+    unsubscribePaths = wikiIndex.onWatchedPaths((rels) => migrator.notePaths(rels));
   }
 
   return {
@@ -386,6 +403,8 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
       transcribe.close();
       wikiIndex.close();
       unsubscribeRoot();
+      unsubscribePaths();
+      migrator.close();
       server.closeAll();
       repo.close();
     },

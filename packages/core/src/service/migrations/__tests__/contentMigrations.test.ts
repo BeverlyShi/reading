@@ -166,13 +166,16 @@ describe('新布局老库', () => {
     expect(await Promise.all(Object.keys(V2_FILES).map((rel) => read(rel).catch(() => null)))).toEqual(snapshot);
   });
 
-  it('有改动推 resync(wiki)，并提交一次 git', async () => {
+  it('改过的页进服务索引、发 service 名下的批次（不推 resync），并提交一次 git', async () => {
     const svc = await start({ contentMigrations: false });
     const seen: ChangeMessage[] = [];
     svc.bus.subscribe((m) => seen.push(m));
     const result = await svc.migrator.runFor(root);
     expect(result.changed.length).toBeGreaterThan(0);
-    expect(seen.filter((m) => m.type === 'resync').map((m) => (m.type === 'resync' ? m.scope : null))).toEqual(['wiki']);
+    expect(seen.some((m) => m.type === 'resync')).toBe(false);
+    const keys = seen.flatMap((m) => (m.type === 'changes' && m.origin === 'service' ? m.changes.map((c) => c.key) : []));
+    expect(keys).toContain('机器学习/反向传播.md');
+    expect((await svc.wiki.read('机器学习/反向传播.md'))?.content).toBe(await read('机器学习/反向传播.md'));
     await expect(fs.stat(path.join(root, '.git'))).resolves.toBeTruthy();
   });
 });

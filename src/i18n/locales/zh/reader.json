@@ -99,10 +99,6 @@
     "copy": "复制",
     "ask": "AI 伴读"
   },
-  "migration": {
-    "done": "已把内容总结转成总结，挂在原文所在的主题下",
-    "failed": "有内容总结没能转成总结，原文件已保留，下次打开会再试"
-  },
   "copy": {
     "copiedWithSource": "已复制，粘贴时自动带出处",
     "copiedWithoutSource": "已复制（未带出处）",
