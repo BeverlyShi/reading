@@ -1,7 +1,7 @@
 /**
  * useWikiDocument — 编辑器撞写防护（MCP 工具面 V2 · 批 4）
  *
- * Claude 走 edit_page 改了正开着的那一页（mcpBridgeService 写完调 noteExternalWrite）时的两条路：
+ * Claude 走 edit_page 改了正开着的那一页（服务写完，界面跟随写入时调 noteExternalWrite）时的两条路：
  *  ① 手上没有未保存的改动 → 就地重读磁盘，编辑器内容跟着换；
  *  ② 手上有未保存的改动 → 不覆盖任何一边：挂出 externalChange 让版面出提示条、暂停自动保存，
  *     等用户选「载入磁盘版本」（丢弃自己的改动）或「保留我的改动」（下一次落盘覆盖磁盘）。
@@ -50,7 +50,7 @@ async function openPage() {
   return hook;
 }
 
-/** 磁盘被外部改了：内容换成新的，再通知正开着的编辑器（同 mcpBridgeService 写完那一步） */
+/** 磁盘被外部改了：内容换成新的，再通知正开着的编辑器（同界面跟随服务写入那一步） */
 async function noteExternalWrite(text: string) {
   readFile.mockResolvedValue(text);
   await act(async () => {

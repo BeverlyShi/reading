@@ -1,9 +1,8 @@
 /**
- * 内置助手的主题工具交给知识库服务执行（任务 14b）。
+ * 内置助手的工具交给知识库服务执行（任务 14b 起主题四件，架构 v2 任务 B5 起全部工具）。
  *
- * 桌面 app 里助手子进程有自己的服务端口（origin = agent，见 host.connectModelService）：browse_topics / manage_topics /
- * manage_files / edit_page（runsInService）经它的 tools.call 在服务里跑，写入记成 AI 改的；其余工具照旧经本地端口交给 app。
- * 命令行、评测台没有服务端口，一律走原来那条路。
+ * 桌面 app 里助手子进程有自己的服务端口（origin = agent，见 host.connectModelService）：工具（runsInService）经它的
+ * tools.call 在服务里跑，写入记成 AI 改的。命令行、评测台没有服务端口，一律经本地端口交给 app。
  */
 import type { ApiClient } from '@reading/core/api';
 import { callServiceTool, runsInService, type McpToolDeps } from '@reading/core/tools';

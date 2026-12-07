@@ -4,7 +4,7 @@
  * 覆盖：
  *   - feeds.* / digests.* 的 handler：写入落仓储 / 速递文件，并在同一批里发对应实体的变更
  *     （origin 与 requestId 回填）；查询不发变更；byFetchedAt 走速递窗口那句；refreshDue 限时跑调度器的一轮。
- *   - 助手经 feedDeps（工具依赖）关注 / 取关 / 标记已看 / 删分类后，订阅页的 inboxStore 跟着变更即时重读；
+ *   - 经 feeds.* 命令（工具在服务里执行时调的同一组）关注 / 取关 / 标记已看 / 删分类后，订阅页的 inboxStore 跟着变更即时重读；
  *     取关的源从订阅源筛选里拿掉，正看着被删的分类就退回「全部」。
  *   - 速递写入发 digest 变更，取代 reading:digest-written 窗口事件。
  * 仓储（createFeedRepo）、界面的 feedRepo 壳、wikiService、followFeed 全部桩掉，不碰库与网络。
@@ -76,7 +76,6 @@ import { ChangeBus, createInProcessApi } from '@reading/core/api';
 import { createFeedService } from '@reading/core/service/feeds';
 import { inProcessDigestStore } from '@/services/api/inProcessFeeds';
 import { getApi } from '@/services/api';
-import { feedMcpToolDeps } from '@/services/mcpBridge/feedDeps';
 import { useInboxStore } from '@/stores/inboxStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { defaultFilters } from '@/services/feed/feedTable';
@@ -198,7 +197,7 @@ describe('feeds.* / digests.* handler', () => {
 });
 
 // 订阅页只在 init 时订阅一次界面的 ApiClient 单例，所以这一组共用同一个单例（不重置）
-describe('助手经工具依赖写入 → 订阅页即时更新', () => {
+describe('经 feeds.* / digests.* 命令写入（工具在服务里也调这一组）→ 订阅页即时更新', () => {
   beforeEach(async () => {
     useInboxStore.setState({
       feeds: [], folders: [], items: [], scope: { kind: 'all' }, filters: defaultFilters(), unseenTodayCount: 0,
@@ -209,7 +208,7 @@ describe('助手经工具依赖写入 → 订阅页即时更新', () => {
 
   it('标记已看：条目状态与红点跟着变', async () => {
     expect(useInboxStore.getState().unseenTodayCount).toBe(3);
-    await feedMcpToolDeps.setFeedItemsStatus(['a1', 'a2'], 'seen');
+    await getApi().call('feeds.setItemsStatus', { itemIds: ['a1', 'a2'], status: 'seen' });
     await settle();
     expect(useInboxStore.getState().items.filter(i => i.status === 'unseen').map(i => i.id)).toEqual(['b1']);
     expect(useInboxStore.getState().unseenTodayCount).toBe(1);
@@ -217,7 +216,7 @@ describe('助手经工具依赖写入 → 订阅页即时更新', () => {
 
   it('取关：源与条目从订阅页消失，也从订阅源筛选里拿掉', async () => {
     useInboxStore.setState({ filters: { ...defaultFilters(), feedIds: ['a', 'b'] } });
-    await feedMcpToolDeps.unfollowFeed!('a');
+    await getApi().call('feeds.unfollow', { feedId: 'a' });
     await settle();
     const state = useInboxStore.getState();
     expect(state.feeds.map(f => f.id)).toEqual(['b']);
@@ -232,7 +231,7 @@ describe('助手经工具依赖写入 → 订阅页即时更新', () => {
       db.items = [...db.items, item('n1', 'n')];
       return added;
     });
-    await feedMcpToolDeps.followFeed!('n.example.com');
+    await getApi().call('feeds.follow', { url: 'n.example.com' });
     await settle();
     expect(useInboxStore.getState().feeds.map(f => f.id)).toContain('n');
     expect(useInboxStore.getState().items.map(i => i.id)).toContain('n1');
@@ -240,7 +239,7 @@ describe('助手经工具依赖写入 → 订阅页即时更新', () => {
 
   it('删分类：正看着它就退回「全部」，里面的源退回未分类', async () => {
     useInboxStore.getState().setScope({ kind: 'folder', folderId: 'd1' });
-    await feedMcpToolDeps.deleteFeedFolder!('d1');
+    await getApi().call('feeds.deleteFolder', { folderId: 'd1' });
     await settle();
     const state = useInboxStore.getState();
     expect(state.scope).toEqual({ kind: 'all' });
@@ -251,7 +250,7 @@ describe('助手经工具依赖写入 → 订阅页即时更新', () => {
   it('速递写入：发 digest 变更，开着的 wiki 编辑器收到外部写入（followDigestWrites）', async () => {
     const seen: ChangeMessage[] = [];
     getApi().onChange(m => seen.push(m));
-    await feedMcpToolDeps.writeDigest('2026-12-05', '---\nkind: digest\n---\n');
+    await getApi().call('digests.write', { date: '2026-12-05', text: '---\nkind: digest\n---\n' });
     await settle();
     expect(seen.some(m => m.type === 'changes' && m.changes.some(c => c.entity === 'digest' && c.key === '2026-12-05'))).toBe(true);
     expect(useWikiStore.getState().lastExternalWrite?.rel).toBe('digests/2026-12-05.md');

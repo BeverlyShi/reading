@@ -1,5 +1,6 @@
 /**
- * MCP 工具调用 · app 侧执行端（工具面 V2 · 批 5）
+ * MCP 工具调用 · 按工具名分发到语义层（原 app 侧执行端 mcpBridgeService 的测试；架构 v2 任务 B5 起工具一律在
+ * 知识库服务里执行，分发是 core 的 runMcpTool，依赖照旧桩掉）
  *
  * 覆盖：
  *   - 订阅两件已接上（批 1）：check_feeds 三档与 manage_feeds 四动作都从这条分发路径走得通，
@@ -16,25 +17,13 @@
  *     工具」，文案里列出现在的六件
  *   - 信息速递（2026-10-10，工具面 V3 起入口是 edit_page 的 create、kind=速递）：经 app 的 writeDigest 落盘、
  *     check_feeds 的 read(digest) 不改状态
- *   - 错误回传：工具抛错、未知工具都回 ok:false + 说明，不把异常抛给监听器
- *   - payload 不合法（缺 id / tool）时不回执、不炸
+ *   - tools/list：桌面主进程直接取 core 的 toolDefs，与 packages/mcp 的 listTools 同一口径
  *
  */
 
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 
-vi.mock('@/platform', async importOriginal => ({
-  ...(await importOriginal<typeof import('@/platform')>()),
-  invoke: vi.fn().mockResolvedValue(undefined),
-  listen: vi.fn().mockResolvedValue(() => {}),
-}));
-
-import {
-  executeMcpTool,
-  handleMcpToolCall,
-  type McpToolDeps,
-  type McpToolReply,
-} from '../src/services/mcpBridgeService';
+import { runMcpTool as executeMcpTool, toolDefs, type McpToolDeps } from '@reading/core/tools';
 import { listTools } from '../packages/mcp/src/listTools';
 import type { Book } from '../src/types/book';
 import type { McpSearchResult } from '@reading/core/tools';
@@ -121,8 +110,6 @@ function feedItem(patch: Partial<FeedItem> = {}): FeedItem {
 
 
 
-let reported: McpToolReply[] = [];
-
 function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
   return {
     uiLanguage: vi.fn().mockResolvedValue('zh'),
@@ -163,12 +150,10 @@ function deps(patch: Partial<McpToolDeps> = {}): McpToolDeps {
     listFeedDirectory: vi.fn().mockResolvedValue([
       { category: 'AI', title: 'SemiAnalysis', url: 'https://semianalysis.com/feed', desc: '半导体分析' },
     ]),
-    reportResult: vi.fn(async (reply: McpToolReply) => { reported.push(reply); }),
     ...patch,
   };
 }
 
-beforeEach(() => { reported = []; });
 
 /** wiki 页面那两件 app 独有的依赖：app 侧从 wikiIndexStore 取索引、readFile 读单页 */
 const wikiDeps = {
@@ -656,49 +641,13 @@ describe('信息速递走 executeMcpTool', () => {
   });
 });
 
-describe('handleMcpToolCall · 回执', () => {
-  it('工具跑通 → ok:true + 结果', async () => {
-    await handleMcpToolCall({ id: 3, tool: 'check_feeds', args: { action: 'list' } }, deps());
-    expect(reported[0]).toMatchObject({ id: 3, ok: true });
-    expect(reported[0].result).toMatchObject({ total_feeds: 1 });
-  });
-
-  it('工具抛错 → ok:false + 错误信息，不往外抛', async () => {
-    await handleMcpToolCall({ id: 4, tool: 'manage_topics', args: {} }, deps());
-    expect(reported[0]).toMatchObject({ id: 4, ok: false });
-    expect(reported[0].error).toContain('action');
-  });
-
-  it('未知工具 → ok:false，并列出可用工具', async () => {
-    await handleMcpToolCall({ id: 5, tool: 'delete_everything', args: {} }, deps());
-    expect(reported[0].ok).toBe(false);
-    expect(reported[0].error).toContain('browse_topics');
-  });
-
-  it('payload 缺 id / tool → 忽略，不回执', async () => {
-    const d = deps();
-    await handleMcpToolCall({ tool: 'browse_topics' }, d);
-    await handleMcpToolCall({ id: 1 }, d);
-    await handleMcpToolCall(null, d);
-    expect(reported).toHaveLength(0);
-  });
-});
-
-describe('handleMcpToolCall · tools/list（云端中转）', () => {
+describe('tools/list（本地端口与云端中转）', () => {
   it('按界面语言回工具清单，与 packages/mcp 的 listTools 一致', async () => {
     for (const lang of ['zh', 'en'] as const) {
-      reported = [];
       const d = deps({ uiLanguage: vi.fn().mockResolvedValue(lang) });
-      await handleMcpToolCall({ id: 9, method: 'tools/list', tool: '', args: {} }, d);
-      expect(reported[0]).toMatchObject({ id: 9, ok: true });
-      expect(reported[0].result).toEqual(await listTools(d));
-      expect((reported[0].result as { tools: { name: string }[] }).tools.map(tool => tool.name)).toEqual(ALL_TOOLS);
+      const tools = { tools: toolDefs(lang) };
+      expect(tools).toEqual(await listTools(d));
+      expect(tools.tools.map(tool => tool.name)).toEqual(ALL_TOOLS);
     }
-  });
-
-  it('不带 method 的老形状照旧按 tools/call 走', async () => {
-    await handleMcpToolCall({ id: 10, tool: 'check_feeds', args: { action: 'list' } }, deps());
-    expect(reported[0]).toMatchObject({ id: 10, ok: true });
-    expect(reported[0].result).toMatchObject({ total_feeds: 1 });
   });
 });

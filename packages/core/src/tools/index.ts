@@ -1,7 +1,7 @@
 /**
  * tools —— MCP 工具的唯一定义处：schema + 描述 + 纯函数实现，**不带 MCP/DSH 痕迹**。
  *
- * 桌面 app（src/services/mcpBridgeService.ts）与无头 MCP（packages/mcp）各自只提供取数
+ * 桌面 app 的知识库服务（core/service/node/toolHandlers.ts）与无头 MCP（packages/mcp）各自只提供取数
  * 依赖（McpToolDeps）与几行胶水，工具语义只在这里写一遍。
  */
 export * from './types.js';
@@ -11,6 +11,7 @@ export * from './defs.js';
 export * from './args.js';
 export * from './pending.js';
 export * from './serviceRoute.js';
+export { runMcpTool } from './run.js';
 export * from './fuzzy.js';
 export { pickNamed, firstSentence, localMinute, type CandidateFacts, type PickSpec } from './pickNamed.js';
 export * from './format.js';

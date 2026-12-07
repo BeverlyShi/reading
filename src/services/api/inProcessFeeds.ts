@@ -10,7 +10,15 @@ import { createFeedService, type DigestStore } from '@reading/core/service/feeds
 import { DIGEST_DIR, digestRel, isDigestDate, parseDigestFile, type McpDigestEntry } from '@reading/core/tools';
 import '@/services/feed/coreFeeds';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
-import { wikiRoot } from '@/services/mcpBridge/shared';
+import { McpToolError } from '@reading/core/tools';
+
+/** wiki 根：速递落在它下面，没设根就读写不了 */
+async function wikiRoot(): Promise<string> {
+  const root = (await import('@/stores/wikiStore')).useWikiStore.getState().root;
+  // i18n-exception: 返回给 Claude 的 MCP 结果
+  if (!root) throw new McpToolError('还没有设置知识库目录，请用户先在 app 里选一个 wiki 根目录。');
+  return root;
+}
 
 export function createInProcessFeedHandlers(db: SqlExecutor, batch: FeedRepoDeps['batch'], bus: ChangeBus): PartialHandlers {
   return createFeedService({

@@ -438,7 +438,7 @@ export interface McpFollowResult {
 }
 
 /**
- * 只读工具的执行依赖。app 内的生产接线见 mcpBridgeService.productionMcpToolDeps，
+ * 只读工具的执行依赖。app 内的生产接线见 core/service/node/toolHandlers.ts，
  * 无头侧见 core/node/deps.ts 的 createNodeToolDeps，单测一律自己传桩。
  *
  * findChunk / listChapterChunks / listIndexStatus / searchBooks 只服务已下架的
