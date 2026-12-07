@@ -11,7 +11,10 @@
 #   都不会抢到 1420。Electron 开发版共用同一个浏览器缓存目录（ReadingWiki-dev），可以同时开多个窗口
 # - 早于 PR#720 的老分支没有 Electron 壳，预览没在跑时会退回 Tauri dev 启动（没有助手）
 # - node_modules 软链主仓库共享，分支依赖不一致时脚本会提醒（去主仓库 pnpm install）
-# - 各分支共用同一个开发数据库：从迁移版本高的分支切回低版本分支，schema 不会回退
+# - 数据：预览默认用真实数据目录（验收要看真数据）。起预览时真实数据被占着（正式版开着，或别的进程拿着
+#   数据目录的锁）就退到快照（.claude/dev-data/_preview，每次退都从真实数据重拷），窗口标题注明「快照数据」，
+#   且默认不连云端中转（正式版在连）。已经设了 READING_DATA_DIR 就照它。
+#   预览一直开着、只切代码时数据目录不变：从迁移版本高的分支切回低版本分支，schema 不会回退
 # - 界面里的 VITE_GIT_BRANCH 是 dev server 启动时取的，常驻期间切分支不会更新
 # - 预览默认连云端中转（WENJI_RELAY=1），Claude 插件/连接器直接能用；别的开发版仍默认不连。
 #   本机同时开着正式版时两边共用设备身份会互相顶掉，此时用 WENJI_RELAY=0 pnpm sw <分支> 起预览
@@ -159,5 +162,24 @@ if [ "$HAS_ELECTRON" = 0 ]; then
   echo "▶ 预览 app 未在运行；${BRANCH} 早于 Electron 壳，启动 Tauri dev（没有助手）"
   exec pnpm tauri dev
 fi
+# 真实数据被占着就退到快照：正式版（0.9.x 及更早的正式版还不拿锁，按进程认）或数据目录锁的持有者活着
+if [ -z "${READING_DATA_DIR:-}" ]; then
+  HOLDER=""
+  if pgrep -f 'ReadingWiki\.app/Contents/MacOS/ReadingWiki' >/dev/null 2>&1; then
+    HOLDER="正式版 ReadingWiki"
+  elif HOLDER_DESC="$(cd "$ROOT" && node --import tsx/esm scripts/dev-data.ts locked 2>/dev/null)"; then
+    HOLDER="$HOLDER_DESC"
+  fi
+  if [ -n "$HOLDER" ]; then
+    echo "⚠ 真实数据正被占用（$HOLDER），预览改用快照启动"
+    DATA_DIR="$(cd "$ROOT" && node --import tsx/esm scripts/dev-data.ts snapshot "$ROOT/.claude/dev-data/_preview" --fresh | tail -1)"
+    export READING_DATA_DIR="$DATA_DIR"
+    export WENJI_DATA_LABEL="快照数据"
+    # 正式版在连中转，两边共用设备身份会互相顶掉
+    export WENJI_RELAY="${WENJI_RELAY:-0}"
+    echo "▶ 数据目录（快照）：$DATA_DIR"
+  fi
+fi
+
 echo "▶ 预览 app 未在运行，启动 Electron 开发版 @ localhost:${PORT}（之后保持窗口常开即可）"
 WENJI_RELAY="${WENJI_RELAY:-1}" VITE_DEV_PORT=$PORT exec pnpm dev:electron
