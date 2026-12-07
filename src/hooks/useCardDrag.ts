@@ -12,6 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 
 /** 拖动中的光标位置 + 被拖卡片的键，供调用方渲染跟手的 ghost */
 export interface CardDragState {
@@ -37,8 +38,7 @@ export function useCardDrag({ onDrop, onDragStart, onCancel: onCancelDrag, thres
   const draggedRef = useRef(false);
   const hoverRef = useRef<string | null>(null);
   const start = useRef({ x: 0, y: 0, key: '' });
-  const latest = useRef({ onDrop, onDragStart, onCancelDrag, threshold });
-  latest.current = { onDrop, onDragStart, onCancelDrag, threshold };
+  const latest = useLatest({ onDrop, onDragStart, onCancelDrag, threshold });
 
   const finish = useRef((commit: boolean) => {
     window.removeEventListener('pointermove', onMove.current);

@@ -7,7 +7,7 @@
  * 角标置灰、浮层说「这条已删除」、不可点。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
 import { useTranslation } from 'react-i18next';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
@@ -18,14 +18,14 @@ import type { FeedItem } from '@/services/feed/types';
 import { useInboxStore } from '@/stores/inboxStore';
 import { openFeedItemTab, useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useCitationPopover } from './useCitationPopover';
+import { useLatest } from '@/hooks/useLatest';
 
 const SELECTED_RING = 'ring-2 ring-primary/40 rounded-md';
 
 /** 本篇里第几个订阅角标 */
 function useFeedCitationSeq(props: NodeViewProps): number {
   const { editor, getPos } = props;
-  const posRef = useRef(getPos);
-  posRef.current = getPos;
+  const posRef = useLatest(getPos);
   const [seq, setSeq] = useState(1);
 
   useEffect(() => {

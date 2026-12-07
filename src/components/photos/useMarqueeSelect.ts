@@ -7,7 +7,8 @@
  * 免得框选完落点的格子又被切换或开了大图。按下没拖动、落在空白处、没按修饰键 = onBlankClick（清空选择）。
  */
 
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useEffect, useState, type RefObject } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 
 const DRAG_THRESHOLD = 6;
 const EDGE = 24;
@@ -34,8 +35,7 @@ export function useMarqueeSelect({ container, scrollerRef, enabled, getSelected,
   onBlankClick: () => void;
 }): MarqueeBox | null {
   const [box, setBox] = useState<MarqueeBox | null>(null);
-  const latest = useRef({ getSelected, onChange, onBlankClick });
-  latest.current = { getSelected, onChange, onBlankClick };
+  const latest = useLatest({ getSelected, onChange, onBlankClick });
 
   useEffect(() => {
     if (!container || !enabled) return;

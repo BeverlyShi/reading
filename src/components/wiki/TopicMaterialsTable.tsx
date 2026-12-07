@@ -32,6 +32,7 @@ import { bookTabRel } from './DocCard';
 import { TOPIC_MATERIAL_CATEGORIES, topicMaterialItems, type TopicMaterialItem } from './topicMaterials';
 import { mapCategoryOf, typeDotClass } from './wikiVisuals';
 import { useBooks } from '@/hooks/data';
+import { useLatest } from '@/hooks/useLatest';
 
 /** 一次加载的行数 */
 export const TOPIC_TABLE_PAGE = 40;
@@ -74,8 +75,7 @@ const nextTick = () => new Promise(resolve => setTimeout(resolve, 0));
 export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
   const { topic, graph, index, onOpen, onMoveBook, onMovePage, onCreateTopicMove, onDeletePage, onDetachBook } = props;
   const { t } = useTranslation('materials');
-  const latest = useRef(props);
-  latest.current = props;
+  const latest = useLatest(props);
   const books = useBooks();
   const filter = useTopicMaterialsViewStore(s => s.filterByTopic[topic.rel] ?? 'all');
   const query = useTopicMaterialsViewStore(s => s.queryByTopic[topic.rel] ?? '');

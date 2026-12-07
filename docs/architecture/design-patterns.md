@@ -225,3 +225,18 @@
     悬停这一行、行内有键盘焦点、⌄ 菜单开着、正在收录、无悬停能力的设备（`hover:none`）时显示。
   - 正文面板用**实心主按钮**（`solid`）：实心 primary、中间 30% 白分隔，一屏只有一个；旁边 outline「删除」。
 - 「✓ 已收录到 X」12px `text-muted-foreground`，主题名 `text-foreground`（不加粗），可点开整屏阅读；表格行里常驻，不随悬停显隐。
+
+## 首包按需加载与 React Compiler（2026-12 任务 12）
+
+- **首屏只带概览**：其余整屏（主题页、阅读壳、主题列表、订阅、待整理、旧输出）和弹窗（导入、设置、更新、模块库、助手）
+  在 `src/app/lazyScreens.tsx` 里按需加载。首屏画完后空闲时 `preloadScreens()` 逐个预取；预取过的屏第一次挂上是同步的，
+  不走 Suspense（React 揭示 Suspense 内容有约 300ms 节流，直接用 `lazy()` 打开主题实测慢 250ms）。
+  新加整屏照这个文件加一行，不要在 App.tsx 里静态 import 页面。
+- **弹窗第一次打开才挂**：`hooks/useOpenedOnce`，之后一直挂着，关闭动画和里面的状态不丢。
+- **重依赖在用到的地方动态 import**：解析器（pdf.js / epub.js / Readability）在 `bookService` 导入时才取，订阅拉取与解析
+  （feedsmith 等）在 `inboxStore` 拉取时才取，速递正文（编辑器 + 公式）与月历在概览里按需加载，后台补写任务在 App 挂载后按需取。
+  首包里还剩 tiptap（界面侧建索引 / 迁移要用 markdown 往返，任务 9b 把索引搬进服务后可再拆）和契约的 typebox。
+- **React Compiler**（vite.config.ts，`REACT_COMPILER=0` 可关）：编译期给组件和 hook 自动记忆化。违反规则的组件编译器整个跳过，
+  `pnpm lint` 里的 react-hooks 编译器规则把它们点出来；存量白名单在 eslint.config.js（任务 18 清零）。
+  「渲染中写 ref 拿最新值」改用 `hooks/useLatest`；渲染中别读模块级可变状态（例如当前语言要从 `useTranslation` 取），
+  编译器会记住结果、不会跟着变。测试不走编译器。

@@ -35,7 +35,7 @@ import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { clampPanelWidth, usePanelResize } from '@/hooks/usePanelResize';
 import { Globe, Hash, Inbox, LayoutGrid, PanelLeftClose, PanelLeftOpen, Plus, Rss, Settings, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
-import { currentUiLanguage, i18nAvailable, setUiLanguage } from '@/i18n';
+import { i18nAvailable, setUiLanguage } from '@/i18n';
 import type { UiLanguage } from '@/i18n';
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup,
@@ -416,8 +416,9 @@ const LANGUAGE_OPTIONS: { value: UiLanguage; label: string }[] = [
 ];
 
 function LanguageMenuItem({ collapsed }: { collapsed: boolean }) {
-  const { t } = useTranslation(['sidebar', 'common']);
-  const current = currentUiLanguage();
+  // 语言从 useTranslation 取（语言一变就重渲）：React Compiler 会记住渲染结果，渲染中读模块级的当前语言不会跟着变
+  const { t, i18n } = useTranslation(['sidebar', 'common']);
+  const current: UiLanguage = i18n.language === 'en' ? 'en' : 'zh';
   const target = current === 'zh' ? 'en' : 'zh';
 
   if (collapsed) {

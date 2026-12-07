@@ -32,6 +32,7 @@ import {
   selectBacklinks, selectBook, selectPage, selectPageList, selectPageNames, selectPages, selectProgress,
   selectTopicPages, selectTopicsOfBook, selectTopicsOfBooks, type PageFilter,
 } from './selectors';
+import { useLatest } from '@/hooks/useLatest';
 
 export type { PageFilter } from './selectors';
 
@@ -281,8 +282,7 @@ type WatchField = keyof WikiWatchState;
  * 下一个微任务里调一次 check（同一拍里连着变多次只调一次）。挂载时先调一次。
  */
 export function useWikiWatch(fields: readonly WatchField[], check: (s: WikiWatchState) => void): void {
-  const ref = useRef(check);
-  ref.current = check;
+  const ref = useLatest(check);
   const key = fields.join(',');
   useEffect(() => {
     const read = (): WikiWatchState => {
