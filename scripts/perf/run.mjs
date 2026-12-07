@@ -177,14 +177,15 @@ async function appRound(round, out) {
 
     // 助手连写 20 页（任务 9b）：像助手子进程那样直接写盘（不经 app 的写盘命令，算外部改动），
     // 每页链到大主题的一页（反链跟着变），间隔 150ms（一次工具调用的量级）。界面开着这个主题，
-    // 量第一页落盘到 20 页都出现在文件树里的时间，以及这段时间里界面的长任务
+    // 量第一页落盘到 20 页都出现在文件树里的时间，以及这段时间里界面的长任务。
+    // 文件树是虚拟列表，第 20 页可能在视口外不画，所以只看界面里有没有这一项（含不可见的），不看可见性
     await page.waitForTimeout(1000);
     since = await now(page);
     const topicDir = path.join(paths(WORK).work, 'wiki', BIG_TOPIC);
     const agentPage = i => `助手连写 ${String(i).padStart(2, '0')}`;
     const AGENT_WAIT_MS = 180_000;
     const lastVisible = page
-      .evaluate(([src, ms]) => /** @type {any} */ (window).__perf.until(src, ms), [`[...document.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(agentPage(20))} && e.offsetParent !== null)`, AGENT_WAIT_MS])
+      .evaluate(([src, ms]) => /** @type {any} */ (window).__perf.until(src, ms), [`[...document.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(agentPage(20))})`, AGENT_WAIT_MS])
       .catch(() => {
         out.notes.add(`第 ${round + 1} 轮：助手连写的 20 页 ${AGENT_WAIT_MS / 1000} 秒内没有全部出现在文件树里，按 ${AGENT_WAIT_MS / 1000} 秒记`);
         return AGENT_WAIT_MS;

@@ -13,8 +13,6 @@ import { useUpdateCheck } from './hooks/useUpdateCheck';
 import { useTodoAutoComplete } from './hooks/useTodoAutoComplete';
 import { useSourcePageMigration } from './hooks/useSourcePageMigration';
 import { WikiLayoutMigrationPrompt } from './hooks/useWikiLayoutMigration';
-import { useRetireKnowledgePages } from './hooks/useRetireKnowledgePages';
-import { useRelationsMigration } from './hooks/useRelationsMigration';
 import { useLearningPlanMigration } from './hooks/useLearningPlanMigration';
 import { useWikiWatcher } from './hooks/useWikiWatcher';
 import { useTopicIntroUpgrade } from './hooks/useTopicIntroUpgrade';
@@ -184,10 +182,8 @@ function App() {
   // 内容总结退役：wiki 根就绪后把 `sources/` 下的内容总结迁成总结，之后再冒出来的也迁（见 useSourcePageMigration）。
   // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
   useSourcePageMigration();
-  // 概念页 / 实体页已取消：存量页去掉页头退役的 type、book_ids 改成正文书引用行，CLAUDE.md 去掉对应规则（见 useRetireKnowledgePages）
-  useRetireKnowledgePages();
-  // 页头去掉页面关系：parent 换成 topic、其余非空关系搬进正文末尾一行，整批提交一次（见 useRelationsMigration）
-  useRelationsMigration();
+  // 页头去掉页面关系、概念页 / 实体页退役这两个内容迁移已搬进知识库服务，按内容版本号在服务启动时跑
+  // （见 packages/core/src/service/migrations/）。内容总结与下面的学习计划两个要挪文件，等后端有了 files.move 再搬。
   // 学习计划装进计划文件夹：老结构（计划建在主题根、数据 .data/plan.json）逐个主题迁一次，计划文件夹改了名对回登记表（见 useLearningPlanMigration）
   useLearningPlanMigration();
   // 「主题介绍.md」每行补上研究状态、缺行的主题补一行，每个 wiki 根一次（见 useTopicIntroUpgrade）

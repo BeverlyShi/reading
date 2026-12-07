@@ -97,7 +97,7 @@ export const WikiEntry = Type.Object({
 export type WikiEntry = Static<typeof WikiEntry>;
 
 /**
- * wiki 里不成页的资料文件（1.2.0）：替身（kind = ref，页头 `type: source-ref`，bookId 是它指向的资料）与
+ * wiki 里不成页的资料文件（1.3.0）：替身（kind = ref，页头 `type: source-ref`，bookId 是它指向的资料）与
  * 原文快照（kind = snapshot，页头 `type: source`，bookId 是页头 book_id，可能没有）。
  */
 export const SourceFile = Type.Object({

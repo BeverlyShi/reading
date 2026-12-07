@@ -1,7 +1,6 @@
 import { getDb } from './db';
 import { isTauri } from './env';
-import { getApiKey } from './translationService';
-import { chatComplete } from './llm/llmClient';
+import { chatComplete, hasDeepseekKey } from './llm/llmClient';
 import { buildPrompt } from './prompts/category';
 import { currentUiLanguage } from '@/i18n';
 
@@ -101,8 +100,8 @@ async function runLightweightAi(
 ): Promise<void> {
   if (!isTauri() || !seedText.trim()) return;
 
-  const apiKey = await getApiKey().catch(() => '');
-  if (!apiKey) {
+  // Key 在知识库服务里，界面只问有没有
+  if (!(await hasDeepseekKey())) {
     console.warn('[lightweightAi] Skipped: no API key (book:', bookId, ')');
     return;
   }
@@ -129,7 +128,7 @@ async function runLightweightAi(
 
     console.log('[lightweightAi] → Calling DeepSeek API…');
     const t0 = Date.now();
-    const raw = await callDeepSeek(buildPrompt(topicNames, seedText, currentUiLanguage()), apiKey);
+    const raw = await callDeepSeek(buildPrompt(topicNames, seedText, currentUiLanguage()));
     console.log(`[lightweightAi] ✓ API call succeeded (${Date.now() - t0}ms)`);
 
     const parsed = parseAiResponse(raw);
@@ -221,14 +220,13 @@ async function runLightweightAi(
 
 async function callDeepSeek(
   prompt: { system: string; user: string },
-  apiKey: string,
 ): Promise<string> {
   // V4 系列默认开启思考模式，思考过程会吃掉 max_tokens 导致正文为空（JSON 解析失败）。
   // 主题分类是轻量任务，显式关闭思考——输出快且 token 全留给 JSON。
   const { content } = await chatComplete('category', [
     { role: 'system', content: prompt.system },
     { role: 'user', content: prompt.user },
-  ], { maxTokens: MAX_TOKENS, temperature: 0.3, thinking: false, timeoutMs: TIMEOUT_MS, apiKey });
+  ], { maxTokens: MAX_TOKENS, temperature: 0.3, thinking: false, timeoutMs: TIMEOUT_MS });
   return content;
 }
 

@@ -67,7 +67,7 @@ describe('importBook 分流 YouTube', () => {
 
   it('库里已有同一视频（老链接带 &list=）：报重复，带上已有那本', async () => {
     dbSelect.mockImplementation(async (sql: string) => (
-      sql.includes('instr(source_url') ? [{ id: 'old', file_path: 'x', source_url: `${CANON}&list=PL9`, format: 'article', title: '', author: '', language: '', created_at: 1 }] : []
+      sql.includes('FROM books ORDER BY created_at DESC') ? [{ id: 'old', file_path: 'x', source_url: `${CANON}&list=PL9`, format: 'article', title: '', author: '', language: '', created_at: 1 }] : []
     ));
     const err = await importBook({ type: 'path', path: CANON }).catch(e => e);
     expect(err).toBeInstanceOf(DuplicateBookError);
@@ -77,7 +77,7 @@ describe('importBook 分流 YouTube', () => {
 
   it('子串碰巧含视频 ID 的别的链接不算重复', async () => {
     dbSelect.mockImplementation(async (sql: string) => (
-      sql.includes('instr(source_url') ? [{ id: 'other', file_path: 'https://example.com/dQw4w9WgXcQ', source_url: 'https://example.com/dQw4w9WgXcQ', format: 'article', title: '', author: '', language: '', created_at: 1 }] : []
+      sql.includes('FROM books ORDER BY created_at DESC') ? [{ id: 'other', file_path: 'https://example.com/dQw4w9WgXcQ', source_url: 'https://example.com/dQw4w9WgXcQ', format: 'article', title: '', author: '', language: '', created_at: 1 }] : []
     ));
     await expect(importBook({ type: 'path', path: CANON })).resolves.toMatchObject({ format: 'transcript' });
   });
@@ -102,7 +102,7 @@ describe('importYouTubeVideo（订阅收录）', () => {
 describe('findBookBySourceUrl 认 YouTube', () => {
   it('传进来的链接带参数：按视频 ID 找', async () => {
     dbSelect.mockImplementation(async (sql: string) => (
-      sql.includes('instr(source_url') ? [{ id: 'y1', file_path: CANON, source_url: CANON, format: 'transcript', title: 't', author: '', language: '', created_at: 1 }] : []
+      sql.includes('FROM books ORDER BY created_at DESC') ? [{ id: 'y1', file_path: CANON, source_url: CANON, format: 'transcript', title: 't', author: '', language: '', created_at: 1 }] : []
     ));
     expect((await findBookBySourceUrl(`https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30s`))?.id).toBe('y1');
   });

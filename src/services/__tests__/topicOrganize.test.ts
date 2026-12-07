@@ -19,6 +19,8 @@ vi.mock('../env', () => ({ isTauri: () => true }));
 vi.mock('../parsers', () => ({ getParser: () => { throw new Error('not used in test'); } }));
 vi.mock('../fileService', () => ({ getFileName: (p: string) => p.split('/').pop() ?? p }));
 vi.mock('../translationService', () => ({ getApiKey: async () => 'test-key' }));
+// 模型网关（测试里跑进程内）经 apiKeyStore 读 Key
+vi.mock('../apiKeyStore', () => ({ getKeychainKey: async () => 'test-key', saveKeychainKey: async () => {} }));
 
 // DeepSeek mock：每次调用返回 nextAiTopic 指定的主题（BEV-189 新三字段格式；null = 无法识别）
 let nextAiTopic: string | null = '新主题X';

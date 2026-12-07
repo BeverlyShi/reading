@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.2.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 加了 wiki 索引给界面的几样，见 §4、§9）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.3.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -60,19 +60,19 @@
 
 - 一切写入只经服务落盘，落盘后由服务发一个**批次**：`{ seq, instance, origin, requestId, changes[] }`。
   一个命令的全部变更（例如改名主题 = 主题 move + 若干页面 upsert + 反链变化）在同一批里，界面一次应用。
-- 实体：`page`、`backlinks`、`entry`（文件夹/原文/替身等非页面项）、`source`（1.2.0，替身与原文快照：rel → 种类 + 书 id）、
-  `wikiFs`（1.2.0，见下）、`topic`、`book`、`progress`、`feed`、`feedFolder`、`feedItems`、`digest`、`setting`、`job`。操作：`upsert`（带元数据，直接替换）、`remove`、
+- 实体：`page`、`backlinks`、`entry`（文件夹/原文/替身等非页面项）、`source`（1.3.0，替身与原文快照：rel → 种类 + 书 id）、
+  `wikiFs`（1.3.0，见下）、`topic`、`book`、`progress`、`feed`、`feedFolder`、`feedItems`、`digest`、`setting`、`job`。操作：`upsert`（带元数据，直接替换）、`remove`、
   `move`（`from` → `key`）。订阅条目量大，只推 id，客户端按需重查。
 - `seq` 在一个服务实例内严格递增、不跳号。客户端发现跳号或 `instance` 变了，就整体重拉。
   `resync`（scope：all / wiki / library / feeds / settings）用于文件监听丢事件、换 wiki 根、迁移跑完。
 - `origin` + `requestId` 让发起方认出自己那次写。这取代今天的 `noteExternalWrite`、`refreshWiki` 与
   `reading:digest-written` 窗口事件。
-- 界面的增量维护：启动时 `pages.snapshot`（带 `seq`；1.2.0 起还带 `root` 与 `sources`），之后只应用 `seq` 更大的批次。
+- 界面的增量维护：启动时 `pages.snapshot`（带 `seq`；1.3.0 起还带 `root` 与 `sources`），之后只应用 `seq` 更大的批次。
   快照要在回来的那一拍同步落地（之后到的批次接着应用在它上面），见 `src/stores/wikiIndexStore.ts`。
-- `wikiFs`（1.2.0）：文件监听报上来的一批**原始路径**（`key` = 服务当时的 wiki 根，`resync` = 监听断过又接上、paths 是一级文件夹）。
+- `wikiFs`（1.3.0）：文件监听报上来的一批**原始路径**（`key` = 服务当时的 wiki 根，`resync` = 监听断过又接上、paths 是一级文件夹）。
   总在这批路径引起的 page 变更之前发，界面收到时手上的索引就是「改动之前」那一份，外部改动收尾（认挪动、导入、主题改名）据此做。
   路径里没去掉 app 自己的写：自写登记表在主进程，界面经 `wiki_external_paths` 命令过滤（任务 16 去掉主进程写盘命令后跟着搬）。
-- `pages.refresh`（1.2.0）：写完盘想马上看到结果的（MCP 回执、改名收尾）请服务立刻对盘、不等监听防抖；
+- `pages.refresh`（1.3.0）：写完盘想马上看到结果的（MCP 回执、改名收尾）请服务立刻对盘、不等监听防抖；
   返回时引起的批次已经在同一条连接上先到了。
 
 ## 5. 撞写防护
@@ -155,7 +155,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `pages.backlinks` | 查 | 全部 | 链接到这一页的页面 |
 | `pages.nameIndex` | 查 | 全部 | 链接名 → 页面的解析表（编辑器补全、链接解析用）；同名多页时 rels 有多个 |
 | `pages.relationMap` | 查 | 全部 | 关系地图（服务里算好的派生数据）；给 topic 只要这个主题范围内的 |
-| `pages.refresh` | 改 | 全部 | 1.2.0：让服务立刻对一遍盘，不等文件监听的防抖。给 rels 只重读这几页（不存在的当删掉）；不给就列一次树按修改时间对账。返回时这次引起的变更批次已经发出 |
+| `pages.refresh` | 改 | 全部 | 1.3.0：让服务立刻对一遍盘，不等文件监听的防抖。给 rels 只重读这几页（不存在的当删掉）；不给就列一次树按修改时间对账。返回时这次引起的变更批次已经发出 |
 | `pages.create` | 改 | ui/agent/service | 建一张页面并写进正文：落哪个目录、最终标题由服务按既有起名规则定（撞名带后缀） |
 | `pages.write` | 改 | ui/agent/service | 整份写回一页（含页头）。baseHash = 写之前读到的指纹：与当前内容不符时拒绝（conflict），这就是撞写防护；传 null 表示明知覆盖（用户在冲突提示里选了「保留我的」）。commit 默认 true（git 自动提交） |
 | `pages.markReviewed` | 改 | ui | 把一页当前内容记为已审查（review 回到 clean） |
@@ -199,7 +199,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `search.library` | 查 | 全部 | 在资料原文里检索（词法 + 语义融合）。bookIds 不给 = 全库可检索的 |
 | `chunks.get` | 查 | 全部 | 按 id 取一个段落块 |
 | `chunks.ofChapter` | 查 | 全部 | 同一章的全部段落块（原文顺序） |
-| `transcribe.start` | 改·长任务 | ui/agent/service | 开一次转写，立即返回；cleanup 不给按用户设置，force 跳过缓存重新识别（会重新计费） |
+| `transcribe.start` | 改·长任务 | ui/agent/service | 开一次转写，立即返回；cleanup 不给按用户设置，force 跳过缓存重新识别（会重新计费）；1.2 起可带 audioUrl（没下载的播客，界面解析出的直链）与 durationMs（播放器读到的时长） |
 | `transcribe.state` | 查 | 全部 | 一份音视频的转写状态与当前步骤 |
 | `feeds.list` | 查 | 全部 | 全部已关注的源（按关注顺序） |
 | `feeds.folders` | 查 | 全部 | 全部分类（侧栏顺序） |

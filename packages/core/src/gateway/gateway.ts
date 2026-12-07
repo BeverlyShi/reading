@@ -17,7 +17,7 @@ import { fetchWithRetry, readSseStream, type FetchLike } from './http.js';
 import { TASK_MODELS, type LlmTaskName, type TaskModel } from './models.js';
 import { getProvider, type ProviderInfo } from './providers/index.js';
 import { ToolCallAssembler } from './toolCallAssembly.js';
-import type { ChatOptions, ChatResult, LlmMessage, LlmUsage, StreamHandlers } from './types.js';
+import type { ChatOptions, ChatResult, LlmMessage, LlmUsage, ProviderAdapter, StreamHandlers } from './types.js';
 import { UsageMeter } from './usage.js';
 
 export interface GatewayDeps {
@@ -73,12 +73,14 @@ export function createGateway(deps: GatewayDeps): ModelGateway {
   async function prepare(task: LlmTaskName, opts: ChatOptions) {
     const { provider: providerId, model } = TASK_MODELS[task];
     const provider = getProvider(providerId)!;
+    const adapter = provider.adapter;
+    if (!adapter) throw new Error(`${provider.label} 没有对话适配器，不能经网关直接调`);
     const apiKey = opts.apiKey ?? (await deps.readKey(provider));
-    if (!apiKey) throw new NoApiKeyError(provider.adapter.errorLabel, messages.noKey(provider.adapter.errorLabel));
-    return { provider, adapter: provider.adapter, model, apiKey };
+    if (!apiKey) throw new NoApiKeyError(adapter.errorLabel, messages.noKey(adapter.errorLabel));
+    return { provider, adapter, model, apiKey };
   }
 
-  async function post(provider: ProviderInfo, url: string, headers: Record<string, string>, body: string, opts: ChatOptions) {
+  async function post(adapter: ProviderAdapter, url: string, headers: Record<string, string>, body: string, opts: ChatOptions) {
     const res = await fetchWithRetry(
       deps.fetch,
       url,
@@ -87,7 +89,7 @@ export function createGateway(deps: GatewayDeps): ModelGateway {
     );
     if (!res.ok) {
       const errText = await res.text().catch(() => '');
-      throw new Error(`${provider.adapter.errorLabel} ${res.status}: ${errText.slice(0, 120)}`);
+      throw new Error(`${adapter.errorLabel} ${res.status}: ${errText.slice(0, 120)}`);
     }
     return res;
   }
@@ -133,20 +135,20 @@ export function createGateway(deps: GatewayDeps): ModelGateway {
 
     chatComplete(task, msgs, opts = {}) {
       return metered(task, async () => {
-        const { provider, adapter, model, apiKey } = await prepare(task, opts);
+        const { adapter, model, apiKey } = await prepare(task, opts);
         const req = adapter.buildRequest(model, msgs, opts, false, apiKey);
         // 非流式响应头在服务端生成完毕后才到达，timeoutMs 须覆盖整段生成时间
-        const res = await post(provider, req.url, req.headers, req.body, opts);
+        const res = await post(adapter, req.url, req.headers, req.body, opts);
         return { ...guardResult(adapter.parseResponse(await res.json())), model };
       });
     },
 
     chatStream(task, msgs, handlers, opts = {}) {
       return metered(task, async () => {
-        const { provider, adapter, model, apiKey } = await prepare(task, opts);
+        const { adapter, model, apiKey } = await prepare(task, opts);
         const req = adapter.buildRequest(model, msgs, opts, true, apiKey);
         // 流式响应头先到，正文挂起由 readSseStream 的空闲超时兜底
-        const res = await post(provider, req.url, req.headers, req.body, opts);
+        const res = await post(adapter, req.url, req.headers, req.body, opts);
 
         // BEV-343：body 阶段的 abort 检查
         if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');

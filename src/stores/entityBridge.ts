@@ -50,7 +50,10 @@ function syncBooks(next: readonly Book[], prev: readonly Book[] | null, loaded: 
   }
   const changes: LocalChange[] = [];
   for (let i = 0; i < next.length; i++) {
-    if (prev[i] !== next[i]) changes.push({ entity: 'book', op: 'upsert', key: next[i].id, data: stripProgress(next[i]) });
+    // 缓存里已经是这个对象（服务推来的资料变更先进了缓存，书库再接过同一个引用）：不再重发
+    if (prev[i] !== next[i] && cache.books.get(next[i].id) !== next[i]) {
+      changes.push({ entity: 'book', op: 'upsert', key: next[i].id, data: stripProgress(next[i]) });
+    }
   }
   if (changes.length > 0) publish(changes);
 }

@@ -16,14 +16,14 @@ export const PAGES = {
       pages: Type.Array(PageMeta),
       warnings: Type.Array(Type.String()),
       readFailures: Type.Array(Rel),
-      /** 1.2.0：快照对应的 wiki 根（settings 里的原样字符串；没设根为 null）。界面据此丢掉换根途中拿到的旧根快照 */
+      /** 1.3.0：快照对应的 wiki 根（settings 里的原样字符串；没设根为 null）。界面据此丢掉换根途中拿到的旧根快照 */
       root: Type.Optional(Nullable(Type.String())),
-      /** 1.2.0：替身与原文快照（之后靠 source 变更增量维护） */
+      /** 1.3.0：替身与原文快照（之后靠 source 变更增量维护） */
       sources: Type.Optional(Type.Array(SourceFile)),
     }),
   ),
   'pages.refresh': command(
-    '1.2.0：让服务立刻对一遍盘，不等文件监听的防抖。给 rels 只重读这几页（不存在的当删掉）；不给就列一次树按修改时间对账。' +
+    '1.3.0：让服务立刻对一遍盘，不等文件监听的防抖。给 rels 只重读这几页（不存在的当删掉）；不给就列一次树按修改时间对账。' +
       '返回时这次引起的变更批次已经发出（同一条连接上先于这个返回到达）；seq 是那之后的变更序号',
     Type.Object({ rels: Type.Optional(Type.Array(Rel)) }),
     Type.Object({ seq: Type.Integer({ minimum: 0 }) }),
