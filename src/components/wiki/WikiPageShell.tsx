@@ -929,17 +929,25 @@ export function WikiPageShell({ page, title, header, body, aside, head, left, ou
                   const clearAnchor = () => dispatch({ type: 'clearAnchor' });
                   const isActive = tab.id === pane.activeId;
                   const keptOriginal = !isActive && !!bookId && mountedOriginals.has(tab.id);
+                  // 藏起来的文档标签不用 display:none，改 content-visibility: hidden（App.css 的 data-tab-hidden）：
+                  // 照样不排版、不绘制，但留着上一次的样式与排版结果，切回来不用整页重算（200 节的页面一切回来
+                  // 就是一次 1000 多个元素的样式计算加整页排版）
+                  const keptLayout = !isActive && !tab.main && !bookId && !isMaterialsTabRel(tab.rel);
+                  const shelved = keptOriginal || keptLayout;
                   return (
                     // 保活中的隐藏原文标签不能 display:none：阅读器容器会量到 0，EPUB 按 0 宽重排、存错位置。
                     // 光 visibility:hidden 藏不住：epubjs 给自己的 iframe 写内联 visibility: visible，会从这里漏出来
                     // 盖在当前标签上；opacity 是整组合成，后代反盖不了
                     <div
                       key={tab.id}
-                      hidden={keptOriginal ? undefined : !isActive}
+                      hidden={shelved ? undefined : !isActive}
+                      data-tab-hidden={keptLayout || undefined}
                       className={keptOriginal ? 'absolute inset-0' : 'h-full'}
                       style={keptOriginal ? { visibility: 'hidden', opacity: 0, pointerEvents: 'none' } : undefined}
+                      // 文档标签不打 inert：inert 会改写里面每个元素的计算样式，切回来又是整页样式重算；
+                      // content-visibility: hidden 里的东西本来就点不到、聚焦不到
                       inert={keptOriginal || undefined}
-                      aria-hidden={keptOriginal || undefined}
+                      aria-hidden={shelved || undefined}
                     >
                       {tab.main ? mainCard : bookId ? (
                         // 超出保活上限的隐藏原文标签不挂阅读器（卸载即存进度），切回来重新挂上、从存下的进度续读

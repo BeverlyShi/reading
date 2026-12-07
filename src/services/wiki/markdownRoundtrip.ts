@@ -23,7 +23,7 @@ import {
   type MarkdownToken,
   type RenderContext,
 } from '@tiptap/react';
-import type { NodeType } from '@tiptap/pm/model';
+import type { Node as PMNode, NodeType } from '@tiptap/pm/model';
 import { MarkdownManager } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { ListItem, TaskItem, TaskList, getListMarker } from '@tiptap/extension-list';
@@ -1029,7 +1029,10 @@ function stripBlankLinePadding(markdown: string): string {
  * 顶层模块块里是用户源码，只含空白的行也得原样留着，跳过不清（照片模块块同样跳过）。
  */
 export function docToMarkdown(doc: JSONContent): string {
-  const markdown = getManager().serialize(doc);
+  return finishMarkdown(getManager().serialize(doc));
+}
+
+function finishMarkdown(markdown: string): string {
   let out = '';
   let from = 0;
   const fences = [...findModuleFences(markdown), ...findPhotoFences(markdown)].sort((a, b) => a.start - b.start);
@@ -1039,6 +1042,41 @@ export function docToMarkdown(doc: JSONContent): string {
   }
   out += stripBlankLinePadding(markdown.slice(from));
   return out.replace(/\s+$/, '');
+}
+
+/** 同 MarkdownManager 的 isEmptyOutput（它是 private）：整篇只剩空白或 `&nbsp;` 算空 */
+function isEmptyMarkdown(markdown: string): boolean {
+  return markdown.replace(/&nbsp;/g, '').replace(/\u00A0/g, '').trim() === '';
+}
+
+/** 顶层块的 markdown，按节点对象缓存（ProseMirror 节点不可变：没改过的块下次还是同一个对象） */
+const blockMarkdown = new WeakMap<PMNode, { prev: string; md: string }>();
+
+/**
+ * 与 docToMarkdown(doc.toJSON()) 逐字节相同，但按顶层块缓存：只转改过的块（停笔同步、保存时用，
+ * 200 节的页面整篇转一遍约 20ms，只转改过的那一块不到 1ms）。
+ * 整篇的序列化就是顶层块各自渲染、用空行连起来；块的渲染只看它自己和前一块（段落要知道前一块是不是空段落，
+ * 见 @tiptap/extension-paragraph），所以缓存按「前一块的类型与是否为空」分开记。
+ * 收尾（模块围栏外的空白行、文末空白）仍对整篇做，和 docToMarkdown 同一条路。
+ */
+export function docToMarkdownCached(doc: PMNode): string {
+  const manager = getManager();
+  const parts: string[] = [];
+  let prev: PMNode | null = null;
+  doc.forEach(node => {
+    const prevKey = prev ? `${prev.type.name}:${prev.childCount === 0 ? 0 : 1}` : '';
+    let hit = blockMarkdown.get(node);
+    if (!hit || hit.prev !== prevKey) {
+      const json = node.toJSON() as JSONContent;
+      const parent: JSONContent = { type: 'doc', content: prev ? [prev.toJSON() as JSONContent, json] : [json] };
+      hit = { prev: prevKey, md: manager.renderNodeToMarkdown(json, parent, prev ? 1 : 0, 0) };
+      blockMarkdown.set(node, hit);
+    }
+    parts.push(hit.md);
+    prev = node;
+  });
+  const markdown = parts.join('\n\n');
+  return finishMarkdown(isEmptyMarkdown(markdown) ? '' : markdown);
 }
 
 /** 往返一趟，供测试与排查用 */

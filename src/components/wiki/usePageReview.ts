@@ -65,6 +65,8 @@ function settleSnapshot(snapshot: string, current: string): string {
   return pageReviewState({ reviewSnapshot: snapshot, editedByUser: true }, current) === 'clean' ? current : snapshot;
 }
 
+const NO_CHANGES: ReviewChange[] = [];
+
 export function usePageReview(
   rel: string,
   content: string,
@@ -91,14 +93,14 @@ export function usePageReview(
 
   // 没读到行、库里没这一页、用户没写过、类型不审 → 整块静默
   const active = reviewable && !!row?.editedByUser;
-  const state = useMemo(
-    () => (active && row ? pageReviewState(row, content) : null),
-    [active, row, content],
-  );
-  const changes = useMemo(
-    () => (active && row ? listChanges(row, content) : []),
-    [active, row, content],
-  );
+  // 状态与条目一次算出：快照与全文逐字节相同（用户自己存盘后的常态）就不 diff——
+  // 整篇按块比一遍在 200 节的页面上要 20ms，每次存盘都白算一遍
+  const { state, changes } = useMemo((): { state: PageReviewState | null; changes: ReviewChange[] } => {
+    if (!active || !row) return { state: null, changes: NO_CHANGES };
+    if (row.reviewSnapshot === null || row.reviewSnapshot === content) return { state: 'clean', changes: NO_CHANGES };
+    const list = listChanges(row, content);
+    return { state: list.length === 0 ? 'clean' : 'dirty', changes: list.length === 0 ? NO_CHANGES : list };
+  }, [active, row, content]);
 
   /** 一次动作之后：记下新快照，并把这一页的审查态推给全库徽标 */
   const applySnapshot = useCallback((snapshot: string, current: string) => {
