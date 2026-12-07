@@ -56,7 +56,7 @@ async function seedWiki() {
   await write('主题介绍.md', '# 主题介绍\n\n- [[认知科学]]（研究中）：注意力与记忆\n');
 }
 
-function connect(s: KnowledgeService, origin: 'ui' | 'mcp' = 'ui') {
+function connect(s: KnowledgeService, origin: 'ui' | 'mcp' | 'agent' = 'ui') {
   const [a, b] = memoryEndpointPair();
   s.server.connect(a, origin);
   const client = createPortApiClient({ origin, connectTimeoutMs: 500, validate: validateArgs });
@@ -311,16 +311,16 @@ describe('给界面用的（任务 9b）', () => {
     expect(all()[fsAt]).toMatchObject({ key: wikiRoot, resync: false, paths: expect.arrayContaining(['认知科学/外部新页.md']) });
   });
 
-  it('编辑者对账在服务里做：盘上新出现的算 AI 写的；用户写过、指纹没变的补审查快照', async () => {
+  it('编辑者对账在服务里做：没人认领的改动算用户、助手一轮在跑时算 AI；用户写过、指纹没变的补审查快照', async () => {
     const s = await prepared({ watch: false });
     const client = connect(s);
     await client.ready();
     type Row = { rel: string; last_seen_hash: string; edited_by_user: number; edited_by_ai: number; review_snapshot: string | null };
     const row = async (rel: string) =>
       (await s.repo.db.select<Row[]>('SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot FROM wiki_page_state WHERE root = ? AND rel = ?', [wikiRoot, rel]))[0];
-    // 冷启动建索引时已对过账：seed 的页都是「凭空出现」的
-    expect(await row('认知科学/工作记忆.md')).toMatchObject({ edited_by_ai: 1, edited_by_user: 0 });
-    expect((await client.call('pages.get', { rel: '认知科学/工作记忆.md' }))?.editedBy).toEqual({ user: false, ai: true });
+    // 冷启动建索引时已对过账：seed 的页都是「凭空出现」的，没有助手在跑，算用户在别处写的（W3 · 待定 ①）
+    expect(await row('认知科学/工作记忆.md')).toMatchObject({ edited_by_ai: 0, edited_by_user: 1 });
+    expect((await client.call('pages.get', { rel: '认知科学/工作记忆.md' }))?.editedBy).toEqual({ user: true, ai: false });
 
     // 用户在 app 里写过（指纹 = 盘上这一版）、还没有审查快照：补成快照，不算 AI 改
     const text = '用户自己写的。\n';
@@ -332,10 +332,17 @@ describe('给界面用的（任务 9b）', () => {
     await client.call('pages.refresh', { rels: ['认知科学/用户页.md'] });
     expect(await row('认知科学/用户页.md')).toMatchObject({ edited_by_user: 1, edited_by_ai: 0, review_snapshot: text });
 
-    // 之后外部改了它：打 AI 标，快照留着（审查才有得比）
+    // 没有助手在跑时外部改了它：算用户改的，快照跟上
+    await write('认知科学/用户页.md', '用户在别的编辑器里改了。\n');
+    await client.call('pages.refresh', { rels: ['认知科学/用户页.md'] });
+    expect(await row('认知科学/用户页.md')).toMatchObject({ edited_by_user: 1, edited_by_ai: 0, review_snapshot: '用户在别的编辑器里改了。\n' });
+
+    // 助手一轮在跑时外部改了它（bash）：打 AI 标，快照留着（审查才有得比）
+    const agent = connect(s, 'agent');
+    await agent.call('checkpoints.begin', { prompt: '用 bash 改' });
     await write('认知科学/用户页.md', '被 agent 改了。\n');
     await client.call('pages.refresh', { rels: ['认知科学/用户页.md'] });
-    expect(await row('认知科学/用户页.md')).toMatchObject({ edited_by_user: 1, edited_by_ai: 1, review_snapshot: text });
+    expect(await row('认知科学/用户页.md')).toMatchObject({ edited_by_user: 1, edited_by_ai: 1, review_snapshot: '用户在别的编辑器里改了。\n' });
     const page = await client.call('pages.get', { rel: '认知科学/用户页.md' });
     expect(page).toMatchObject({ editedBy: { user: true, ai: true }, review: 'dirty' });
   });

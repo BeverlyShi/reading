@@ -305,7 +305,14 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
   两个调用方：助手每条 bash 前后各列一遍 wiki 目录（跳过隐藏目录，超过 2 万条不列），有变化就调，结果摘要附在命令结果后告诉模型
   （`packages/agent/src/tools/bashReconcile.ts`）；界面监听收到 wikiFs 批次也调，再只做界面自己那份（界面状态改键、刷新树、
   通知开着的页、导入新放进来的原文、提示文件不见了）。同一批改动先后被两方对账只做一次（ReconciledMemory 记 60 秒）。
-  编辑者归属仍由监听按指纹判（没人认领的改动算 AI），「没人认领的算用户」要等 W3 有了每轮边界再做。
+  编辑者归属见下一条（W3）。
+- **助手每轮检查点与撤销 `checkpoints.*`**（架构 v2 · W3，契约 1.8.0，表 `agent_checkpoints` schema v116）：内置助手每轮开始调
+  `checkpoints.begin`，服务先把 wiki 里已有的改动提交一次作基线，开一条「轮」（`TurnTracker`，`core/service/node/checkpoints.ts`）；
+  轮内 origin agent 的写入、对账（bash 挪 / 删）记下动过的路径与挪动，停笔提交暂缓。`checkpoints.end` 收尾提交，返回本轮改了哪些文件，
+  界面在助手回复下挂「撤销这一轮」。`checkpoints.undo`：先反着挪回（Planner.relocate，反链一起改），页面按基线内容写回 / 删掉 / 重建
+  （经规划器，origin ui），其他文件按基线字节写回；轮后又被改过的文件算冲突不动，`force` 再覆盖；git 忽略的原文找不回（not_in_history）。
+  撤销本身也是一个检查点，可以再撤（重做）。会话从盘上重新载入后检查点条不显示（只在当次界面里）。
+  **编辑者归属**：监听看到没人认领的改动，有助手轮开着算 AI，否则算用户（新页标用户编辑、记审查快照）。
 - **原文快照只读**（R2，规范 r:08）：页头 `type: source` 的网页正文 / 转写稿，AI（origin 不是 ui）经 `pages.write` 或规划型命令（Planner.write kind ai）改它一律拒绝（precondition_failed，文字让模型另写总结引用它）；用户在界面里改不拦。判定 `wikiWrite/messages.ts` 的 isSourceSnapshotText（老布局 `sources/` 下是内容总结，不算）。
 - **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
   动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。

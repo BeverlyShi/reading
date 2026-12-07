@@ -66,8 +66,11 @@ export type WenjiEvent =
    * 同一会话可以交多次（改判），以最后一次为准。session：会话文件
    */
   | { type: 'result'; binding: ResultBinding; value: unknown; session: string | null }
-  /** Pi 不会再自动继续：停止按钮变回发送 */
-  | { type: 'done'; aborted: boolean; tokens: number; cost: number };
+  /**
+   * Pi 不会再自动继续：停止按钮变回发送。checkpoint = 这一轮的检查点（W3，app 里有服务时）：改了文件才有，
+   * 界面在这一轮末尾出「撤销这一轮」（checkpoints.undo）
+   */
+  | { type: 'done'; aborted: boolean; tokens: number; cost: number; checkpoint?: { id: string; files: string[] } };
 
 export const AGENT_MODEL_IDS = ['deepseek-flash', 'deepseek-v4-pro'] as const;
 export type AgentModelId = (typeof AGENT_MODEL_IDS)[number];
