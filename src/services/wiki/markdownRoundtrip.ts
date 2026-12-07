@@ -36,6 +36,7 @@ import { findPhotoFences } from '@reading/core/wikiPhotoFence';
 import { InteractiveModule } from './interactiveModule';
 import { PhotoModule } from './photoModule';
 import { isImageSize, splitImageAlt } from './imageSize';
+import { boundTokenizer, type TokenizerSpec } from './boundedTokenizers';
 
 // @tiptap/markdown 序列化文本节点时无条件做两件我们担不起的事：HTML 实体编码（`<` → `&lt;`）
 // 和反斜杠转义（`snake_case` → `snake\_case`）。两者都没有开关，方法本身还是 private，
@@ -50,18 +51,27 @@ import { isImageSize, splitImageAlt } from './imageSize';
 const CONTAINER_OPEN = /^:::+\S/;
 const CONTAINER_CLOSE = /^:::+[ \t]*$/;
 
-/** 容器块可以嵌套（grid 里放 card），按围栏配对数出整块 */
+/**
+ * 容器块可以嵌套（grid 里放 card），按围栏配对数出整块。
+ * 每个块起点都会被调用，src 是剩下的整篇：先只看首行，逐行往下找闭围栏，不整篇切行（否则整篇解析是平方级）。
+ */
 function matchContainer(src: string): string | null {
-  const lines = src.split('\n');
-  if (!CONTAINER_OPEN.test(lines[0])) return null;
+  const firstEnd = src.indexOf('\n');
+  if (!CONTAINER_OPEN.test(firstEnd === -1 ? src : src.slice(0, firstEnd))) return null;
   let depth = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    if (CONTAINER_CLOSE.test(lines[i])) {
+  let lineStart = 0;
+  while (lineStart <= src.length) {
+    const nl = src.indexOf('\n', lineStart);
+    const lineEnd = nl === -1 ? src.length : nl;
+    const line = src.slice(lineStart, lineEnd);
+    if (CONTAINER_CLOSE.test(line)) {
       depth -= 1;
-      if (depth === 0) return lines.slice(0, i + 1).join('\n');
-    } else if (CONTAINER_OPEN.test(lines[i])) {
+      if (depth === 0) return src.slice(0, lineEnd);
+    } else if (CONTAINER_OPEN.test(line)) {
       depth += 1;
     }
+    if (nl === -1) break;
+    lineStart = nl + 1;
   }
   return null; // 围栏没闭合，不认，退回让 marked 当普通段落
 }
@@ -980,8 +990,21 @@ export function wikiMarkdownSchema(): ReturnType<typeof getSchema> {
   return schema;
 }
 
+/**
+ * 注册进 marked 的块级分词器统一包一层（见 boundedTokenizers）：开销只和当前块有关，整篇解析是线性的。
+ * registerTokenizer 在 @tiptap/markdown 里是私有方法，构造时逐个调用，只能在原型上接管。
+ */
+export class WikiMarkdownManager extends MarkdownManager {}
+{
+  const proto = MarkdownManager.prototype as unknown as { registerTokenizer(spec: TokenizerSpec): void };
+  const register = proto.registerTokenizer;
+  (WikiMarkdownManager.prototype as unknown as typeof proto).registerTokenizer = function (this: unknown, spec: TokenizerSpec) {
+    register.call(this, boundTokenizer(spec));
+  };
+}
+
 function getManager(): MarkdownManager {
-  if (!manager) manager = new MarkdownManager({ extensions: wikiMarkdownExtensions });
+  if (!manager) manager = new WikiMarkdownManager({ extensions: wikiMarkdownExtensions });
   return manager;
 }
 
