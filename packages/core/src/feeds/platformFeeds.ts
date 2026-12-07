@@ -18,16 +18,15 @@
  * 认出了平台但取不到（频道页找不到频道 ID、苹果独家节目、小宇宙改版）一律抛带原因的 Error，
  * 不静默返回空——用户贴的链接明明是对的，该知道为什么订不上。
  */
-import i18n from '@/i18n';
-import { appFetch } from '../httpClient';
-import { getYouTubeVideoId } from '../youtube';
-import { makeItem, parseFeed } from './parseFeed';
-import { escapeHtml, httpUrl, plainTextToParagraphs } from './feedMedia';
-import { resolveFeedUrl } from './rsshub';
-import { MAGAZINE_TREE_API, magazineDirOf, magazineFeedUrl, parseMagazineTree } from './magazineFeeds';
-import type { ParsedFeed, ParsedItem } from './types';
+import { feedFetch, type FetchImpl } from './config.js';
+import { errorText, feedMessages } from './messages.js';
+import { getYouTubeVideoId } from '../youtube.js';
+import { makeItem, parseFeed } from './parseFeed.js';
+import { escapeHtml, httpUrl, plainTextToParagraphs } from './feedMedia.js';
+import { resolveFeedUrl } from './rsshub.js';
+import { MAGAZINE_TREE_API, magazineDirOf, magazineFeedUrl, parseMagazineTree } from './magazineFeeds.js';
+import type { ParsedFeed, ParsedItem } from './types.js';
 
-type FetchImpl = typeof appFetch;
 
 /** 平台页面（YouTube、小宇宙）按浏览器 UA 去抓，不少页面对陌生 UA 给的是精简版。 */
 const BROWSER_UA =
@@ -138,10 +137,10 @@ async function resolveYouTube(u: URL, fetchImpl: FetchImpl): Promise<PlatformRes
   try {
     html = await fetchPage(`https://www.youtube.com${base}`, fetchImpl);
   } catch (e) {
-    throw new PlatformFeedError(i18n.t('feeds:errors.youtubeChannelFailed', { reason: e instanceof Error ? e.message : String(e) }));
+    throw new PlatformFeedError(feedMessages.youtubeChannelFailed(errorText(e)));
   }
   const channelId = extractYouTubeChannelId(html);
-  if (!channelId) throw new PlatformFeedError(i18n.t('feeds:errors.youtubeChannelNotFound'));
+  if (!channelId) throw new PlatformFeedError(feedMessages.youtubeChannelNotFound());
   return { feedUrl: youtubeChannelFeed(channelId) };
 }
 
@@ -165,10 +164,10 @@ async function resolveApplePodcast(id: string, fetchImpl: FetchImpl): Promise<Pl
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json() as ITunesLookup;
   } catch (e) {
-    throw new PlatformFeedError(i18n.t('feeds:errors.appleLookupFailed', { reason: e instanceof Error ? e.message : String(e) }));
+    throw new PlatformFeedError(feedMessages.appleLookupFailed(errorText(e)));
   }
   const hit = data.results?.find(r => typeof r.feedUrl === 'string' && r.feedUrl.trim());
-  if (!hit?.feedUrl) throw new PlatformFeedError(i18n.t('feeds:errors.appleNoFeed'));
+  if (!hit?.feedUrl) throw new PlatformFeedError(feedMessages.appleNoFeed());
   return { feedUrl: hit.feedUrl.trim(), ...(hit.collectionName ? { title: hit.collectionName } : {}) };
 }
 
@@ -232,7 +231,7 @@ function publicRssOf(podcast: XyzPodcast): string | null {
 /** 小宇宙节目页 HTML → ParsedFeed（单集 link 指向单集页；条目构造与音频链接写法与 RSS 共用 parseFeed 的 makeItem） */
 export function parseXiaoyuzhouPodcastPage(html: string, pageUrl: string): ParsedFeed {
   const podcast = extractXiaoyuzhouPodcast(html);
-  if (!podcast || !Array.isArray(podcast.episodes)) throw new PlatformFeedError(i18n.t('feeds:errors.xiaoyuzhouParseFailed'));
+  if (!podcast || !Array.isArray(podcast.episodes)) throw new PlatformFeedError(feedMessages.xiaoyuzhouParseFailed());
   const title = podcast.title?.trim() || podcast.author?.trim() || '小宇宙'; // i18n-exception: 平台名（品牌），写进数据库
   const items: ParsedItem[] = [];
   for (const ep of podcast.episodes) {
@@ -349,17 +348,17 @@ async function resolveXAccount(handle: string, fetchImpl: FetchImpl): Promise<Pl
   try {
     // 用 v2 的账号接口：老的 /<handle> 遇到不存在的账号不回 404，而是 302 跳到 FxEmbed 的 GitHub 页
     const res = await fetchImpl(`${FXTWITTER_API}/2/profile/${handle}`);
-    if (res.status === 404) throw new PlatformFeedError(i18n.t('feeds:errors.xAccountNotFound', { handle }));
+    if (res.status === 404) throw new PlatformFeedError(feedMessages.xAccountNotFound(handle));
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     data = await res.json() as typeof data;
   } catch (e) {
     if (e instanceof PlatformFeedError) throw e;
-    throw new PlatformFeedError(i18n.t('feeds:errors.xAccountFailed', { reason: e instanceof Error ? e.message : String(e) }));
+    throw new PlatformFeedError(feedMessages.xAccountFailed(errorText(e)));
   }
-  if (data.code === 404) throw new PlatformFeedError(i18n.t('feeds:errors.xAccountNotFound', { handle }));
+  if (data.code === 404) throw new PlatformFeedError(feedMessages.xAccountNotFound(handle));
   const user = data.user;
   if (data.code !== 200 || !user) {
-    throw new PlatformFeedError(i18n.t('feeds:errors.xAccountFailed', { reason: data.message ?? `code ${data.code}` }));
+    throw new PlatformFeedError(feedMessages.xAccountFailed(data.message ?? `code ${data.code}`));
   }
   const name = user.name?.trim();
   const screenName = user.screen_name?.trim() || handle;
@@ -454,7 +453,7 @@ function xPublished(status: FxStatus): string | null {
 export function parseXStatuses(json: unknown, handle: string, opts: { reposts?: boolean } = {}): ParsedFeed {
   const data = (json && typeof json === 'object' ? json : {}) as FxStatusesResponse;
   if (data.code !== 200 || !Array.isArray(data.results)) {
-    throw new PlatformFeedError(i18n.t('feeds:errors.xAccountFailed', { reason: data.message ?? `code ${data.code}` }));
+    throw new PlatformFeedError(feedMessages.xAccountFailed(data.message ?? `code ${data.code}`));
   }
   const own = handle.toLowerCase();
   let owner: FxUser | null = null;
@@ -504,7 +503,7 @@ export function parseXStatuses(json: unknown, handle: string, opts: { reposts?: 
  * 认平台：认出来返回订阅地址（或 NOT_A_FEED），认不出来返回 null 交给原来的发现四步。
  * 认出了但取不到时抛带原因的 Error。
  */
-export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = appFetch): Promise<PlatformResult> {
+export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = feedFetch): Promise<PlatformResult> {
   const u = parseUrl(input);
   if (!u) return null;
   const host = u.hostname.toLowerCase();
@@ -535,10 +534,10 @@ export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = 
     try {
       html = await fetchPage(pageUrl, fetchImpl);
     } catch (e) {
-      throw new PlatformFeedError(i18n.t('feeds:errors.xiaoyuzhouFetchFailed', { reason: e instanceof Error ? e.message : String(e) }));
+      throw new PlatformFeedError(feedMessages.xiaoyuzhouFetchFailed(errorText(e)));
     }
     const podcast = extractXiaoyuzhouPodcast(html);
-    if (!podcast) throw new PlatformFeedError(i18n.t('feeds:errors.xiaoyuzhouParseFailed'));
+    if (!podcast) throw new PlatformFeedError(feedMessages.xiaoyuzhouParseFailed());
     const rss = publicRssOf(podcast);
     if (rss) return { feedUrl: rss, ...(podcast.title ? { title: podcast.title } : {}) };
     // 校验一遍能拼出单集，订上之后第一次拉取才不会是空的
@@ -556,7 +555,7 @@ export async function resolvePlatformFeed(input: string, fetchImpl: FetchImpl = 
  */
 export async function fetchFeedDocument(
   feedUrl: string,
-  fetchImpl: FetchImpl = appFetch,
+  fetchImpl: FetchImpl = feedFetch,
   init: RequestInit = {},
 ): Promise<{ res: Response; parse: () => Promise<ParsedFeed> }> {
   if (isXiaoyuzhouPodcastUrl(feedUrl)) {

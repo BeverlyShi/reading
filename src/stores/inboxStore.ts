@@ -9,19 +9,18 @@
  * 动态的筛选（filters）与管理订阅的筛选 / 排序（manageFilters / manageSort）各存各的。
  * 换范围只清搜索词、主题筛选与订阅源筛选（两边都清）。
  *
- * 拉取由 feed/scheduler 驱动，store 只负责在有新条目或拉取失败时把结果拽上屏。
+ * 拉取在知识库服务里（架构 v2 任务 B2：定时拉取、关注、重试都在服务，界面关着也照拉）；
+ * 服务拉到新条目或拉取失败时发 feed / feedItems 变更，store 据此把结果拽上屏。
  */
 import { create } from 'zustand';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
-import type { FetchFeedResult } from '@/services/feed/fetchFeed';
 import { getApi } from '@/services/api';
-import { registerFeedRefresher } from '@/services/api/feedHandlers';
 import { onEntityChanges } from '@/services/api/onChanges';
+import { syncRssHubInstance } from '@/services/feed/rsshub';
 import { getYouTubeVideoId } from '@/services/youtube';
-import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/itemTime';
 import {
   DEFAULT_SORT, defaultFilters, defaultManageFilters, focusFeedState,
@@ -45,8 +44,8 @@ function reportWriteError(e: unknown) {
   toast.error(e instanceof Error ? i18n.t('feeds:errors.writeFailedWithReason', { reason: e.message }) : i18n.t('feeds:errors.writeFailed'));
 }
 
-// 调度器是应用级单例：init 可能被 StrictMode 调两次，多起一个 60s 定时器就等于双倍敲人家的站。
-let scheduler: FeedScheduler | null = null;
+// 变更订阅是应用级单例：init 可能被 StrictMode 调两次
+let initialized = false;
 
 // 取消订阅还在撤销窗口里的源 → 它那一批的真删定时器。窗口内只从界面上拿掉、库里原样留着，
 // 撤销 = 从库里原样读回（已看状态、历史消息都在）；窗口过了才真删（连条目一起）。
@@ -177,35 +176,18 @@ interface InboxStore {
 }
 
 /**
- * 拉一个源并把结果拽上屏：调度器每个源走它，「重试」也走它。
- * 拉完一个源就拽（scheduler 没有「一轮结束」的回调，而且边拉边上屏比等一整轮更像回事）；
- * 304 和无新增的那些不刷，免得每分钟白重排一次列表。
- */
-async function fetchAndPublish(feed: Feed): Promise<FetchFeedResult> {
-  // 撤销窗口里的源马上要删，不再敲人家的站
-  if (pendingUnsubscribe.has(feed.id)) return { outcome: 'notModified', added: 0 };
-  // 拉取与解析（RSS/Atom 解析器、各平台适配）按需加载，不进首包
-  const { fetchFeed } = await import('@/services/feed/fetchFeed');
-  const result = await fetchFeed(feed);
-  const store = useInboxStore.getState();
-  useInboxStore.setState({ lastFetchedAt: Date.now() });
-  if (result.added > 0 || result.outcome === 'failed') {
-    await store.loadFeeds();
-    await store.loadItems();
-    await store.refreshUnseenToday();
-  }
-  return result;
-}
-
-/**
- * 订阅契约的变更（助手关注 / 取关 / 改设置 / 标记已看、速递拉新等经 feeds.* 的写入）：按实体重读对应那块。
- * 界面自己的按钮仍是乐观更新直写 feedRepo，不经这里。同一批里的变更合并成一次重读。
+ * 订阅的变更（服务定时拉到新条目、助手关注 / 取关 / 改设置 / 标记已看、速递拉新等经 feeds.* 的写入）：按实体重读对应那块。
+ * 界面自己的按钮是乐观更新（内存先改好）再经 feedRepo 写：自己这次写引起的批次跳过，不整表重读。
+ * 同一批里的变更合并成一次重读。
  */
 let unsubscribeChanges: (() => void) | null = null;
 function subscribeFeedChanges() {
   if (unsubscribeChanges) return;
-  unsubscribeChanges = onEntityChanges(getApi(), ['feed', 'feedFolder', 'feedItems'], changes => {
+  unsubscribeChanges = onEntityChanges(getApi(), ['feed', 'feedFolder', 'feedItems'], (changes, msg) => {
+    if (msg.type === 'changes' && msg.origin === 'ui' && feedRepo.ownFeedWritesInFlight() > 0) return;
     const store = useInboxStore.getState();
+    // 服务拉完一个源（有新条目或失败）发来的
+    if (msg.type === 'changes' && msg.origin === 'service') useInboxStore.setState({ lastFetchedAt: Date.now() });
     const removedFeeds = changes?.filter(c => c.entity === 'feed' && c.op === 'remove').map(c => c.key) ?? [];
     const removedFolders = changes?.filter(c => c.entity === 'feedFolder' && c.op === 'remove').map(c => c.key) ?? [];
     const touches = (entity: string) => !changes || changes.some(c => c.entity === entity);
@@ -248,11 +230,10 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     } finally {
       set({ loading: false });
     }
-    if (scheduler) return;
-    scheduler = createFeedScheduler({ repo: feedRepo, fetchFeed: fetchAndPublish });
-    scheduler.start();
-    registerFeedRefresher(() => get().refreshNow());
+    if (initialized) return;
+    initialized = true;
     subscribeFeedChanges();
+    void syncRssHubInstance();
   },
 
   async loadFeeds() {
@@ -414,14 +395,14 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   /**
-   * 手动刷新走调度器自己那一轮：并发上限、失败兜底、14 天归档 sweep 都在里面，
+   * 手动刷新走服务里调度器自己那一轮：并发上限、失败兜底、14 天归档 sweep 都在里面，
    * 这里再写一遍等于两份口径。没到间隔的源本轮不拉——按点刷新不该变成挨个敲人家的站。
    */
   async refreshNow() {
-    if (!scheduler) return;
     set({ loading: true });
     try {
-      await scheduler.runOnce();
+      await feedRepo.refreshDueFeeds();
+      set({ lastFetchedAt: Date.now() });
     } finally {
       set({ loading: false });
     }
@@ -432,9 +413,9 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     if (!feed) return { ok: false, error: i18n.t('feeds:errors.feedGone') };
     let thrown: string | undefined;
     try {
-      await fetchAndPublish(feed);
+      await feedRepo.refreshFeeds([feedId]);
     } catch (e) {
-      // fetchFeed 自己会把拉取错误记进库；能抛到这里的是落库本身出了错
+      // 拉取错误服务自己会记进库；能抛到这里的是落库或连接本身出了错
       thrown = e instanceof Error ? e.message : String(e);
     }
     await get().loadFeeds();
@@ -445,17 +426,14 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     return { ok: false, error: thrown ?? after?.lastError ?? i18n.t('feeds:errors.fetchFailed') };
   },
 
+  /** 关注在服务里走（发现 → 判重 → 登记 → 抓图标 → 首次拉取）；登记完、图标到了都有变更，侧栏先亮出来 */
   async addFeed(url, folderId = null) {
-    const { followFeed } = await import('@/services/feed/followFeed');
-    const feed = await followFeed(url, {
-      folderId,
-      existing: get().feeds,
-      onInserted: () => get().loadFeeds(),
-      onIcon: (feedId, iconDataUrl) => set({ feeds: get().feeds.map(f => (f.id === feedId ? { ...f, iconDataUrl } : f)) }),
-    });
+    const { feedId } = await getApi().call('feeds.follow', { url, folderId });
     await get().loadFeeds();
     await get().loadItems();
     await get().refreshUnseenToday();
+    const feed = get().feeds.find(f => f.id === feedId) ?? (await feedRepo.listFeeds()).find(f => f.id === feedId);
+    if (!feed) throw new Error(i18n.t('feeds:errors.feedGone'));
     return feed;
   },
 
@@ -624,8 +602,8 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
       }
     }
     await get().loadFeeds();
-    // 新源都还没拉过，一律算到期，交给调度器跑一轮（并发上限也在它那儿）
-    if (added.length) await scheduler?.runOnce();
+    // 新源都还没拉过，现在就拉一遍（服务里逐个拉，拉完才返回）
+    if (added.length) await feedRepo.refreshFeeds(added).catch(e => console.warn('[inbox] first fetch failed', e));
     await get().loadItems();
     await get().refreshUnseenToday();
     return added;

@@ -22,6 +22,10 @@ const repo = vi.hoisted(() => ({
 }));
 
 vi.mock('@/services/feed/feedRepo', () => ({
+  // 界面 feedRepo 壳的几样（架构 v2 任务 B2：拉取在服务里，壳只转一句）
+  refreshFeeds: async () => undefined,
+  refreshDueFeeds: async () => undefined,
+  ownFeedWritesInFlight: () => 0,
   listFeeds: repo.listFeeds,
   insertFeed: repo.insertFeed,
   setItemStatus: repo.setItemStatus,

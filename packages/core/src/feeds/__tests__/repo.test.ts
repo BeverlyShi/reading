@@ -2,31 +2,35 @@
 /**
  * 收件箱 · feeds / feed_items 读写
  *
- * 与 bookService 集成测试同一路数：mock 掉 getDb / isTauri，钉住发出去的 SQL 与参数，
+ * 给 createFeedRepo 一个桩连接，钉住发出去的 SQL 与参数，
  * 以及行→对象的映射。SQL 拼装（筛选、UPDATE 列白名单）是纯函数，直接单测。
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('../../src/services/env', () => ({ isTauri: () => true }));
-
 const dbExecute = vi.fn().mockResolvedValue({ rowsAffected: 1, lastInsertId: 0 });
 const dbSelect = vi.fn().mockResolvedValue([]);
 const executeBatchAtomic = vi.fn().mockResolvedValue(undefined);
-vi.mock('../../src/services/db', () => ({
-  getDb: async () => ({ execute: dbExecute, select: dbSelect }),
-  executeBatchAtomic: (...args: unknown[]) => executeBatchAtomic(...args),
-}));
 
 import {
-  buildListItemsQuery, buildSearchItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem,
+  buildListItemsQuery, buildSearchItemsQuery, buildUpdateFeedSql, toFeed, toFeedItem, toFeedFolder,
+  buildUpdateByIdsBatch, createFeedRepo,
+} from '../repo.js';
+import type { ParsedItem } from '../types.js';
+
+// 消毒另测（service/__tests__/feeds.test.ts）；这里钉 SQL，正文原样过
+const repo = createFeedRepo({
+  db: { execute: dbExecute, select: dbSelect },
+  batch: (statements) => executeBatchAtomic(statements),
+  sanitizeHtml: (html) => html,
+});
+const {
   countItemsByFeed, countUpdatesByFeed, findItemsByIdPrefix,
   listFeeds, listDueFeeds, insertFeed, updateFeed, deleteFeed,
   insertItemsIgnore, listItems, setItemStatus, updateItemContent, markFeedSeen, markSaved, unmarkSaved,
   countUnseenSince, archiveOlderThan,
-  toFeedFolder, listFolders, insertFolder, renameFolder, deleteFolder, setFeedFolder,
-  buildUpdateByIdsBatch, setFeedsFolder, setFeedsEnabled, setItemsStatus,
-} from '../../src/services/feed/feedRepo';
-import type { ParsedItem } from '../../src/services/feed/types';
+  listFolders, insertFolder, renameFolder, deleteFolder, setFeedFolder,
+  setFeedsFolder, setFeedsEnabled, setItemsStatus,
+} = repo;
 
 const FEED_ROW = {
   id: 'f1', title: '灯下漫笔', url: 'https://a.example.com/feed.xml',

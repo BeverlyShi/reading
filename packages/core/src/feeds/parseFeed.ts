@@ -12,10 +12,10 @@
  * 畸形到 feedsmith 都不认的输入直接抛 Error，由拉取侧记进 last_error，不影响别的源。
  */
 import { parseFeed as parseAnyFeed } from 'feedsmith';
-import { sanitizeArticleHtml } from '../htmlSanitize';
-import { decodeEntities } from './decodeEntities';
-import { feedAudioParagraph, httpUrl, plainTextToParagraphs } from './feedMedia';
-import type { ParsedFeed, ParsedItem } from './types';
+import { parseHtmlDocument } from './dom.js';
+import { decodeEntities } from './decodeEntities.js';
+import { feedAudioParagraph, httpUrl, plainTextToParagraphs } from './feedMedia.js';
+import type { ParsedFeed, ParsedItem } from './types.js';
 
 /** 摘要上限，与 feed_items.summary 的口径一致。 */
 const SUMMARY_MAX = 300;
@@ -58,8 +58,9 @@ export function hashString(input: string): string {
  */
 export function stripHtml(html: string): string {
   let text: string;
-  if (typeof DOMParser !== 'undefined') {
-    text = new DOMParser().parseFromString(html, 'text/html').body?.textContent ?? '';
+  const doc = parseHtmlDocument(html);
+  if (doc) {
+    text = doc.body?.textContent ?? '';
   } else {
     text = html.replace(/<[^>]*>/g, ' ');
   }
@@ -81,9 +82,10 @@ export function toTimestamp(value: string | undefined | null): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/** 正文原样留着：消毒在入库那一步（repo.insertItemsIgnore，宿主给消毒函数），预览只看标题用不着 */
 function toContentHtml(raw: string | null | undefined): string | null {
   if (!raw || !raw.trim()) return null;
-  return sanitizeArticleHtml(raw);
+  return raw;
 }
 
 // ── 播客与视频 ──────────────────────────────────────────────────────────────

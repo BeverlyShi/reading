@@ -19,7 +19,7 @@ import {
   xFeedUrl,
   xHandleOf,
 } from '../../src/services/feed/platformFeeds';
-import { discoverFeed } from '../../src/services/feed/discoverFeed';
+import { discoverFeed } from '@reading/core/feeds/discoverFeed';
 import { looksLikeFeedAddress, normalizeFeedAddress, previewFeed } from '../../src/services/feed/previewFeed';
 
 const fixture = (name: string) => readFileSync(resolve(process.cwd(), 'tests/fixtures/feed', name), 'utf-8');

@@ -5,7 +5,8 @@
  * 能过现有消毒器、不用放开 audio 标签；阅读面板认到它就换成播放器，收进主题时据它改走播客导入。
  *
  * 这里不引消毒器（DOMPurify 拖着 DOM 环境）：收进主题那条链路只读不写，保持轻。
- */
+ */import { parseHtmlDocument } from './dom.js';
+
 
 /** 正文里标记音频地址的那个链接的 class */
 export const FEED_AUDIO_CLASS = 'feed-audio';
@@ -41,10 +42,8 @@ export function feedAudioParagraph(audioUrl: string): string {
 /** 从条目正文里取音频地址（没有就 null）；有 DOM 用 DOM，没有退回正则 */
 export function feedAudioUrl(contentHtml: string | null | undefined): string | null {
   if (!contentHtml || !contentHtml.includes(FEED_AUDIO_CLASS)) return null;
-  if (typeof DOMParser !== 'undefined') {
-    const doc = new DOMParser().parseFromString(contentHtml, 'text/html');
-    return httpUrl(doc.querySelector(`a.${FEED_AUDIO_CLASS}`)?.getAttribute('href'));
-  }
+  const doc = parseHtmlDocument(contentHtml);
+  if (doc) return httpUrl(doc.querySelector(`a.${FEED_AUDIO_CLASS}`)?.getAttribute('href'));
   const m = contentHtml.match(/<a[^>]*class="feed-audio"[^>]*href="([^"]+)"/) ?? contentHtml.match(/<a[^>]*href="([^"]+)"[^>]*class="feed-audio"/);
   return m ? httpUrl(m[1].replace(/&amp;/g, '&')) : null;
 }

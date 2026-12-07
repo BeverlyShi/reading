@@ -5,7 +5,7 @@
  * 并发上限、start 立即跑一轮再按 tick 走、页面不可见跳过、stop 之后不再跑。
  */
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { createFeedScheduler } from '../../src/services/feed/scheduler';
+import { createFeedScheduler } from '@reading/core/feeds/scheduler';
 import type { Feed } from '../../src/services/feed/types';
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -126,29 +126,15 @@ describe('start / stop', () => {
     scheduler.stop();
   });
 
-  it('页面不可见时跳过这一 tick，回到前台补上', async () => {
+  it('定时器不看页面可见性：调度器跑在知识库服务里，界面在后台、关着都照拉', async () => {
     vi.useFakeTimers();
     const repo = makeRepo([]);
     const scheduler = createFeedScheduler({ repo, fetchFeed: async () => undefined, tickMs: 1000, now: () => 0 });
-
-    let visibility: DocumentVisibilityState = 'hidden';
-    const original = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
-    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
-    try {
-      scheduler.start();          // 启动那一轮不看可见性
-      await flush();
-      expect(repo.dueCalls).toHaveLength(1);
-
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(repo.dueCalls).toHaveLength(1);   // 不可见，跳过
-
-      visibility = 'visible';
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(repo.dueCalls).toHaveLength(2);   // 回前台补一轮
-      scheduler.stop();
-    } finally {
-      delete (document as unknown as Record<string, unknown>).visibilityState;
-      if (original) Object.defineProperty(Document.prototype, 'visibilityState', original);
-    }
+    scheduler.start();
+    await flush();
+    expect(repo.dueCalls).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(repo.dueCalls).toHaveLength(2);
+    scheduler.stop();
   });
 });

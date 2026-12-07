@@ -17,8 +17,8 @@ import {
   resolvePlatformFeed,
   youtubeChannelFeed,
 } from '../../src/services/feed/platformFeeds';
-import { discoverFeed } from '../../src/services/feed/discoverFeed';
-import { parseFeed } from '../../src/services/feed/parseFeed';
+import { discoverFeed } from '@reading/core/feeds/discoverFeed';
+import { parseFeed } from '@reading/core/feeds/parseFeed';
 import { previewFeed } from '../../src/services/feed/previewFeed';
 
 const fixture = (name: string) => readFileSync(resolve(process.cwd(), 'tests/fixtures/feed', name), 'utf-8');

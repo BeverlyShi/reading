@@ -43,6 +43,7 @@ import { DataDoctor } from './doctor/index.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 import { createWikiHandlers } from './wikiHandlers.js';
+import { startServiceFeeds } from './feedService.js';
 import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
@@ -73,6 +74,8 @@ export interface KnowledgeServiceOptions {
   migrate?: boolean;
   /** wiki 页面索引（任务 9a）：watch 关掉文件监听（测试自己喂变化），watchDebounceMs 改防抖 */
   wikiIndex?: { watch?: boolean; watchDebounceMs?: number };
+  /** 订阅（任务 B2）：schedule = false 不起定时拉取（测试）；tickMs 调定时器间隔 */
+  feeds?: { schedule?: boolean; tickMs?: number };
   /**
    * 模型网关（models.*）的接线。缺省：全局 fetch；Key 经 readProviderKey（环境变量 → 主进程交来的那份），
    * 都没有再看 settings 里早年的明文行（只读；迁进钥匙串仍由界面的设置页做）。测试里换成假的。
@@ -457,6 +460,16 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     ...opts.transcribe,
   });
   Object.assign(handlers, createTranscribeHandlers(transcribe));
+  // 订阅与速递（架构 v2 任务 B2）：数据、定时拉取、关注、速递文件都在服务里，界面关着到期的源也照样拉
+  const feeds = startServiceFeeds({
+    repo,
+    bus,
+    currentRoot: () => wikiIndex.currentRoot,
+    note,
+    ...(opts.feeds?.schedule === false ? { schedule: false } : {}),
+    ...(opts.feeds?.tickMs !== undefined ? { tickMs: opts.feeds.tickMs } : {}),
+  });
+  Object.assign(handlers, feeds.handlers);
   // 数据体检（任务 A3）：只读为主，自动修复限派生物与垃圾；结果写诊断日志，不打扰用户
   const dataDoctor = new DataDoctor({ db: repo.db, exclusive: repo.exclusive, dataDir, wiki: wikiIndex, note });
   doctor = dataDoctor;
@@ -540,6 +553,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
       // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去
       wikiWrites.close();
       transcribe.close();
+      feeds.close();
       wikiIndex.close();
       unsubscribeRoot();
       unsubscribePaths();

@@ -15,7 +15,7 @@
  * 文件夹下面按年归档的旧刊（`01_economist/2025/te_2025.01.04/`）也认；仓库会删掉很老的期，
  * 删掉的那些已入库的条目不受影响，只是点开下载会失败。
  */
-import type { ParsedFeed, ParsedItem } from './types';
+import type { ParsedFeed, ParsedItem } from './types.js';
 
 export const MAGAZINE_REPO = 'hehonghui/awesome-english-ebooks';
 const BRANCH = 'master';

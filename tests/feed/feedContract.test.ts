@@ -1,13 +1,13 @@
 /**
- * 订阅类工具走契约（任务 13）
+ * 订阅类工具走契约（任务 13；架构 v2 任务 B2 起 handler 在 core/service/feeds.ts，服务与进程内同一份）
  *
  * 覆盖：
- *   - feeds.* / digests.* 的进程内 handler：写入落 feedRepo / wikiService，并在同一批里发对应实体的变更
- *     （origin 与 requestId 回填）；查询不发变更；byFetchedAt 走速递窗口那句；refreshDue 没登记调度器回 unavailable。
+ *   - feeds.* / digests.* 的 handler：写入落仓储 / 速递文件，并在同一批里发对应实体的变更
+ *     （origin 与 requestId 回填）；查询不发变更；byFetchedAt 走速递窗口那句；refreshDue 限时跑调度器的一轮。
  *   - 助手经 feedDeps（工具依赖）关注 / 取关 / 标记已看 / 删分类后，订阅页的 inboxStore 跟着变更即时重读；
  *     取关的源从订阅源筛选里拿掉，正看着被删的分类就退回「全部」。
  *   - 速递写入发 digest 变更，取代 reading:digest-written 窗口事件。
- * feedRepo、wikiService、followFeed 全部桩掉，不碰库与网络。
+ * 仓储（createFeedRepo）、界面的 feedRepo 壳、wikiService、followFeed 全部桩掉，不碰库与网络。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChangeMessage } from '@reading/core/api';
@@ -45,13 +45,19 @@ const repo = vi.hoisted(() => ({
     db.folders = (db.folders as Array<{ id: string }>).filter(f => f.id !== id);
     db.feeds = (db.feeds as Array<{ folderId: string | null }>).map(f => (f.folderId === id ? { ...f, folderId: null } : f));
   }),
-  listDueFeeds: vi.fn(async () => []),
+  listDueFeeds: vi.fn(async (): Promise<unknown[]> => []),
   archiveOlderThan: vi.fn(async () => 0),
+  // 界面 feedRepo 壳多出来的几样
+  ownFeedWritesInFlight: () => 0,
+  refreshFeeds: vi.fn(async () => undefined),
+  refreshDueFeeds: vi.fn(async () => undefined),
 }));
+// 服务（这里是进程内）那份仓储与界面的壳都指向同一个桩
+vi.mock('@reading/core/feeds/repo', () => ({ createFeedRepo: () => repo }));
 vi.mock('@/services/feed/feedRepo', () => repo);
 
 const follow = vi.hoisted(() => ({ followFeed: vi.fn() }));
-vi.mock('@/services/feed/followFeed', () => follow);
+vi.mock('@reading/core/feeds/followFeed', () => follow);
 
 const wiki = vi.hoisted(() => ({
   files: new Map<string, string>(),
@@ -67,7 +73,8 @@ const wiki = vi.hoisted(() => ({
 vi.mock('@/services/wiki/wikiService', () => wiki);
 
 import { ChangeBus, createInProcessApi } from '@reading/core/api';
-import { createFeedHandlers, registerFeedRefresher } from '@/services/api/feedHandlers';
+import { createFeedService } from '@reading/core/service/feeds';
+import { inProcessDigestStore } from '@/services/api/inProcessFeeds';
 import { getApi } from '@/services/api';
 import { feedMcpToolDeps } from '@/services/mcpBridge/feedDeps';
 import { useInboxStore } from '@/stores/inboxStore';
@@ -91,7 +98,14 @@ function makeApi(origin: 'ui' | 'agent' = 'agent') {
   const bus = new ChangeBus('t');
   const seen: ChangeMessage[] = [];
   bus.subscribe(m => seen.push(m));
-  return { api: createInProcessApi(createFeedHandlers(bus), bus, origin), seen, bus };
+  const service = createFeedService({
+    db: { execute: vi.fn(), select: vi.fn() },
+    batch: vi.fn(),
+    sanitizeHtml: html => html,
+    bus,
+    digests: inProcessDigestStore(),
+  });
+  return { api: createInProcessApi(service.handlers, bus, origin), seen, bus };
 }
 
 beforeEach(() => {
@@ -167,14 +181,13 @@ describe('feeds.* / digests.* handler', () => {
     expect(seen[0].type === 'changes' && seen[0].changes).toEqual([{ entity: 'digest', op: 'upsert', key: '2026-12-05' }]);
   });
 
-  it('拉新：没登记调度器回 unavailable；登记了就限时跑一轮', async () => {
+  it('拉新：跑调度器的一轮；拉不完到点按库里现有的答', async () => {
     const { api } = makeApi();
-    await expect(api.call('feeds.refreshDue', { timeoutMs: 10 })).rejects.toMatchObject({ code: 'unavailable' });
-    const run = vi.fn(() => new Promise<void>(() => {})); // 永远拉不完
-    const off = registerFeedRefresher(run);
+    await expect(api.call('feeds.refreshDue', {})).resolves.toEqual({ jobId: null });
+    expect(repo.listDueFeeds).toHaveBeenCalledTimes(1);
+    expect(repo.archiveOlderThan).toHaveBeenCalledTimes(1);
+    repo.listDueFeeds.mockImplementationOnce(() => new Promise<unknown[]>(() => {})); // 永远拉不完
     await expect(api.call('feeds.refreshDue', { timeoutMs: 5 })).resolves.toEqual({ jobId: null });
-    expect(run).toHaveBeenCalledTimes(1);
-    off();
   });
 
   it('参数不合格在边界拦下（invalid_args），不碰库', async () => {
@@ -235,7 +248,7 @@ describe('助手经工具依赖写入 → 订阅页即时更新', () => {
     expect(state.feeds.find(f => f.id === 'a')?.folderId).toBeNull();
   });
 
-  it('速递写入：发 digest 变更，开着的 wiki 编辑器经过渡桥收到外部写入', async () => {
+  it('速递写入：发 digest 变更，开着的 wiki 编辑器收到外部写入（followDigestWrites）', async () => {
     const seen: ChangeMessage[] = [];
     getApi().onChange(m => seen.push(m));
     await feedMcpToolDeps.writeDigest('2026-12-05', '---\nkind: digest\n---\n');

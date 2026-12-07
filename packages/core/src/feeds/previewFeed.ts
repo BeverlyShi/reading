@@ -8,10 +8,10 @@
  *
  * 只读不写：订阅仍走 inboxStore.addFeed（会再发现一次——直链那步当场命中，多一个请求，换来入库只有一条路）。
  */
-import { appFetch } from '../httpClient';
-import { discoverFeed } from './discoverFeed';
-import { PlatformFeedError, fetchFeedDocument, xFeedUrl } from './platformFeeds';
-import { isRssHubUrl } from './rsshub';
+import { feedFetch, type FetchImpl } from './config.js';
+import { discoverFeed } from './discoverFeed.js';
+import { PlatformFeedError, fetchFeedDocument, xFeedUrl } from './platformFeeds.js';
+import { isRssHubUrl } from './rsshub.js';
 
 /** 预览里最多列几篇最近的文章 */
 export const PREVIEW_ITEMS = 3;
@@ -52,7 +52,7 @@ export function normalizeFeedAddress(input: string): string {
   return `https://${s}`;
 }
 
-async function fetchParsed(feedUrl: string, fetchImpl: typeof appFetch) {
+async function fetchParsed(feedUrl: string, fetchImpl: FetchImpl) {
   try {
     const { res, parse } = await fetchFeedDocument(feedUrl, fetchImpl, { headers: { 'User-Agent': 'Wenji/1.0' } });
     if (!res.ok) return null;
@@ -68,10 +68,10 @@ function hostOf(url: string): string {
 
 export async function previewFeed(
   input: string,
-  deps: { discover?: typeof discoverFeed; fetchImpl?: typeof appFetch } = {},
+  deps: { discover?: typeof discoverFeed; fetchImpl?: FetchImpl } = {},
 ): Promise<FeedPreview> {
   const discover = deps.discover ?? discoverFeed;
-  const fetchImpl = deps.fetchImpl ?? appFetch;
+  const fetchImpl = deps.fetchImpl ?? feedFetch;
   const url = normalizeFeedAddress(input);
 
   if (isRssHubUrl(url)) {
