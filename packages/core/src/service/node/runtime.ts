@@ -32,6 +32,7 @@ import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js'
 import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createModelService } from '../models.js';
 import { createSettingsHandlers, settingsRepo } from '../settings.js';
+import { createLibraryHandlers } from '../library.js';
 import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
@@ -286,6 +287,8 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     ...createSettingsHandlers(repo.db, bus),
     ...models.handlers,
     ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => repo.backup() }),
+    // 书库元数据与阅读进度（任务 16b）
+    ...createLibraryHandlers(repo.db, bus),
   };
 
   const server = new ServiceServer({
