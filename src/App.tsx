@@ -183,7 +183,7 @@ function App() {
   // 迁走的页面：导航栈里停着它的那一屏换到新路径（总结走输出文档那一屏），返回不会落到已删掉的旧页上
   useSourcePageMigration();
   // 页头去掉页面关系、概念页 / 实体页退役这两个内容迁移已搬进知识库服务，按内容版本号在服务启动时跑
-  // （见 packages/core/src/service/migrations/）。下面两个要挪文件，等后端有了 files.move 再搬。
+  // （见 packages/core/src/service/migrations/）。内容总结与下面的学习计划两个要挪文件，等后端有了 files.move 再搬。
   // 学习计划装进计划文件夹：老结构（计划建在主题根、数据 .data/plan.json）逐个主题迁一次，计划文件夹改了名对回登记表（见 useLearningPlanMigration）
   useLearningPlanMigration();
   // 「主题介绍.md」每行补上研究状态、缺行的主题补一行，每个 wiki 根一次（见 useTopicIntroUpgrade）
