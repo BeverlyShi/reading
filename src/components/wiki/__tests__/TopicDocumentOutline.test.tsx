@@ -15,6 +15,9 @@ function scrollContainer(body: HTMLElement) {
   return { current: container };
 }
 
+/** 目录的重查与当前章节都按帧合批：等一帧 */
+const nextFrame = () => act(() => new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); }));
+
 function position(heading: Element, top: number, container: HTMLElement) {
   heading.getBoundingClientRect = () => ({ top: 100 + top - container.scrollTop } as DOMRect);
 }
@@ -28,11 +31,14 @@ describe('TopicDocumentOutline', () => {
 
     const heading = document.createElement('h2');
     await act(async () => { heading.textContent = '学习目标'; body.append(heading); });
+    await nextFrame();
     expect(screen.getByRole('button', { name: '学习目标' })).toBeInTheDocument();
     await act(async () => { heading.firstChild!.textContent = '学习计划'; });
+    await nextFrame();
     expect(screen.queryByRole('button', { name: '学习目标' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '学习计划' })).toBeInTheDocument();
     await act(async () => { heading.remove(); });
+    await nextFrame();
     expect(screen.getByText('添加正文标题后会显示在这里。')).toBeInTheDocument();
   });
 
@@ -120,8 +126,10 @@ describe('TopicDocumentOutline', () => {
     expect(screen.getByRole('button', { name: '新文档' })).toBeInTheDocument();
 
     await act(async () => { oldBody.innerHTML = '<h2>旧文档的后续编辑</h2>'; });
+    await nextFrame();
     expect(screen.queryByRole('button', { name: '旧文档的后续编辑' })).not.toBeInTheDocument();
     await act(async () => { newBody.innerHTML = '<h2>新文档的后续编辑</h2>'; });
+    await nextFrame();
     expect(screen.getByRole('button', { name: '新文档的后续编辑' })).toBeInTheDocument();
     rerender(<TopicDocumentOutline body={null} scrollRef={{ current: null }} />);
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
@@ -150,7 +158,7 @@ describe('CollapsibleOutline', () => {
     expect(screen.getByRole('button', { name: '二、怎么用' })).toBeInTheDocument();
   });
 
-  it('收起时那根加长的横线跟着滚动走到读到的那一节', () => {
+  it('收起时那根加长的横线跟着滚动走到读到的那一节', async () => {
     const body = document.createElement('div');
     body.innerHTML = '<h2>第一章</h2><p>内容</p><h2>第二章</h2>';
     const headings = body.querySelectorAll('h2');
@@ -158,11 +166,13 @@ describe('CollapsibleOutline', () => {
     position(headings[0], 240, scrollRef.current);
     position(headings[1], 800, scrollRef.current);
     render(<Harness body={body} scrollRef={scrollRef} initial={false} />);
+    await nextFrame();
     expect(dashes()).toEqual(['active', '']);
     act(() => {
       scrollRef.current.scrollTop = 750;
       scrollRef.current.dispatchEvent(new Event('scroll'));
     });
+    await nextFrame();
     expect(dashes()).toEqual(['', 'active']);
   });
 
