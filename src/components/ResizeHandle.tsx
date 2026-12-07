@@ -19,6 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 import { clampPanelWidth } from '@/stores/panelWidthStore';
+import { useLatest } from '@/hooks/useLatest';
 
 type ResizeAxis = 'x' | 'y' | 'both';
 
@@ -70,8 +71,7 @@ export function ResizeHandle({
   const startH = useRef(0);
 
   // 把最新 props 收进 ref，供「稳定身份」的监听器在拖拽中读取当前值。
-  const latest = useRef({ panel, width, onResize, onCommit, onActiveChange, clamp, axis, edge, height, onResizeHeight, clampHeight });
-  latest.current = { panel, width, onResize, onCommit, onActiveChange, clamp, axis, edge, height, onResizeHeight, clampHeight };
+  const latest = useLatest({ panel, width, onResize, onCommit, onActiveChange, clamp, axis, edge, height, onResizeHeight, clampHeight });
 
   // 真正挂到 window 的两个函数：用 useRef 初始化一次，身份永不变 → 增删监听始终配对。
   const onMove = useRef((e: MouseEvent) => {

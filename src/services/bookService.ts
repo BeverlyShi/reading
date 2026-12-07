@@ -6,7 +6,6 @@ import { coverToDataUrl, metaToBook } from './library/bookMeta';
 import { flushProgressWrites, queueProgressWrite } from './library/progressWriter';
 import { saveBookPages } from './contentRawService';
 import { refreshBookText, removeBookText } from './bookTextService';
-import { getParser, hasParserFor } from './parsers';
 import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
@@ -367,8 +366,10 @@ export async function importBook(
       if (same.length > 0) throw new DuplicateBookError(same[0].id);
     }
   }
+  // 解析器（pdf.js、epub.js、Readability……）很重，导入时才加载，不进首包
+  const parsers = await import('./parsers');
   // 没有解析器的格式（图片、Office、压缩包……）：只存放，不解析
-  if (folderRoot() && source.type === 'path' && !isUrlSource && !hasParserFor(inputPath)) {
+  if (folderRoot() && source.type === 'path' && !isUrlSource && !parsers.hasParserFor(inputPath)) {
     return importPlainFile(inputPath, localHash, opts);
   }
 
@@ -391,7 +392,7 @@ export async function importBook(
     const arxivId = arxivIdOf(normalizedUrl);
     const metaTask = arxivId ? fetchArxivMeta(arxivId) : Promise.resolve(null);
     const parseSource: ParseSource = { type: 'path', path: localPath };
-    const parser = getParser(parseSource);
+    const parser = parsers.getParser(parseSource);
     const parsed = await parser.quickParse(parseSource);
     return {
       parseSource, parser, parsed,
@@ -406,7 +407,7 @@ export async function importBook(
   if (guessedPdfPath) {
     plan = await parseRemotePdf(guessedPdfPath);
   } else {
-    const parser = getParser(source);
+    const parser = parsers.getParser(source);
     try {
       plan = { parseSource: source, parser, parsed: await parser.quickParse(source), remote: null };
     } catch (err) {

@@ -16,13 +16,10 @@ import { toast } from 'sonner';
 import i18n from '@/i18n';
 import * as feedRepo from '@/services/feed/feedRepo';
 import type { FeedPatch } from '@/services/feed/feedRepo';
-import { fetchFeed, type FetchFeedResult } from '@/services/feed/fetchFeed';
-import { followFeed } from '@/services/feed/followFeed';
+import type { FetchFeedResult } from '@/services/feed/fetchFeed';
 import { getApi } from '@/services/api';
 import { registerFeedRefresher } from '@/services/api/feedHandlers';
 import { onEntityChanges } from '@/services/api/onChanges';
-import { saveToLibrary } from '@/services/feed/saveToLibrary';
-import { fetchFullContent } from '@/services/feed/fetchFullContent';
 import { getYouTubeVideoId } from '@/services/youtube';
 import { createFeedScheduler, type FeedScheduler } from '@/services/feed/scheduler';
 import { startOfDay } from '@/services/feed/itemTime';
@@ -187,6 +184,8 @@ interface InboxStore {
 async function fetchAndPublish(feed: Feed): Promise<FetchFeedResult> {
   // 撤销窗口里的源马上要删，不再敲人家的站
   if (pendingUnsubscribe.has(feed.id)) return { outcome: 'notModified', added: 0 };
+  // 拉取与解析（RSS/Atom 解析器、各平台适配）按需加载，不进首包
+  const { fetchFeed } = await import('@/services/feed/fetchFeed');
   const result = await fetchFeed(feed);
   const store = useInboxStore.getState();
   useInboxStore.setState({ lastFetchedAt: Date.now() });
@@ -364,6 +363,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     const feed = get().feeds.find(f => f.id === item.feedId);
     if (!feed) throw new Error(i18n.t('feeds:errors.itemFeedDeleted'));
     const prevStatus = item.status;
+    const { saveToLibrary } = await import('@/services/feed/saveToLibrary');
     const { bookId, created } = await saveToLibrary(item, feed);
     set({ items: get().items.map(i => (i.id === itemId ? { ...i, status: 'saved', savedBookId: bookId } : i)) });
     await get().refreshUnseenToday();
@@ -394,6 +394,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
     const link = item.link;
     const task = (async () => {
       try {
+        const { fetchFullContent } = await import('@/services/feed/fetchFullContent');
         const html = await fetchFullContent(link);
         if (!html) return;
         await feedRepo.updateItemContent(itemId, html);
@@ -445,6 +446,7 @@ export const useInboxStore = create<InboxStore>((set, get) => ({
   },
 
   async addFeed(url, folderId = null) {
+    const { followFeed } = await import('@/services/feed/followFeed');
     const feed = await followFeed(url, {
       folderId,
       existing: get().feeds,

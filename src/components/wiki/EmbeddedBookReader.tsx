@@ -16,6 +16,7 @@ import { ReaderPage } from '@/pages/ReaderPage';
 import type { Book } from '@/types/book';
 import type { ReaderEmbedded } from '@/types/reader';
 import { bookTabRel } from './DocCard';
+import { useLatest } from '@/hooks/useLatest';
 
 /** 装阅读器读的格式；transcript / photos 各有自己的页面 */
 const EMBEDDED_FORMATS: ReadonlySet<Book['format']> = new Set(['article', 'pdf', 'epub']);
@@ -30,8 +31,7 @@ export function canReadInTab(format: Book['format']): boolean {
  * 点进 iframe 时父窗口先 blur，activeElement 落在那个 iframe 上。
  */
 function useIframeFocusRelay(rootRef: RefObject<HTMLElement | null>, onFocusIn: () => void) {
-  const onFocusInRef = useRef(onFocusIn);
-  onFocusInRef.current = onFocusIn;
+  const onFocusInRef = useLatest(onFocusIn);
 
   useEffect(() => {
     const root = rootRef.current;
@@ -110,10 +110,8 @@ export function EmbeddedBookReader({ bookId, active, onFocusIn, focused, onToggl
 }) {
   const { t } = useTranslation('editor');
   const rootRef = useRef<HTMLElement>(null);
-  const onToggleFocusRef = useRef(onToggleFocus);
-  onToggleFocusRef.current = onToggleFocus;
-  const onOpenTopicRef = useRef(onOpenTopic);
-  onOpenTopicRef.current = onOpenTopic;
+  const onToggleFocusRef = useLatest(onToggleFocus);
+  const onOpenTopicRef = useLatest(onOpenTopic);
   const canOpenTopic = !!onOpenTopic;
   // 调用方每次渲染都给新的回调；阅读器拿到的对象保持同一个引用，免得跟着重新初始化
   const embedded = useMemo<ReaderEmbedded>(() => ({

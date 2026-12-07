@@ -20,6 +20,70 @@ export default [
     rules: { 'local/no-layout-transition': 'error' },
   },
   {
+    // React Compiler 的规则（eslint-plugin-react-hooks 7 的 recommended 里编译器那几条）：违反的组件 / hook 编译器会整个跳过，
+    // 不出错但也不优化。只管界面（src/），测试文件不管。
+    // 不开的：exhaustive-deps（存量手写依赖表大量有意省略，另议）；set-state-in-effect（是写法建议，不影响编译器，
+    // 存量 78 处，任务 18 收口时再清）。
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/**/__tests__/**', 'src/test-setup.ts'],
+    rules: {
+      ...Object.fromEntries(
+        Object.entries(reactHooks.configs.flat.recommended.rules)
+          .filter(([rule]) => rule !== 'react-hooks/exhaustive-deps' && rule !== 'react-hooks/set-state-in-effect'),
+      ),
+    },
+  },
+  {
+    // 编译器规则存量白名单（2026-12 任务 12 接入 React Compiler 时已有的写法），这些文件里违规的组件编译器照旧跳过。
+    // 大头是「渲染中读写 ref」（拿最新值的老写法可换 hooks/useLatest；读 ref 决定渲染内容的要改成 state），
+    // 少量是渲染中调 Date.now、改 props / hook 参数、手写 useMemo 依赖与编译器推断不一致。
+    // - 编辑器与页面外壳（任务 4c 独占，那边改完一并清）：WikiEditor、WikiDocCard、WikiPageShell、useWikiDocument、
+    //   useWikiAutoSave、wikiEditorExtensions、WikiPage、DocCard、DigestDocument
+    // - 阅读器（EPUB / 非 EPUB / 转写稿 / 外刊电子书，命令式对接 epub.js 等）：ReaderPage/**、useEpub、useChapterReadTimer、
+    //   TranscriptReaderPage、FeedEbookPane、FeedItemReaderPane、FeedItemsWorkspace
+    // - 知识地图与交互模块：KnowledgeMap、useKnowledgeMapLayout、InteractiveModuleFrame、modulePlanKit、reactModuleSandbox
+    // - 其余零散：AgentMessages、reui/stepper、TopicFileTree（导入进度环读当前时间）、CiteSourceDialog、
+    //   订阅页的 AddSourcePanel / FeedFilterBar / FeedManageTable / FeedStreamList（按当前时间分组）
+    // 任务 18 收口时清零。
+    files: [
+      'src/components/agent/AgentMessages.tsx',
+      'src/components/reui/stepper.tsx',
+      'src/components/topics/TopicFileTree.tsx',
+      'src/components/wiki/CiteSourceDialog.tsx',
+      'src/components/wiki/DocCard.tsx',
+      'src/components/wiki/InteractiveModuleFrame.tsx',
+      'src/components/wiki/KnowledgeMap.tsx',
+      'src/components/wiki/WikiDocCard.tsx',
+      'src/components/wiki/WikiEditor.tsx',
+      'src/components/wiki/WikiPageShell.tsx',
+      'src/components/wiki/modulePlanKit.tsx',
+      'src/components/wiki/reactModuleSandbox.tsx',
+      'src/components/wiki/useKnowledgeMapLayout.ts',
+      'src/components/wiki/useWikiAutoSave.ts',
+      'src/components/wiki/useWikiDocument.ts',
+      'src/components/wiki/wikiEditorExtensions.tsx',
+      'src/hooks/useChapterReadTimer.ts',
+      'src/hooks/useEpub.ts',
+      'src/pages/InboxPage/AddSourcePanel.tsx',
+      'src/pages/InboxPage/DigestDocument.tsx',
+      'src/pages/InboxPage/FeedEbookPane.tsx',
+      'src/pages/InboxPage/FeedFilterBar.tsx',
+      'src/pages/InboxPage/FeedItemReaderPane.tsx',
+      'src/pages/InboxPage/FeedItemsWorkspace.tsx',
+      'src/pages/InboxPage/FeedManageTable.tsx',
+      'src/pages/InboxPage/FeedStreamList.tsx',
+      'src/pages/ReaderPage/**',
+      'src/pages/TranscriptReaderPage.tsx',
+      'src/pages/WikiPage.tsx',
+    ],
+    rules: {
+      'react-hooks/refs': 'off',
+      'react-hooks/purity': 'off',
+      'react-hooks/immutability': 'off',
+      'react-hooks/preserve-manual-memoization': 'off',
+    },
+  },
+  {
     // 存量白名单（2026-12 任务 8 加规则时已有的写法）：不是本任务独占的文件，先放过，任务 18 收口时清零。
     // 逐条：
     // - ui/sidebar.tsx：shadcn 全局侧栏的宽度 / 位置过渡（transition-[width]、[left,right,width]、[width,height,padding]）
