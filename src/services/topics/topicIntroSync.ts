@@ -13,7 +13,7 @@
  */
 
 import { markMigrationDone, readLegacyRow } from '@/services/api/legacySettingsRows';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { parsePage, setQuestionStatus, type QuestionStatus } from '@/services/wiki/frontmatter';
 import { noteAppRewrite } from '@/services/wiki/pageAttribution';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
@@ -64,12 +64,12 @@ export async function syncStatusesFromIntro(root: string, index: WikiIndex): Pro
 const UPGRADED_KEY_PREFIX = 'topic_intro_status_upgraded:';
 
 export async function topicIntroUpgraded(root: string): Promise<boolean> {
-  if (!isTauri()) return true;
+  if (!isDesktop()) return true;
   return !!(await readLegacyRow(`${UPGRADED_KEY_PREFIX}${root}`));
 }
 
 export async function markTopicIntroUpgraded(root: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await markMigrationDone(`${UPGRADED_KEY_PREFIX}${root}`);
 }
 

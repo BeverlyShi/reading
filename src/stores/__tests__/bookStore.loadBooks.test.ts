@@ -10,7 +10,7 @@ import { useBookStore } from '../bookStore';
 import { getProgress } from '../entityCache';
 
 vi.mock('@/services/bookService', () => ({ getAllBooks: vi.fn(), saveProgress: vi.fn(), flushProgress: vi.fn(async () => {}) }));
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('@/services/transcriptionService', () => ({
   startTranscription: vi.fn(),
   startPodcastTranscription: vi.fn(),

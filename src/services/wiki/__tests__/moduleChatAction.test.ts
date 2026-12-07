@@ -21,7 +21,7 @@ const agent = vi.hoisted(() => {
   return { state, AgentBusyError };
 });
 
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('@/stores/agentStore', () => ({ useAgentStore: { getState: () => agent.state }, AgentBusyError: agent.AgentBusyError }));
 vi.mock('@/services/wiki/wikiService', () => ({
   statPaths: async (_root: string, rels: string[]) => rels.map(rel => ({ rel, kind: disk.files.has(rel) ? 'file' : null, size: null, mtimeMs: null })),

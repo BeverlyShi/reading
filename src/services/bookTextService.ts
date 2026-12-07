@@ -15,7 +15,7 @@
 import { invoke } from '@/platform';
 import { getDb } from './db';
 import { markMigrationDone, readLegacyRow } from './api/legacySettingsRows';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
 
@@ -27,7 +27,7 @@ type Chapters = Array<{ title: string; text: string }>;
 const TEXT_FORMATS = new Set(['pdf', 'epub', 'transcript']);
 
 function currentRoot(): string | null {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return useWikiStore.getState().root || null;
 }
 
@@ -150,7 +150,7 @@ export async function runBookTextBackfill(
 
 /** 启动补齐：wiki 根读完后延迟开始。返回的函数取消（还没开始就不开始，跑着就在下一份前停） */
 export function startBookTextBackfill(delayMs = BOOK_TEXT_BACKFILL_DELAY_MS): () => void {
-  if (!isTauri()) return () => {};
+  if (!isDesktop()) return () => {};
   let cancelled = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let unsubscribe: (() => void) | null = null;

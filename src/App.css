@@ -454,12 +454,12 @@ body {
   font-family: var(--font-sans);
 }
 
-/* Electron 壳的拖窗区域：沿用 Tauri 的 data-tauri-drag-region 标记。区域里能点的东西（按钮、
+/* Electron 壳的拖窗区域：标了 data-drag-region 的元素。区域里能点的东西（按钮、
    链接、输入框、标签、可拖的卡片……）标成不可拖，否则点击会被拖窗吞掉。 */
-.shell-electron [data-tauri-drag-region] {
+.shell-electron [data-drag-region] {
   -webkit-app-region: drag;
 }
-.shell-electron [data-tauri-drag-region] :is(
+.shell-electron [data-drag-region] :is(
   button, a, input, textarea, select, label, summary, iframe,
   [role], [tabindex], [contenteditable], [draggable='true'], [data-no-drag], .cursor-pointer
 ) {
@@ -480,7 +480,7 @@ body {
 /* 下拉 / 菜单 / 弹出框开着时，整个窗口的拖窗区域临时让出来：拖窗区域里的点击被 Electron 直接拿去拖窗口，
    页面收不到 pointerdown，弹出层就不知道「点了外面」（2026-11-21）。标记由弹出层挂载时打在根元素上
    （lib/dragRegionYield）。不要改回根元素上的 :has()——那会让页面每插一个节点都整页重算样式。 */
-.shell-electron[data-popup-open] [data-tauri-drag-region] {
+.shell-electron[data-popup-open] [data-drag-region] {
   -webkit-app-region: no-drag;
 }
 
@@ -502,7 +502,7 @@ body {
   content-visibility: hidden;
 }
 /* 只点名拖窗条本身：写成 [data-tab-hidden] * 的话，标签一藏一显，里面每个元素都要重算样式 */
-.shell-electron [data-tab-hidden] [data-tauri-drag-region] {
+.shell-electron [data-tab-hidden] [data-drag-region] {
   -webkit-app-region: none !important;
 }
 
@@ -518,7 +518,7 @@ body {
   --win-controls-width: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px)));
 }
 .shell-win :is([data-slot='sidebar-inset'], [data-slot='drawer-content'])
-  [data-tauri-drag-region]:not([data-tauri-drag-region] [data-tauri-drag-region]) {
+  [data-drag-region]:not([data-drag-region] [data-drag-region]) {
   padding-right: calc(var(--win-controls-width) + 0.75rem);
 }
 

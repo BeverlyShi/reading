@@ -12,7 +12,7 @@
  */
 import { getDb } from './db';
 import { markMigrationDone, readLegacyRow } from './api/legacySettingsRows';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { htmlToPlainText } from './podcast/util';
 import { canonicalYouTubeUrl, getYouTubeVideoId } from './youtube';
 import type { PlaceableBook } from './sources/sourceFiles';
@@ -97,7 +97,7 @@ async function productionPorts(): Promise<YouTubeArticleRepairPorts> {
  * 返回的函数取消（还没开始就不开始）。失败只记日志，下次启动再来。
  */
 export function startYouTubeArticleRepair(onChanged: () => Promise<void> | void): () => void {
-  if (!isTauri()) return () => {};
+  if (!isDesktop()) return () => {};
   let cancelled = false;
   let unsubscribe: (() => void) | null = null;
   const run = () => {

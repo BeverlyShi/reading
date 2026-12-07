@@ -11,7 +11,7 @@
  */
 
 import { listen } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { findBookBySourceUrl, updateArticleContent, updateBookMeta } from './bookService';
 import { sanitizeArticleHtml } from './htmlSanitize';
 import { localizeArticleImages } from './articleImageService';
@@ -29,7 +29,7 @@ let listenerStarted = false;
 
 /** 注册插件导入事件监听（App 启动处调一次） */
 export function initExtensionImportListener(): void {
-  if (listenerStarted || !isTauri()) return;
+  if (listenerStarted || !isDesktop()) return;
   listenerStarted = true;
   void listen<unknown>('extension-import', event => {
     void handleExtensionImport(event.payload).catch(err =>

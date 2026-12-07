@@ -16,7 +16,7 @@ import type { McpToolDeps } from '@reading/core/tools';
 import { McpToolError } from '@reading/core/tools';
 import { invoke } from '@/platform';
 import { getApi } from '../api';
-import { isTauri } from '../env';
+import { isDesktop } from '../env';
 import { bookFilePath, refreshWiki, wikiRoot } from './shared';
 
 /** 调服务；工具层面的失败（没配 Key、语义检索没跑成）还原成 McpToolError */
@@ -35,8 +35,8 @@ export const importMcpToolDeps = {
   listTopics: async () => (await import('../bookService')).getAllTopics(),
   listIndexStatus: () => svc('books.indexStatus', {}),
   // 读原文：文章 / PDF 落在 content_raw；音视频从逐句转写组文字稿（带时间与说话人，简介在前），拼法与无头侧同一份
-  getBookRawText: async (bookId, lang) => (isTauri() ? svc('books.rawText', { id: bookId, ...(lang ? { lang } : {}) }) : ''),
-  listTranscriptSegments: async bookId => (isTauri() ? svc('books.transcript', { id: bookId }) : []),
+  getBookRawText: async (bookId, lang) => (isDesktop() ? svc('books.rawText', { id: bookId, ...(lang ? { lang } : {}) }) : ''),
+  listTranscriptSegments: async bookId => (isDesktop() ? svc('books.transcript', { id: bookId }) : []),
   // 转写状态：服务在跑的任务优先；YouTube 取字幕、播客解析这些准备步骤还在界面，界面的状态也算
   getTranscribeState: async bookId => {
     const { useBookStore } = await import('../../stores/bookStore');

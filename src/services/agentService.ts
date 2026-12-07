@@ -1,7 +1,7 @@
 /**
  * agentService.ts — 内置助手的界面这一端：调主进程的 agent_* 命令、收 agent-event 事件。
  *
- * 助手只在 Electron 版里有（主进程起助手子进程，见 packages/desktop/src/agentHost.ts）；Tauri 版没有这些命令。
+ * 助手只在 Electron 版里有（主进程起助手子进程，见 packages/desktop/src/agentHost.ts）。
  * 两个偏好（上次选的模型、「执行命令」开关）存在 settings 表。
  */
 

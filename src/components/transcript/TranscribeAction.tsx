@@ -9,7 +9,7 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { convertFileSrc, invoke } from '@/platform';
+import { invoke, localFileUrl } from '@/platform';
 import { Button } from '@/components/ui/button';
 import { Switch } from '@/components/ui/switch';
 import {
@@ -20,7 +20,7 @@ import { BTN, DIALOG, FOOT, GHOST, SUB, TITLE } from '@/components/topics/TopicD
 import { BTN_SM_GHOST } from '@/components/materials/MaterialActions';
 import { cn } from '@/lib/utils';
 import { currentUiLanguage } from '@/i18n';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { getDashscopeKey } from '@/services/transcriptionService';
 import { youTubeVideoIdOf } from '@/services/youtube';
 import { useBookStore } from '@/stores/bookStore';
@@ -34,7 +34,7 @@ import type { Book } from '@/types/book';
 
 /** 放行文件并读时长；半截文件的 <audio> 只会报文件头写的假时长，直接用算出来的真实时长 */
 async function probeMedia(path: string): Promise<{ durationMs: number | null; truncation: MediaTruncation | null }> {
-  if (!isTauri()) return { durationMs: null, truncation: null };
+  if (!isDesktop()) return { durationMs: null, truncation: null };
   let truncation: MediaTruncation | null = null;
   try {
     const info = await invoke<{ truncation?: MediaTruncation | null } | undefined>('allow_media_file', { path });
@@ -62,7 +62,7 @@ function readAudioDuration(path: string): Promise<number | null> {
     const timer = setTimeout(() => finish(null), 5000);
     el.onloadedmetadata = () => finish(Number.isFinite(el.duration) && el.duration > 0 ? Math.round(el.duration * 1000) : null);
     el.onerror = () => finish(null);
-    el.src = convertFileSrc(path);
+    el.src = localFileUrl(path);
   });
 }
 

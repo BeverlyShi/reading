@@ -1,5 +1,5 @@
 import { invoke } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { getDb } from './db';
 import { getApi } from './api';
 import { coverToDataUrl, metaToBook } from './library/bookMeta';
@@ -114,7 +114,7 @@ const TOC_FORMATS: ReadonlySet<Book['format']> = new Set(['epub', 'pdf']);
  * 经 getApi()：books.list + progress.list，有封面的逐本取 books.cover、epub / pdf 取 books.toc（任务 16b）。
  */
 export async function getAllBooks(): Promise<Book[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const api = getApi();
   const [metas, progresses] = await Promise.all([api.call('books.list', {}), api.call('progress.list', {})]);
   const progressMap = new Map(progresses.map(p => [p.bookId, p]));
@@ -129,7 +129,7 @@ export async function getAllBooks(): Promise<Book[]> {
 
 /** 每本书的文件位置（file_path / rel_path / 指纹）：原文被挪了之后内存里的书库据此就地更新，不整份重读 */
 export async function getBookPaths(): Promise<Array<Pick<Book, 'id' | 'filePath' | 'relPath' | 'fileHash'>>> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const metas = await getApi().call('books.list', {});
   return metas.map(m => ({ id: m.id, filePath: m.filePath, relPath: m.relPath, fileHash: m.fileHash }));
 }
@@ -149,7 +149,7 @@ export interface BookDigest {
  * 只想把几个 ref 翻成书名的调用方不该付这个代价：books.list 本身不带封面与目录。
  */
 export async function getBookDigests(ids: string[]): Promise<BookDigest[]> {
-  if (!isTauri() || ids.length === 0) return [];
+  if (!isDesktop() || ids.length === 0) return [];
   const want = new Set(ids);
   const metas = await getApi().call('books.list', {});
   return metas.filter(m => want.has(m.id)).map(m => ({ id: m.id, title: m.title, topicId: m.topicId, format: m.format }));
@@ -157,7 +157,7 @@ export async function getBookDigests(ids: string[]): Promise<BookDigest[]> {
 
 /** 主题成员书的轻量投影（按 books.topic_id，导入时间倒序） */
 export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const metas = await getApi().call('books.list', {});
   return metas.filter(m => m.topicId === topicId).map(m => ({ id: m.id, title: m.title, topicId: m.topicId, format: m.format }));
 }
@@ -167,7 +167,7 @@ export async function getTopicBookDigests(topicId: string): Promise<BookDigest[]
  * 同一 URL 理论上只该有一条，服务防御性取最近一条。回来的书不带封面、目录与进度（查重只用 id 与元数据）。
  */
 export async function findBookBySourceUrl(url: string): Promise<Book | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   // YouTube 按视频认：库里存的是规范链接，传进来的可能带 &list=、&t= 或是 youtu.be 短链
   const videoId = getYouTubeVideoId(url);
   if (videoId) return findYouTubeBook(videoId);
@@ -180,7 +180,7 @@ export async function findBookBySourceUrl(url: string): Promise<Book | null> {
  * 兼容早先带 &list= 等参数存进来的老链接。按导入时间倒序取第一本。
  */
 export async function findYouTubeBook(videoId: string): Promise<Book | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const metas = await getApi().call('books.list', {});
   const hit = metas.find(m => getYouTubeVideoId(m.sourceUrl) === videoId || getYouTubeVideoId(m.filePath) === videoId);
   return hit ? metaToBook(hit) : null;
@@ -195,7 +195,7 @@ export async function updateArticleContent(
   title: string,
   rawText: string,
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   await db.execute('UPDATE books SET title = ? WHERE id = ?', [title, bookId]);
   await db.execute(
@@ -210,7 +210,7 @@ export async function updateArticleContent(
  * 文本内容与旧索引一致。
  */
 export async function updateArticleRawText(bookId: string, rawText: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   await db.execute(
     `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
@@ -295,7 +295,7 @@ export interface ImportBookOptions {
  * （正文解析在后台跑，导入返回的时机不该变）。
  */
 function folderRoot(): string | null {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const root = useWikiStore.getState().root;
   return isWikiLayoutV2(root) ? root : null;
 }
@@ -344,7 +344,7 @@ export async function importBook(
   const normalizedUrl = isUrlSource ? normalizeArxivUrl(inputPath) : inputPath;
 
   const assertNotDuplicate = async (filePath: string) => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     const db = await getDb();
     // 网址来源另按 source_url 查：远程 PDF 的 file_path 是本地下载路径，用户贴的网址只记在 source_url
     const existing = isUrlSource
@@ -441,7 +441,7 @@ export async function importBook(
   let deepParsing: Promise<void> = Promise.resolve();
   // EPUB 解析出的章节：生成文字版用，免得再解析一遍
   let epubChapters: Array<{ title: string; text: string }> | undefined;
-  if (isTauri()) {
+  if (isDesktop()) {
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
@@ -576,7 +576,7 @@ export async function importResolvedPodcastEpisode(
   feedId?: string | null,
   opts: ImportBookOptions = {},
 ): Promise<Book> {
-  if (isTauri()) {
+  if (isDesktop()) {
     const db = await getDb();
     const existing = await db.select<BookRow[]>(
       'SELECT id FROM books WHERE file_path = ? OR source_url = ? LIMIT 1',
@@ -611,7 +611,7 @@ export async function importYouTubeVideo(
 ): Promise<Book> {
   const { videoId } = input;
   const url = canonicalYouTubeUrl(videoId);
-  if (isTauri()) {
+  if (isDesktop()) {
     const existing = await findYouTubeBook(videoId);
     if (existing) throw new DuplicateBookError(existing.id);
   }
@@ -631,7 +631,7 @@ export async function importYouTubeVideo(
   const id = crypto.randomUUID();
   const now = Date.now();
   const finalTitle = clampTitle(title || `YouTube ${videoId}`);
-  if (isTauri()) {
+  if (isDesktop()) {
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
@@ -670,7 +670,7 @@ async function importPodcastEpisode(
   const now = Date.now();
   const title = episode.title || '未命名单集'; // i18n-exception: 落库的书名兜底值，不随界面语言变
 
-  if (isTauri()) {
+  if (isDesktop()) {
     const db = await getDb();
     await db.execute(
       `INSERT INTO books
@@ -708,7 +708,7 @@ async function importPodcastEpisode(
  * 原文文件、图片、缓存这些库外的东西仍在这里清；整件事收成契约 books.delete 归任务 14。
  */
 export async function removeBook(id: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const meta = await getApi().call('books.get', { id });
   await invoke('delete_book_with_degrade', { input: { bookId: id } });
   // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
@@ -756,7 +756,7 @@ export async function updateBookMeta(
   id: string,
   data: Partial<Pick<Book, 'title' | 'author' | 'sourceUrl'>>
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const patch: { title?: string; author?: string } = {};
   if (data.title !== undefined) patch.title = data.title;
   if (data.author !== undefined) patch.author = data.author;
@@ -769,7 +769,7 @@ export async function updateBookMeta(
  * 服务只记第一次（books.patch 的 firstOpenedAt 不覆盖已有的时间），重复点开不改时间戳。
  */
 export async function markBookOpened(id: string, now = Date.now()): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await getApi().call('books.patch', { id, patch: { firstOpenedAt: now } });
 }
 
@@ -781,7 +781,7 @@ export async function saveProgress(
   bookId: string,
   progress: BookProgress
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await queueProgressWrite(bookId, progress);
 }
 
@@ -791,7 +791,7 @@ export function flushProgress(): Promise<void> {
 }
 
 export async function getReaderSettings(): Promise<ReaderSettings> {
-  if (!isTauri()) return { ...READER_SETTINGS_DEFAULTS };
+  if (!isDesktop()) return { ...READER_SETTINGS_DEFAULTS };
   const map = await getApi().call('settings.getMany', { keys: ['reader_font_family', 'reader_font_size'] });
   const fontFamily = map['reader_font_family'];
   const fontSize = map['reader_font_size'];
@@ -802,7 +802,7 @@ export async function getReaderSettings(): Promise<ReaderSettings> {
 }
 
 export async function saveReaderSettings(patch: Partial<ReaderSettings>): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const api = getApi();
   if (patch.fontFamily !== undefined) await api.call('settings.set', { key: 'reader_font_family', value: patch.fontFamily });
   if (patch.fontSize   !== undefined) await api.call('settings.set', { key: 'reader_font_size', value: patch.fontSize });
@@ -810,13 +810,13 @@ export async function saveReaderSettings(patch: Partial<ReaderSettings>): Promis
 
 // 界面语言：只存用户手动切过的显式选择，没有记录 = 跟随系统（见 src/i18n）
 export async function getUiLanguage(): Promise<UiLanguage | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const value = await getApi().call('settings.get', { key: 'ui_language' });
   return value === 'zh' || value === 'en' ? value : null;
 }
 
 export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await getApi().call('settings.set', { key: 'ui_language', value: lang });
 }
 
@@ -825,7 +825,7 @@ export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
  * 老用户第一次碰到语言设置时默认中文（他们一直用的就是中文，系统语言是英文也不该突然变英文），新安装才跟随系统。
  */
 export async function hasExistingLibrary(): Promise<boolean> {
-  if (!isTauri()) return false;
+  if (!isDesktop()) return false;
   const db = await getDb();
   const rows = await db.select<Array<{ n: number }>>(
     'SELECT (SELECT COUNT(*) FROM books) + (SELECT COUNT(*) FROM topics) AS n'
@@ -837,13 +837,13 @@ export async function hasExistingLibrary(): Promise<boolean> {
 export type PanelWidthKey = 'chat_panel_width' | 'right_panel_width';
 
 export async function getPanelWidthByKey(key: PanelWidthKey, defaultWidth: number): Promise<number> {
-  if (!isTauri()) return defaultWidth;
+  if (!isDesktop()) return defaultWidth;
   const v = Number(await getApi().call('settings.get', { key }));
   return Number.isFinite(v) && v >= 200 ? v : defaultWidth;
 }
 
 export async function savePanelWidthByKey(key: PanelWidthKey, width: number): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await getApi().call('settings.set', { key, value: Math.round(width) });
 }
 
@@ -851,7 +851,7 @@ export async function savePanelWidthByKey(key: PanelWidthKey, width: number): Pr
 // 三原则：来源标识（source 列）/ 手动优先（手动动作置 'user'，AI 永不覆盖）/ 轻重分工（主题只组织不研究）。
 
 export async function getAllTopics(): Promise<Topic[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   // 创建时间倒序：新建的主题永远出现在主题视图最上面（验收反馈）
   const rows = await db.select<Array<{ id: string; name: string; summary: string | null; source: string | null }>>(
@@ -869,7 +869,7 @@ export async function getAllTopics(): Promise<Topic[]> {
 export async function createTopic(name: string): Promise<Topic> {
   const normalized = name.trim();
   if (!normalized) throw new Error(i18n.t('import:topic.nameEmpty'));
-  if (!isTauri()) return { id: crypto.randomUUID(), name: normalized, source: 'user' };
+  if (!isDesktop()) return { id: crypto.randomUUID(), name: normalized, source: 'user' };
   const db = await getDb();
   const dup = await db.select<Array<{ id: string }>>(
     'SELECT id FROM topics WHERE name = ? COLLATE NOCASE LIMIT 1',
@@ -889,7 +889,7 @@ export async function createTopic(name: string): Promise<Topic> {
 export async function renameTopic(id: string, name: string): Promise<void> {
   const normalized = name.trim();
   if (!normalized) throw new Error(i18n.t('import:topic.nameEmpty'));
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const dup = await db.select<Array<{ id: string }>>(
     'SELECT id FROM topics WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1',
@@ -912,7 +912,7 @@ export async function renameTopic(id: string, name: string): Promise<void> {
  * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 packages/core/src/commands 的 delete_topic_with_degrade）。
  */
 export async function deleteTopic(id: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await invoke('delete_topic_with_degrade', { topicId: id });
 }
 
@@ -930,7 +930,7 @@ export async function moveBookToTopic(
   topicId: string | null,
   source: TopicSource = 'user',
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   // BEV-298 P1：跨 4 条 SQL 的多步写在连接池下无可靠事务（见 canvasService 手动事务注记），
   // 整体搬入主进程单事务命令，语义与原前端实现逐句对应（详见 packages/core/src/commands 的 move_book_to_topic）。
   await invoke('move_book_to_topic', { input: { bookId, topicId, source } });

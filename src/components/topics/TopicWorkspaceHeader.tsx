@@ -22,7 +22,7 @@ export function TopicWorkspaceHeader({ focus, onOpenTopicsRoot }: {
   const { t } = useTranslation('topics');
 
   return (
-    <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3 pt-2">
+    <div data-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border px-3 pt-2">
       {focus ? (
         <>
           <button type="button" aria-label={t('header.exitFocus')} title={t('header.exitFocusEsc')} onClick={focus.onExit} className={ICON_BTN}>

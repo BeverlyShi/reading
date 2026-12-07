@@ -14,7 +14,7 @@
 
 import { getDb } from './db';
 import { getApi } from './api';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 
 const FLUSH_INTERVAL_MS = 15_000;
 const ACTIVE_DAY_THRESHOLD_SECONDS = 60;  // 当天累计 ≥60 秒才算「活跃一天」
@@ -56,7 +56,7 @@ let flushTimer: ReturnType<typeof setInterval> | null = null;
 
 /** 累加 n 个有效活跃秒到「今天」。仅缓冲，不立即写库。 */
 export function bumpTodaySeconds(n: number): void {
-  if (!isTauri() || n <= 0) return;
+  if (!isDesktop() || n <= 0) return;
   bufferedSeconds += n;
   if (flushTimer === null) {
     flushTimer = setInterval(() => { void flushNow(); }, FLUSH_INTERVAL_MS);
@@ -65,7 +65,7 @@ export function bumpTodaySeconds(n: number): void {
 
 /** 立即把缓冲的秒数落库（切后台 / 离开阅读器 / 关 App 时调用）。 */
 export async function flushNow(): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const seconds = bufferedSeconds;
   if (seconds <= 0) return;
   bufferedSeconds = 0;  // 先清零，避免重复写；失败时回补
@@ -116,9 +116,9 @@ async function getDailyGoalMinutes(): Promise<number> {
   }
 }
 
-/** 读取 Hero 激励条所需的全部统计。非 Tauri 或出错时返回零值，不阻塞 UI。 */
+/** 读取 Hero 激励条所需的全部统计。非桌面 或出错时返回零值，不阻塞 UI。 */
 export async function getReadingStats(): Promise<ReadingStats> {
-  if (!isTauri()) return EMPTY_STATS;
+  if (!isDesktop()) return EMPTY_STATS;
   // 先 flush，保证读到的是最新值（含刚读完还没定时落库的秒数）
   await flushNow();
   try {

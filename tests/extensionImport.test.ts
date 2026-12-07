@@ -17,7 +17,7 @@ vi.mock('pdfjs-dist', () => ({
   GlobalWorkerOptions: { workerSrc: '' },
 }));
 
-vi.mock('../src/services/env', () => ({ isTauri: () => true }));
+vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 
 const mockFindBookBySourceUrl = vi.fn();
 const mockUpdateArticleContent = vi.fn().mockResolvedValue(undefined);

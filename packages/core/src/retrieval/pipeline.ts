@@ -2,7 +2,7 @@
  * retrieval/pipeline.ts — 检索编排核心（BEV-378 A1，从 semanticSearchService.ts 抽出）。
  *
  * 只编排「短文档直读分流 → 向量/BM25 混合召回 → RRF 融合 → 精排」，全部 IO 经
- * RetrievalPorts 注入。零 SQL、零 Tauri、零 DOM——产品（Tauri 适配器）与评测
+ * RetrievalPorts 注入。零 SQL、零桌面壳、零 DOM——产品（桌面 app 适配器）与评测
  * （Node 适配器）各自实现 RetrievalPorts 后共用这份逻辑。
  */
 

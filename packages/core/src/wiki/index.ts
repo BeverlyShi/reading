@@ -266,6 +266,16 @@ export function gitCommit(root: string, message: string): Promise<void> {
   return next;
 }
 
+/** 等所有根上排着 / 正在跑的 git 提交都结束（等的期间又排进来的也等）。关服务前、测试收尾用 */
+export async function gitCommitsIdle(): Promise<void> {
+  for (;;) {
+    const pending = [...commitQueues.values()];
+    await Promise.allSettled(pending);
+    const now = [...commitQueues.values()];
+    if (now.length === pending.length && now.every((p, i) => p === pending[i])) return;
+  }
+}
+
 // ── 命令 ──────────────────────────────────────────────────────────────────
 
 /**

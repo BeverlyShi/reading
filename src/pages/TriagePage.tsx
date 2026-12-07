@@ -97,7 +97,7 @@ export function TriagePage({ onOpenBook }: {
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="flex min-h-[62px] shrink-0 flex-wrap items-center gap-2 px-6 pt-3.5 pb-2">
+      <div data-drag-region="deep" className="flex min-h-[62px] shrink-0 flex-wrap items-center gap-2 px-6 pt-3.5 pb-2">
         <Breadcrumb items={[{ label: t('triage.title') }]} />
         <span className="flex-1" />
         <label className="flex h-7 w-[240px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">

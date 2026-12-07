@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * 打插件包：先在 dist/reading-plugin/ 组装（plugin/ 里的清单与远程连接器 + packages/agent/.pi/skills 里的 skill（app 专用的除外），
- * skill 与 app 内置助手共用这一份），再压成 zip，供上传 claude.ai「Customize › Plugins › Upload plugin」。
+ * skill 与 app 内置助手共用这一份；再加 plugin/skills 里只给插件的 skill：reading-wiki 是页面规范全文，由 `pnpm gen:wiki-rules`
+ * 从 core 的规范真源生成，内置助手的系统提示词里已带同一份，所以不放进 .pi/skills），再压成 zip，供上传 claude.ai「Customize › Plugins › Upload plugin」。
  * 本地冒烟用组装好的目录：`claude --plugin-dir dist/reading-plugin`。zip 根目录直接是 .claude-plugin/、.mcp.json、skills/。
  *
  *   pnpm plugin:pack
@@ -28,6 +29,7 @@ cpSync(skillsDir, join(stageDir, 'skills'), {
   recursive: true,
   filter: src => !APP_ONLY_SKILLS.has(relative(skillsDir, src).split(sep)[0]),
 });
+cpSync(join(pluginDir, 'skills'), join(stageDir, 'skills'), { recursive: true });
 
 rmSync(out, { force: true });
 // -X 不带 macOS 扩展属性；排除 .DS_Store，免得 zip 根目录夹杂多余文件被上传页拒

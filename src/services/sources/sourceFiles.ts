@@ -20,7 +20,7 @@
 
 import { DOMParser as PMDOMParser } from '@tiptap/pm/model';
 import { getDb } from '@/services/db';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { setBookFilePath, setBookLocation, wikiAbsPath } from '@/services/bookLocationService';
 import { formatDay, untitledBookPageName } from '@/services/topics/pageFiles';
 import { parsePage } from '@/services/wiki/frontmatter';
@@ -307,7 +307,7 @@ async function readTranscriptParagraphs(bookId: string): Promise<TranscriptParag
 }
 
 async function readRawText(bookId: string): Promise<string> {
-  if (!isTauri()) return '';
+  if (!isDesktop()) return '';
   const db = await getDb();
   const rows = await db.select<Array<{ raw_text: string }>>('SELECT raw_text FROM content_raw WHERE book_id = ? LIMIT 1', [bookId]);
   return rows[0]?.raw_text ?? '';

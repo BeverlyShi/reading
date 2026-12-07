@@ -151,10 +151,10 @@ export function TabStrip({
   }
 
   return (
-    // 整条可拖窗口：标签（role=tab）与按钮 Tauri 自己会放行，只有空白处拖得动
+    // 整条可拖窗口：标签（role=tab）与按钮由 App.css 标成不可拖，只有空白处拖得动
     <div
       data-tab-strip={pane.id}
-      data-tauri-drag-region="deep"
+      data-drag-region="deep"
       className={pills
         ? 'h-12 shrink-0 flex items-center gap-0.5 px-2 bg-background'
         : topRow

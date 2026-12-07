@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { invoke, listen } from '@/platform';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 /** Claude 里添加自定义连接器时填的地址（中转的 MCP 端点） */
 export const RELAY_MCP_URL = 'https://mcp.readingwiki.com/mcp';
@@ -49,7 +49,7 @@ export function ConnectClaudeSection() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     let cancelled = false;
     let unlisten: (() => void) | undefined;
     invoke<RelayStatus>('relay_status')
@@ -68,7 +68,7 @@ export function ConnectClaudeSection() {
   }, []);
 
   const requestCode = useCallback(async () => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     setLoading(true);
     setError('');
     try {

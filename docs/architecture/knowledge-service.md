@@ -60,6 +60,7 @@
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
+| `x.backup.list / restore`、`x.doctor.report`、`x.models.usageByDay` | 设置页「数据」一节用（任务 A3 / B6，见 §5.2、§6b）。界面经 `invoke('backup_list' / 'backup_restore' / 'doctor_report' / 'model_usage_by_day')`，预加载脚本直接转给服务。契约放宽（C3）后可收进 `system.*` / `models.*` |
 
 `x.*` 不进契约、不做 schema 校验，只按调用方放行（`ui`、`service`）。
 
@@ -85,6 +86,19 @@
 迁移前备份失败：`startKnowledgeService` 抛 `MigrationBackupError`、一条迁移都不跑；进程入口（desktop `service/entry.ts`）
 不退出，改起 `startBlockedService`：`system.info` 报 `ready: false`，其余契约操作回 unavailable，`x.sql.*` / `x.cmd`
 回备份失败的原因——界面的 `getDb()` 因此也迁不了这个库（它的迁移不备份）。用户腾出空间后重启再来。
+
+### 5.2 从备份恢复（任务 B6，`core/service/node/restore.ts`）
+
+只恢复数据库（书库、设置、阅读进度、模型用量……），wiki 页面文件不动（有自己的 git 历史）。库只有服务一个连接，所以分两步、中间重启服务：
+
+1. `x.backup.restore { kind, name }`（kind：manual / daily / pre-migration / pre-restore，name 必须是那个目录里认得出的备份文件名）：
+   只读打开备份做 `quick_check`、读 schema 版本（比本份代码新则拒绝）；把当前库 `VACUUM INTO` 到 `backups/pre-restore/`
+   （最近 5 份，「反悔」就是再从这份恢复）；落待办 `service/restore-pending.json`；回执送出后调 `requestRestart`——
+   desktop 的服务入口关库、以退出码 4（`EXIT_RESTART`）退，主进程立刻重拉（不算崩溃、不退避）。界面 1.5 秒后整页重新载入。
+2. 下次启动拿到实例锁之后、开库之前 `applyPendingRestore`：再检查一遍备份，拷到 `reading-sby.db.restore-tmp`、fsync，删旧库的
+   `-wal` / `-shm`（留着会被当成新库的日志回放），改名顶替。结局写 `service/restore-last.json`（设置页显示一天），待办删掉；
+   出错库原样不动、结局记失败。随后照常 schema 迁移（备份更旧时迁移前还会再备份一次），并以 `restore` 为由跑一次体检。
+   诊断日志：`restore-requested`、`restore` / `restore-failed`。
 
 wiki 落盘：`wikiWriteFile` 的普通页面 / 数据文件分支与主题原生文档一样经 `atomicWriteFile`（同目录 `.page-write-*.tmp`、fsync、改名；
 `.` 开头的名字文件监听、列树、索引都不看）。写到一半出错原文件不变。
@@ -131,7 +145,7 @@ SIGKILL，再在同一份数据上重启服务，断言「要么全生效、要�
 schema 迁移之后（新装不算）、内容迁移改了页面之后、每周一次空闲时（2 分钟没请求；过期一天还不空闲就照跑）。
 结果：一条 `doctor` 诊断日志（各项状态与计数），有发现的项各一条 `doctor-finding`（最多 5 个样例路径，不含正文）；
 最近一份报告落在 `<数据目录>/service/doctor-last.json`。内部查询口 `x.doctor.report`（ui / service 可调；
-`{ run: true }` 现跑一次），设置页那一行由任务 B6 接。`startKnowledgeService({ doctor: false })` 关掉自动跑（测试用）。
+`{ run: true }` 现跑一次），设置页「数据」一节显示上一份报告一行（不弹窗，可点「现在检查」）。从备份恢复之后也跑一次。`startKnowledgeService({ doctor: false })` 关掉自动跑（测试用）。
 
 临时文件的命名口径在 `doctor/checks.ts` 的 `isWriteTempName`；新的原子写换了临时文件名要在那里补上。
 
@@ -139,6 +153,15 @@ schema 迁移之后（新装不算）、内容迁移改了页面之后、每周�
 
 服务里的调用记录（操作名、发起方、耗时、错误码，不记参数内容）：失败与超过 500ms 的慢调用写诊断日志；
 意图日志的恢复结局也写进去。
+
+写入流水（任务 B6，`core/service/node/writeLog.ts`）：每个写操作一条 `write`——操作名、发起方（ui / agent / mcp / relay / service）、
+结局（ok、错误码）、耗时，以及从参数里挑出的路径（只看 path、from、to、rel 这类字段名，最多 10 个）；不记正文。范围是契约里的
+command（`models.*` 除外，它们有 `model-call`）、`x.cmd`（记成 `x.cmd:<命令名>`）、`x.backup.restore`；过渡期的裸 SQL 写量大，
+按「动词 + 表名 × 发起方」每分钟并成一条（`via: 'sql'`、`n`、`failed`）。
+
+模型用量（任务 B6，`core/service/modelUsage.ts`）：计量器每条记录按「本地日期 × 任务 × 服务商 × 模型」累加进 `model_usage_daily`
+（schema v115），`models.usage` 的总计 / 按任务 / 按模型从表里算（全部历史，重启不清零），`recent` 明细仍是本次启动的内存。
+`x.models.usageByDay { days }` 给每天的合计（设置页「今天 / 近 30 天」那一行）。
 
 ## 8. wiki 页面索引（任务 9a）
 

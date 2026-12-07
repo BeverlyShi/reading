@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { invoke, openUrl } from '@/platform';
 import { useTranslation } from 'react-i18next';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { checkYouTubeEmbeddable } from '@/services/youtubeEmbed';
 import { getYouTubePlayerMode, setYouTubePlayerMode, type YouTubePlayerMode } from '@/services/youtubePlayback';
 import { LoadingVeil } from '@/components/LoadingVeil';
@@ -18,7 +18,7 @@ export function YouTubePlayer({ videoId, className }: {
   className?: string;
 }) {
   const { t } = useTranslation('reader');
-  const desktop = isTauri();
+  const desktop = isDesktop();
   const [mode, setMode] = useState<YouTubePlayerMode>(() => (desktop ? getYouTubePlayerMode() : 'embed'));
   const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
@@ -92,7 +92,7 @@ function EmbedPlayer({ videoId, openOnYouTube, playInApp }: {
       }
       try {
         // HTTP wrapper gives the embedded player a browser-supplied Referer in production WKWebView.
-        const value = isTauri()
+        const value = isDesktop()
           ? await invoke<string>('get_youtube_player_url', { videoId })
           : `https://www.youtube.com/embed/${videoId}`;
         if (!cancelled) setSrc(value);

@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 describe('paths', () => {
-  it('bundle id 与 Tauri 一致', () => {
+  it('数据目录名沿用换壳前的 bundle id（改了就找不到老数据）', () => {
     expect(APP_IDENTIFIER).toBe('com.tauri-app.reading-sby');
   });
 

@@ -25,7 +25,7 @@ import { removeBookRefs, settleDuplicates, type DuplicateOutcome } from '@/servi
 import { INBOX_DIR } from '@/services/wiki/wikiLayout';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { useWikiStore } from '@/stores/wikiStore';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { pathForFile } from '@/platform';
 import type { Book } from '@/types/book';
 import { useBooks, useTopicsOfBooks } from '@/hooks/data';
@@ -68,7 +68,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
   const { t } = useTranslation('import');
   const root = useWikiStore(s => s.root);
   /** 主题即文件夹布局：任何格式都收，一个文件一行；老布局照旧走照片集清点 */
-  const anyFormat = isTauri() && isWikiLayoutV2(root);
+  const anyFormat = isDesktop() && isWikiLayoutV2(root);
   const importBooks = useBookStore(s => s.importBooks);
   const books = useBooks();
   const topicsOf = useTopicsOfBooks();
@@ -389,7 +389,7 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
 
   const handleFileImport = useCallback(async () => {
     // 浏览器里拿不到本地路径，照旧走只选文件的老流程
-    if (!isTauri()) {
+    if (!isDesktop()) {
       await importSources(await pickBookFiles());
       return;
     }

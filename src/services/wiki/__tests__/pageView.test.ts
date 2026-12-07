@@ -13,7 +13,7 @@ import {
   resolveName,
 } from '../pageView';
 
-/** 内存 ports：喂一张 rel → 文件内容的表，不碰 Tauri（与 wikiIndex.test 同款） */
+/** 内存 ports：喂一张 rel → 文件内容的表，不碰桌面壳（与 wikiIndex.test 同款） */
 function memoryPorts(files: Record<string, string>): WikiIndexPorts {
   const tree: WikiEntry[] = Object.keys(files).map(rel => ({
     relPath: rel, name: rel.split('/').pop()!, isDir: false,

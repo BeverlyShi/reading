@@ -12,7 +12,7 @@ vi.mock('@/platform', () => ({
 
 // Mock env service
 vi.mock('../env', () => ({
-  isTauri: vi.fn(() => true),
+  isDesktop: vi.fn(() => true),
 }));
 
 describe('errorLogSink', () => {

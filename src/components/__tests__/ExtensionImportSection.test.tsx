@@ -7,15 +7,15 @@ vi.mock('@/platform', async importOriginal => ({
   invoke: (...args: any[]) => invoke(...args),
 }));
 
-const isTauri = vi.fn(() => true);
-vi.mock('@/services/env', () => ({ isTauri: () => isTauri() }));
+const isDesktop = vi.fn(() => true);
+vi.mock('@/services/env', () => ({ isDesktop: () => isDesktop() }));
 
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
 
 describe('ExtensionImportSection', () => {
   beforeEach(() => {
     invoke.mockReset();
-    isTauri.mockReturnValue(true);
+    isDesktop.mockReturnValue(true);
   });
 
   it('shows port and truncated token once the endpoint loads', async () => {
@@ -32,8 +32,8 @@ describe('ExtensionImportSection', () => {
     expect(await screen.findByText(/连接信息不可用：端口全被占/)).toBeInTheDocument();
   });
 
-  it('stays in loading state outside Tauri', () => {
-    isTauri.mockReturnValue(false);
+  it('stays in loading state outside the desktop app', () => {
+    isDesktop.mockReturnValue(false);
     render(<ExtensionImportSection />);
     expect(screen.getByText('读取中……')).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalled();

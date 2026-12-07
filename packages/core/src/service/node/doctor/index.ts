@@ -18,7 +18,7 @@ import { CHECKS, type CheckContext, type CheckId, type CheckResult } from './che
 
 export { CHECKS, isWriteTempName, type CheckId, type CheckResult } from './checks.js';
 
-export type DoctorReason = 'recovery' | 'schema-migration' | 'content-migration' | 'weekly' | 'manual' | 'test';
+export type DoctorReason = 'recovery' | 'schema-migration' | 'content-migration' | 'weekly' | 'restore' | 'manual' | 'test';
 
 export interface DoctorReport {
   at: number;
@@ -160,6 +160,11 @@ export class DataDoctor {
     };
     this.weeklyTimer = setInterval(() => void tick(), opts.pollMs ?? 10 * 60 * 1000);
     this.weeklyTimer.unref?.();
+  }
+
+  /** 等手上这次（和排着的那次）体检跑完 */
+  async idle(): Promise<void> {
+    while (this.running || this.queued) await (this.queued ?? this.running)!.catch(() => null);
   }
 
   close(): void {

@@ -90,7 +90,7 @@ function backoffMs(attempt: number): number {
 
 /**
  * 读取硅基流动 API Key（BYOK，用户自己填）。
- * 非 Tauri 环境或未配置时返回空串，调用方据此跳过向量化。
+ * 非桌面环境或未配置时返回空串，调用方据此跳过向量化。
  */
 const KEY_PROVIDER = 'siliconflow';
 /** 改名前的 provider 名（那会儿叫「代理 token」），只在迁移时读一次 */

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { invoke } from '@/platform';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 interface ExtensionEndpoint {
   token: string;
@@ -20,7 +20,7 @@ export function ExtensionImportSection() {
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     let cancelled = false;
     invoke<string>('get_extension_import_token')
       .then(json => {

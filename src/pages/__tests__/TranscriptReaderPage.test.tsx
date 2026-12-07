@@ -15,7 +15,7 @@ const state = vi.hoisted(() => ({
   downloadMedia: vi.fn(async () => {}),
   paragraphs: [] as unknown[],
   intro: '',
-  tauri: true,
+  desktop: true,
   transcribeErrors: {} as Record<string, string>,
   retryTranscription: vi.fn(),
 }));
@@ -34,10 +34,10 @@ vi.mock('@/stores/bookStore', () => ({
     downloadMedia: state.downloadMedia,
   }),
 }));
-vi.mock('@/services/env', () => ({ isTauri: () => state.tauri }));
+vi.mock('@/services/env', () => ({ isDesktop: () => state.desktop }));
 vi.mock('@/platform', () => ({
   invoke: vi.fn(async () => ({ mtimeMs: null })),
-  convertFileSrc: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
+  localFileUrl: (p: string) => `asset://localhost/${encodeURIComponent(p)}`,
   openUrl: vi.fn(async () => {}),
   listen: vi.fn(async () => () => {}),
 }));
@@ -70,7 +70,7 @@ beforeEach(() => {
   state.downloadMedia.mockClear();
   state.paragraphs = [para(0, 0, ['第一句。', '第二句。']), para(2000, 1, ['换人了。'])];
   state.intro = '';
-  state.tauri = true;
+  state.desktop = true;
   vi.mocked(invoke).mockImplementation(async () => ({ mtimeMs: null }));
   vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => {});
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});

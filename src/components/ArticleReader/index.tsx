@@ -9,7 +9,7 @@ import type { ReaderHandle } from '@/types/reader';
 import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
 import { DOC, DOC_CARD, DOC_H1, DOC_META, DOC_WRAP } from '@/components/wiki/docLayout';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { appFetch } from '@/services/httpClient';
 import { sanitizeArticleHtml } from '@/services/htmlSanitize';
 import { toContainerCoords } from '@/lib/selectionCoords';
@@ -160,7 +160,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
         e.preventDefault();
         const href = anchor.getAttribute('href');
         if (!href) return;
-        if (isTauri()) {
+        if (isDesktop()) {
           openUrl(href).catch(() => {});
         }
       };
@@ -174,7 +174,7 @@ export const ArticleReader = forwardRef<ReaderHandle, ArticleReaderProps>(
     // 的图片加载器。仅代理已知防盗链域名；图片不入库、随读随取，保持「在线加载」的轻量。
     useEffect(() => {
       const el = articleRef.current;
-      if (!el || !html || !isTauri()) return;
+      if (!el || !html || !isDesktop()) return;
 
       const objectUrls: string[] = [];
       let cancelled = false;
