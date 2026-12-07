@@ -9,7 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
-import { getSiliconflowKey } from '@/services/embeddingService';
+import { getSiliconflowKey } from '@/services/siliconflowKey';
 import { hasProviderKey } from '@/services/llm/llmClient';
 
 /**

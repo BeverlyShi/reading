@@ -11,8 +11,23 @@
 
 import { useEffect, useRef, useCallback } from 'react';
 import { normalizeHref } from '../utils/hrefUtils';
-import { upsertChapterReadStatus } from '../services/bookAnalysisService';
+import { getApi } from '../services/api';
+import { isDesktop } from '../services/env';
 import { bumpTodaySeconds, flushNow } from '../services/readingStatsService';
+
+interface ChapterReadStatus {
+  bookId: string;
+  chapterHref: string;
+  readSeconds: number;
+  isRead: boolean;
+  lastActiveAt: number;
+}
+
+/** 一章的阅读计时经服务落库（任务 B3，progress.saveChapterRead） */
+async function upsertChapterReadStatus(status: ChapterReadStatus): Promise<void> {
+  if (!isDesktop()) return;
+  await getApi().call('progress.saveChapterRead', status);
+}
 
 const READ_THRESHOLD_SECONDS = 30;
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000;  // 5分钟无翻页视为空闲

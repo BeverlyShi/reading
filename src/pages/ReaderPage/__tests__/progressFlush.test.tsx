@@ -36,7 +36,7 @@ vi.mock('@/stores/bookStore', () => ({
 vi.mock('@/services/library/enterReading', () => ({ enterReading: state.enterReading }));
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => state.settings }));
 vi.mock('@/stores/translationStore', () => ({ useTranslationStore: () => state.translation }));
-vi.mock('@/services/embeddingService', () => ({ getSiliconflowKey: async () => null, saveSiliconflowKey: async () => {} }));
+vi.mock('@/services/siliconflowKey', () => ({ getSiliconflowKey: async () => null, saveSiliconflowKey: async () => {} }));
 vi.mock('@/hooks/useChapterReadTimer', () => ({ useChapterReadTimer: () => ({ onLocationChange: state.noop }) }));
 vi.mock('@/hooks/useKeyboardShortcuts', () => ({ useKeyboardShortcuts: () => {} }));
 vi.mock('@/hooks/useBookImportPipeline', () => ({ useBookImportPipeline: () => {} }));

@@ -25,7 +25,6 @@ import { getExtension, getFileName } from '@/services/fileService';
 import { translate } from '@/services/translationService';
 import { getContentRawText } from '@/services/contentRawService';
 import { canonicalYouTubeUrl, youTubeVideoIdOf } from '@/services/youtube';
-import { TIME_CFI_PREFIX } from '@/services/transcriptIndexService';
 import { sourceHost } from '@/services/library/materialsFilter';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import { TranslationBubble } from '@/components/TranslationBubble';
@@ -55,6 +54,9 @@ import { YouTubePoster } from '@/components/transcript/YouTubePoster';
 import { grantChromeLoginConsent, hasChromeLoginConsent } from '@/services/youtubePlayback';
 import type { MediaTruncation } from '@reading/core/transcribe';
 import { useBook } from '@/hooks/data';
+
+/** 转写稿里一句的位置写法（`t:<毫秒>`），与库里转写段落块的 cfi 同一口径 */
+const TIME_CFI_PREFIX = 't:';
 
 const VIDEO_EXTS = ['mp4', 'mov', 'm4v', 'webm', 'mkv', 'avi'];
 /** 跟随滚动的节流间隔 */

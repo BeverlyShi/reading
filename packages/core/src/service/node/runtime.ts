@@ -12,14 +12,7 @@ import path from 'node:path';
 import { ChangeBus, type PartialHandlers } from '../../api/client.js';
 import { ApiError } from '../../api/protocol.js';
 import { API_VERSION } from '../../api/version.js';
-import {
-  deleteBookWithDegrade,
-  deleteTopicWithDegrade,
-  moveBookToTopic,
-  updateChunkContextsBatch,
-  writeChapterPhase1,
-} from '../../commands/index.js';
-import { backfillChunkFts, searchChunksFts } from '../../fts/index.js';
+import { deleteBookWithDegrade, deleteTopicWithDegrade, moveBookToTopic } from '../../commands/index.js';
 import { acquireDataDirLock } from '../../db/lock.js';
 import { migrate } from '../../db/migrate.js';
 import { dbPath as defaultDbPath } from '../../paths.js';
@@ -30,7 +23,6 @@ import { readProviderKey } from '../../gateway/node.js';
 import type { ProviderInfo } from '../../gateway/providers/index.js';
 import type { UsageMeter } from '../../gateway/usage.js';
 import { dailyBackupsDir, getAppDataDir, preMigrationBackupsDir } from '../../paths.js';
-import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/index.js';
 import { gitCommitsIdle } from '../../wiki/index.js';
 import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
 import { ServiceServer, type ExtensionOps } from '../server.js';
@@ -38,6 +30,7 @@ import { createModelService } from '../models.js';
 import { createUsageStore } from '../modelUsage.js';
 import { createSettingsHandlers, settingsRepo } from '../settings.js';
 import { createLibraryHandlers } from '../library.js';
+import { createPhotoHandlers } from '../photos.js';
 import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { DailyBackup, prunePreMigrationBackups, vacuumBackup } from './backups.js';
@@ -238,21 +231,6 @@ function legacyCommands(repo: Repository, onWrite: DbWriteHook): Record<ServiceC
       return out;
     },
     db_backup: () => repo.backup(),
-    write_chapter_phase1: (a) => x((ex) => writeChapterPhase1(ex, a.chapterChunk, a.paragraphChunks ?? [], a.sentences ?? [])),
-    write_chunk_embeddings_batch: (a) => x((ex) => writeChunkEmbeddingsBatch(ex, a.embeddings ?? [])),
-    search_similar_chunks: (a) =>
-      x((ex) =>
-        searchSimilarChunks(ex, {
-          bookId: a.bookId,
-          queryEmbedding: a.queryEmbedding,
-          topK: a.topK,
-          chapterChunkIds: a.chapterChunkIds ?? null,
-        }),
-      ),
-    search_chunks_fts: (a) =>
-      x((ex) => searchChunksFts(ex, { bookId: a.bookId, query: a.query, topK: a.topK, chapterChunkIds: a.chapterChunkIds ?? null })),
-    backfill_chunk_fts: (a) => x((ex) => backfillChunkFts(ex, a.bookId)),
-    update_chunk_contexts_batch: (a) => x((ex) => updateChunkContextsBatch(ex, a.items ?? [])),
     delete_book_with_degrade: (a) => x((ex) => deleteBookWithDegrade(ex, a.input.bookId)),
     delete_topic_with_degrade: (a) => x((ex) => deleteTopicWithDegrade(ex, a.topicId)),
     move_book_to_topic: (a) => x((ex) => moveBookToTopic(ex, a.input.bookId, a.input.topicId ?? null, a.input.source)),
@@ -452,6 +430,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     ...createJobHandlers(jobs),
     // 书库元数据与阅读进度（任务 16b）
     ...createLibraryHandlers(repo.db, bus),
+    // 照片集的库读写（架构 v2 任务 B3）；清点、导入、删文件仍在主进程
+    ...createPhotoHandlers(repo.db, bus),
   };
 
   // 写入流水（任务 B6）：每个写操作记操作名、发起方、路径、结局，不记正文

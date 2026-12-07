@@ -46,6 +46,3 @@ ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
 );
 
 import './verify';
-if (import.meta.env.DEV) {
-  import('./devtools/rechunk');
-}

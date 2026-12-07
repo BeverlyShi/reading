@@ -19,7 +19,7 @@ import {
   type PartialHandlers,
 } from '@reading/core/api';
 import type { SqlExecutor } from '@reading/core/db';
-import { createBridgeApiClient, createLibraryHandlers, createModelService, createSettingsHandlers } from '@reading/core/service';
+import { createBridgeApiClient, createLibraryHandlers, createModelService, createPhotoHandlers, createSettingsHandlers } from '@reading/core/service';
 import { executeBatchAtomic, getDb } from '@/services/db';
 import i18n from '@/i18n';
 import { getKeychainKey } from '../apiKeyStore';
@@ -30,13 +30,13 @@ import { applyChangeMessage } from '@/stores/entityCache';
 import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'pages', 'topics', 'feeds', 'digests'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'photos', 'pages', 'topics', 'feeds', 'digests'] as const;
 
 /**
  * 任务 15 搬进服务的导入侧领域：检索、段落块、转写（books 的原文 / 转写稿 / 章节 / 逐页 / 索引进度随 books 领域）。
  * 这三个领域没有进程内实现：没有服务进程（测试、浏览器预览）时回 unavailable。
  */
-const SERVICE_IMPORT_DOMAINS = ['search', 'chunks', 'transcribe'] as const;
+const SERVICE_IMPORT_DOMAINS = ['search', 'chunks', 'transcribe', 'jobs'] as const;
 
 /**
  * 领域还没整个搬进服务、但已经由服务实现的单个操作（任务 9a 的 files.aliases、任务 14a 的 wiki 写入命令）。领域整个挪进 SERVICE_DOMAINS 后从这里删
@@ -77,6 +77,7 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
         }).handlers
       : {}),
     ...(withServiceDomains ? createLibraryHandlers(uiDb, bus) : {}),
+    ...(withServiceDomains ? createPhotoHandlers(uiDb, bus) : {}),
     // 订阅与速递（架构 v2 任务 B2 搬进服务）：没有服务时同一份实现按需加载进来
     ...(withServiceDomains ? lazyInProcessFeedHandlers(bus) : {}),
     // 订阅里留在界面的两个查询（内置目录、现抓全文），有没有服务都在这里

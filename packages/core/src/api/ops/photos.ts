@@ -14,9 +14,9 @@ export const Photo = Type.Object({
   albumId: Id,
   filePath: Type.String(),
   thumbPath: Nullable(Type.String()),
-  sourcePath: Nullable(Type.String()),
+  sourcePath: Type.String(),
   fileName: Type.String(),
-  sizeBytes: Nullable(Type.Number()),
+  sizeBytes: Type.Number(),
   width: Nullable(Type.Number()),
   height: Nullable(Type.Number()),
   /** 拍摄时间（EXIF，没有退文件时间） */

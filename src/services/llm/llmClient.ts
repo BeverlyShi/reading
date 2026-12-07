@@ -87,7 +87,7 @@ export async function hasProviderKey(provider: string): Promise<boolean> {
 }
 
 /**
- * DeepSeek Key 是否已配置。indexingService 据此决定是否跳过裸嵌入
+ * DeepSeek Key 是否已配置。
  * （有 key → 上下文注释会跑，其章级重嵌入承担唯一一次向量化）。
  */
 export function hasDeepseekKey(): Promise<boolean> {

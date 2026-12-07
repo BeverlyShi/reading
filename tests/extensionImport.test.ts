@@ -28,12 +28,6 @@ vi.mock('../src/services/bookService', () => ({
   updateBookMeta: (...a: unknown[]) => mockUpdateBookMeta(...a),
 }));
 
-const mockResetBookIndex = vi.fn().mockResolvedValue(undefined);
-const mockEnsureBookIndexed = vi.fn().mockResolvedValue(undefined);
-vi.mock('../src/services/indexingService', () => ({
-  resetBookIndex: (...a: unknown[]) => mockResetBookIndex(...a),
-  ensureBookIndexed: (...a: unknown[]) => mockEnsureBookIndexed(...a),
-}));
 
 const mockImportBooks = vi.fn().mockResolvedValue([{ filePath: 'x', book: { id: 'b1', title: '标题' } }]);
 const mockPatchBook = vi.fn();
@@ -184,8 +178,6 @@ describe('handleExtensionImport · 查重分支', () => {
     expect(html).not.toContain('script');
     expect(mockPatchBook).toHaveBeenCalledWith('b9', { title: '新标题' });
     // 旧索引留着变陈旧也不删（resetBookIndex 会删数据），更不重跑索引
-    expect(mockResetBookIndex).not.toHaveBeenCalled();
-    expect(mockEnsureBookIndexed).not.toHaveBeenCalled();
   });
 
   it('YouTube 重存：简介转纯文本，不写 HTML；没送简介只改标题', async () => {

@@ -37,7 +37,10 @@ import {
 } from '../src/services/mcpBridgeService';
 import { listTools } from '../packages/mcp/src/listTools';
 import type { Book } from '../src/types/book';
-import type { NormalizedSearchResult } from '../src/services/search/types';
+import type { McpSearchResult } from '@reading/core/tools';
+
+/** 检索命中（原界面 search/types 的 NormalizedSearchResult，随界面检索流水线删除，测试里只用到这些字段） */
+type NormalizedSearchResult = McpSearchResult & { resultRef: string; actionId: string; questionId: string; source: string; title: string };
 import type { Feed, FeedItem } from '../src/services/feed/types';
 
 /** 对外六件，顺序同 core 的 defs.ts */

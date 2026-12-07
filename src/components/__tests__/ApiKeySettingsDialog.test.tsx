@@ -3,7 +3,7 @@ import { render, screen } from '@testing-library/react';
 
 // 弹窗打开时会去 keychain 读各家密钥；测试里全部换成空串，只关心渲染结构。
 vi.mock('@/services/translationService', () => ({ getApiKey: vi.fn(async () => '') }));
-vi.mock('@/services/embeddingService', () => ({
+vi.mock('@/services/siliconflowKey', () => ({
   getSiliconflowKey: vi.fn(async () => ''),
   saveSiliconflowKey: vi.fn(async () => {}),
 }));

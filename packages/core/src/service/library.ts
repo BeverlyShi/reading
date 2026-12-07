@@ -260,5 +260,18 @@ export function createLibraryHandlers(db: SqlExecutor, bus: ChangeBus): PartialH
       await saveProgress(p, ctx);
       return null;
     },
+    // 阅读计时（任务 B3，原 bookAnalysisService.upsertChapterReadStatus）：按书 + 章覆盖写，不发变更（没有订阅方）
+    'progress.saveChapterRead': async ({ bookId, chapterHref, readSeconds, isRead, lastActiveAt }) => {
+      await db.execute(
+        `INSERT INTO chapter_read_status (book_id, chapter_href, read_seconds, is_read, last_active_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(book_id, chapter_href) DO UPDATE SET
+           read_seconds   = excluded.read_seconds,
+           is_read        = excluded.is_read,
+           last_active_at = excluded.last_active_at`,
+        [bookId, chapterHref, readSeconds, isRead ? 1 : 0, lastActiveAt],
+      );
+      return null;
+    },
   };
 }
