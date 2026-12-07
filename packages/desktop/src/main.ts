@@ -27,7 +27,7 @@ import './transcribe';
 import './youtube/media';
 import './zhihu';
 import { shutdownYouTubeStream } from './youtube/stream';
-import { stopWikiWatcher } from './wikiWatcher';
+import './wikiSelfWrites';
 import { registerPreviewCommands } from './preview';
 import { registerProtocolHandlers, registerSchemes } from './protocol';
 import { registerUpdater } from './updater';
@@ -217,7 +217,6 @@ app.on('window-all-closed', () => {
 });
 
 app.on('will-quit', () => {
-  stopWikiWatcher();
   shutdownRelay();
   shutdownAgent();
   shutdownYouTubeStream();

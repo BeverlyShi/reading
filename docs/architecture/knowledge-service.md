@@ -163,8 +163,16 @@ schema 迁移之后（新装不算）、内容迁移改了页面之后、每周�
   （`nativeDoc.ts`），只保证链接与摘要算出来一样（`wikiIndexCoreParity.test.ts` 对拍）。审查状态服务按「正文与快照
   在去掉块 id、行尾空白、多余空行后是否相同」判，界面的 reviewEngine 再细一层（按块 diff），审查引擎随任务 14 搬进
   core 后合成一份。
-- **还在两处跑**：任务 9b 之前界面仍自己 `buildWikiIndex`、主进程仍为界面开一个文件监听（`desktop/src/wikiWatcher.ts`）；
-  9b 让界面改为 `pages.snapshot` + 订阅批次，再删掉这两处。
+- **编辑者对账**（任务 9b 从界面 `pageAttribution.reconcile` 搬来，口径不变）：每读到一个文件就和 `wiki_page_state` 比指纹——
+  库里没有 = 盘上凭空出现，打 AI 标；指纹变了 = 不是 app 存的那一版，打 AI 标；指纹没变而用户写过、还没审查快照的，补成快照。
+  语句攒一批写库，结果直接进 `PageMeta.editedBy`。
+- **给界面的**（任务 9b）：界面只拉 `pages.snapshot`（带 `root`、`sources`）+ `topics.list`，之后收 page / backlinks / topic / source 批次；
+  文件监听的原始路径另发 `wikiFs` 变更（在页面变更之前），界面拿它跑外部改动收尾；写完盘要马上看到的调 `pages.refresh`。
+  界面那边：`src/stores/wikiIndexStore.ts`（镜像：由 entityCache 拼回老形状的 WikiIndex，派生表只在相关页变了才重算）、
+  `src/hooks/useWikiWatcher.ts`（wikiFs → 主进程 `wiki_external_paths` 去掉自写 → 外部改动收尾）。
+  主进程为界面开的第二个监听（`desktop/src/wikiWatcher.ts`）、界面的 `buildWikiIndex` 运行时调用、`refreshSoon` /
+  `updatePageSoon` 防抖、切回窗口整库重读都已删掉。审查两态在任务 14 合一前仍由界面 reviewEngine 细判，
+  只对服务粗判为 dirty 的页读正文。
 - **性能**（`pnpm perf --only serviceIndexCold,serviceIndexChange`，固定测试库 117 页含 200 节大页面，云端 4 核）：
   无头冷启动到索引建好中位约 50ms；外部改一页到批次到达 p95 约 308ms，其中 300ms 是监听防抖，服务自己处理约 2–6ms
   （200 节大页面也一样）。

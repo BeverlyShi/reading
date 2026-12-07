@@ -27,7 +27,7 @@ import {
 } from '@/stores/entityCache';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
-import type { WikiIndex, WikiPageType } from '@/services/wiki/wikiIndex';
+import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import {
   selectBacklinks, selectBook, selectPage, selectPageList, selectPageNames, selectPages, selectProgress,
   selectTopicPages, selectTopicsOfBook, selectTopicsOfBooks, type PageFilter,
@@ -192,7 +192,7 @@ export function useWikiIndexSelect<T>(select: (s: IndexState) => T, equal: Equal
 
 /** 一页的「结构」指纹：参与链接解析、树、地图、归属的字段；摘要与修改时间不在内 */
 const structureKeys = new WeakMap<object, string>();
-function structureKey(page: CachedPage): string {
+function structureKey(page: WikiPage): string {
   let key = structureKeys.get(page);
   if (key === undefined) {
     key = JSON.stringify([
@@ -214,7 +214,7 @@ export function sameWikiStructure(a: WikiIndex, b: WikiIndex): boolean {
   if (a.byRel.size !== b.byRel.size) return false;
   const ia = a.byRel.values();
   for (const pb of b.byRel.values()) {
-    const pa = ia.next().value as CachedPage;
+    const pa = ia.next().value as WikiPage;
     if (pa === pb) continue;
     if (structureKey(pa) !== structureKey(pb)) return false;
   }

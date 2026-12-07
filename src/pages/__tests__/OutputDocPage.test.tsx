@@ -12,15 +12,15 @@ const CONCEPT = 'concepts/概念.md';
 const state = vi.hoisted(() => ({
   index: null as unknown as WikiIndex,
   readOutputDoc: vi.fn(), writeFile: vi.fn(), commitWiki: vi.fn(), markUserEdit: vi.fn(),
-  updatePageSoon: vi.fn(), refreshSoon: vi.fn(), toast: Object.assign(vi.fn(), { error: vi.fn() }),
+  applyDraft: vi.fn(), syncPages: vi.fn(async () => {}), refresh: vi.fn(async () => {}), toast: Object.assign(vi.fn(), { error: vi.fn() }),
   editorMounts: 0,
 }));
 vi.mock('sonner', () => ({ toast: state.toast }));
 // 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
 vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).createDataHooksMock(() => ({ index: state.index })));
 vi.mock('@/stores/wikiIndexStore', () => ({
-  useWikiIndex: () => ({ index: state.index, updatePageSoon: state.updatePageSoon, refreshSoon: state.refreshSoon }),
-  useWikiIndexStore: (select: (s: unknown) => unknown) => select({ index: state.index, updatePageSoon: state.updatePageSoon, refreshSoon: state.refreshSoon }),
+  useWikiIndex: () => ({ index: state.index, applyDraft: state.applyDraft, syncPages: state.syncPages, refresh: state.refresh }),
+  useWikiIndexStore: (select: (s: unknown) => unknown) => select({ index: state.index, applyDraft: state.applyDraft, syncPages: state.syncPages, refresh: state.refresh }),
   useWikiIndexLoader: () => {},
 }));
 vi.mock('@/services/output/outputService', async importOriginal => ({
@@ -97,7 +97,7 @@ describe('OutputDocPage · 统一地图引用', () => {
     expect(screen.getByTestId('output-map-context').getAttribute('data-count')).toBe('0');
     expect(screen.getByTestId('output-map-context').getAttribute('data-blocks')).toBe('[]');
     await save();
-    expect(state.updatePageSoon).toHaveBeenCalledWith(REL);
+    expect(state.applyDraft).toHaveBeenCalledWith(REL, expect.any(String));
     expect(screen.getByTestId('output-map-context').getAttribute('data-count')).toBe('0');
     refreshSavedIndex(view, '[[概念#^block1]]');
     expect(screen.getByTestId('output-map-context').getAttribute('data-count')).toBe('1');

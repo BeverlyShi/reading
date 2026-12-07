@@ -64,8 +64,8 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
   useWikiIndexLoader();
   // 结构视图：只改正文的保存（含本页自己）不让整页重渲
   const index = useWikiStructure();
-  const refreshSoon = useWikiIndexStore(s => s.refreshSoon);
-  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
+  const syncPages = useWikiIndexStore(s => s.syncPages);
+  const applyDraft = useWikiIndexStore(s => s.applyDraft);
   const names = useMemo(() => buildNameIndex(index), [index]);
   const page = index.byRel.get(rel);
 
@@ -107,15 +107,15 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
     paused: suggesting,
     onSaved: useCallback((text: string) => {
       setContent(text);
-      // 正文里新写的 `[[链接]]` 得让全库索引看见，关系图才跟得上（与 useWikiDocument 同一做法）
-      updatePageSoon(rel);
-    }, [updatePageSoon, rel]),
+      // 正文里新写的 `[[链接]]` 先并进缓存，关系图不等文件监听就跟上（与 useWikiDocument 同一做法）；服务随后以盘为准
+      applyDraft(rel, text);
+    }, [applyDraft, rel]),
   });
 
-  // 刚新建的文档还不在索引里：排一次单页增量，索引补上就切进多栏外壳
+  // 刚新建的文档还不在索引里：请服务立刻读这一页，索引补上就切进多栏外壳
   useEffect(() => {
-    if (!page) updatePageSoon(rel);
-  }, [page, rel, updatePageSoon]);
+    if (!page) void syncPages([rel]);
+  }, [page, rel, syncPages]);
 
   // 只有真的存失败了才算「有未保存的修改」——那时才该拦导航（与 WikiPage 同一口径）
   useEffect(() => {
@@ -161,8 +161,8 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
       await flush();
       const nextRel = await renameOutputDoc(root, rel, next);
       await refreshTree();
-      // 换了文件路径 = 索引里那一页的结构性变化，只有全量认得
-      refreshSoon();
+      // 换了文件路径：请服务对新旧两个路径立刻对一遍
+      await syncPages([rel, nextRel]);
       onRenamed(nextRel);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : i18n.t('editor:outputDoc.renameFailed'));
@@ -170,7 +170,7 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
     } finally {
       setRenaming(false);
     }
-  }, [title, rel, root, flush, refreshTree, refreshSoon, onRenamed]);
+  }, [title, rel, root, flush, refreshTree, syncPages, onRenamed]);
 
   const titleInput = useRef<HTMLInputElement>(null);
   const prepareMap = async () => {
