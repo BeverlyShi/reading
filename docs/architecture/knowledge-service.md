@@ -141,3 +141,33 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 
 新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
 测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。
+
+## 10. wiki 写入命令（任务 14a）
+
+代码：规划在 `core/wikiWrite/`（`@reading/core/wikiWrite`），执行与契约实现在 `core/service/node/wikiTxn.ts`、`wikiWriteHandlers.ts`。
+服务接待 `pages.write / create / markReviewed / relationMap`、`topics.create / rename / setStatus / delete`、
+`files.mkdir / move / rename / delete / addAliases / removeAliases`；界面 `getApi()` 经 `SERVICE_OPS` 把这几个操作送进服务
+（pages / topics / files 领域整个搬进服务是 9b 的事，届时删掉 `SERVICE_OPS`）。
+
+- **一条命令 = 规划 → 事务 → 批次**。规划器（`Planner`）读服务里的索引、文件树、书库、`wiki_page_state`，把挪动、改写、
+  新建、删除、SQL 攒成一个可序列化的 `WikiTxn`；挪动之后的步骤看到的是挪完的样子（同一页先改路径引用、再改名字链接）。
+  事务经意图日志（op `wiki.txn`）执行：提交点前建文件夹 / 建页 / 改页 / 删页 / 挪动 / SQL 都能撤，之后是收尾（删整个文件夹、
+  删原文、删书、删分组行、左栏顺序、地图坐标、git 提交），幂等、失败下次启动补完。写完动到的路径立刻进索引，
+  批次记在发起方名下（origin + requestId），挪动合成 move 变更，非页面路径发 entry 变更。命令排一条队。
+- **撞写防护**：`pages.write` 的 `baseHash` 与盘上现在的指纹不一致就拒绝（`conflict`，文字告诉调用方重新读再改）；
+  `null` = 明知覆盖。改链接这类顺手的改写是 soft：那一页被别人改过就跳过这页，不拦整条命令。
+- **归属**：origin 为 ui 的写记人工编辑（推审查快照），agent / mcp / relay 记 AI 编辑；先推指纹再写盘。
+  改链接按界面原口径（改名级联记人工编辑，路径引用改写只推指纹）。
+- **git**：命令收尾提交一次；`commit: false` 的写（编辑器自动保存）停笔 6 秒同一个根统一提交。
+- **自动保存**（`useWikiAutoSave`）：带着基线（编辑器知道的盘上那一版）走 `pages.write`；撞写转成 `noteExternalWrite`，
+  编辑器挂撞写提示条、暂停自动保存；「保留我的」= `forceNextWikiWrite`，下一笔 baseHash 为 null。没有服务（测试、浏览器预览）照旧直写。
+- **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
+  动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。
+- **从界面搬来的纯规则**（界面原位置再导出，一份代码）：审查引擎 `core/review/`、名字解析 `wikiIndex/names.ts`、
+  改链接 `wikiWrite/linkRewrite.ts`、主题介绍改写、左栏顺序改写、页头定点回写、地图坐标改键 `wikiWrite/mapRemap.ts`、
+  关系地图 `wikiIndex/relationMap.ts`。服务索引的审查状态因此与界面同一口径。
+
+还没做（14b 与之后）：左栏文件树与主题首页的建 / 挪 / 改名 / 删仍是界面进程里的老流程（`topicFileOps` 等），改调这些命令后删掉；
+助手工具仍经界面的 `topicDeps`（只在写页时比对读到的指纹），工具搬进服务执行后改由 `pages.write` 带 baseHash；
+界面跟随非界面来源的写入批次（刷新树、按 rel 记的界面状态换键、待办重读）随 14b 一起做；
+真删书时数据目录里的文章图片、转写缓存服务删不到（主进程命令），留给 books.delete。
