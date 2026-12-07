@@ -209,8 +209,8 @@ export async function removeDir(root: string, dir: string, opts?: { recursive?: 
 /** 把主库备份一份到数据目录 `backups/`（整理成主题文件夹之前用），返回备份文件的绝对路径 */
 export async function backupDatabase(): Promise<string | null> {
   if (!isDesktop()) return null;
-  const { invoke } = await import('@/platform');
-  return await invoke<string>('db_backup', {});
+  const { getApi } = await import('@/services/api');
+  return (await getApi().call('system.backup', {})).path;
 }
 
 export async function createFile(root: string, rel: string, content: string, opts?: { background?: boolean }): Promise<void> {

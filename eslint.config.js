@@ -21,24 +21,11 @@ export default [
     rules: { 'local/no-layout-transition': 'error' },
   },
   {
-    // 界面不许新增裸 SQL（架构方案 v2 任务 A4）：数据读写走知识库服务接口。测试文件不管（要 mock getDb）。
+    // 界面不许发裸 SQL（架构方案 v2 任务 A4 起禁新增，B5 删了界面的数据库通道、白名单清零后全禁）：数据读写走知识库服务接口。
+    // 测试文件不管（迁移测试直接驱动 core 的 migrate）。
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/**/*.test.{ts,tsx}', 'src/**/__tests__/**', 'src/test-setup.ts'],
     rules: { 'local/no-raw-sql': 'error' },
-  },
-  {
-    // 裸 SQL 存量白名单（2026-12-07 main 33a16ec 时还直接拿连接的 28 个文件，加上连接本身与平台层）。
-    // 只减不加：文件整份搬进服务后从这里删掉（B2 订阅、B3 后台流水线、B4 书库零散读写，12-07 都已清），B5 白名单清零、规则改全禁。
-    // 新代码要读写数据，在契约里加操作、服务里实现，不要往这里加文件。
-    files: [
-      // 连接本身与平台层（getDb / executeBatchAtomic 的定义，openDatabase 的分发）
-      'src/services/db.ts',
-      'src/platform/index.ts',
-      // 过渡桥
-      'src/services/api/index.ts',
-      'src/services/api/legacySettingsRows.ts',
-    ],
-    rules: { 'local/no-raw-sql': 'off' },
   },
   {
     // React Compiler 的规则（eslint-plugin-react-hooks 7 的 recommended 里编译器那几条）：违反的组件 / hook 编译器会整个跳过，

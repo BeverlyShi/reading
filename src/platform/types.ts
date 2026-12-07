@@ -7,7 +7,6 @@
  * 形状沿用换壳前 Tauri 的 API（命令名和参数原样保留），Electron 主进程按同名命令接住。
  */
 
-import type { SqlExecutor } from '@reading/core/db';
 
 /** 事件回调收到的包：沿用 Tauri 的 { payload } 形状 */
 export interface PlatformEvent<T> {
@@ -15,11 +14,6 @@ export interface PlatformEvent<T> {
 }
 
 export type Unlisten = () => void;
-
-/** 前端用的数据库连接：core 的 SqlExecutor + close */
-export interface PlatformDatabase extends SqlExecutor {
-  close(): Promise<unknown>;
-}
 
 export interface DialogFilter {
   name: string;
@@ -69,8 +63,6 @@ export interface Platform {
   /** 本地文件 → 界面里能用的地址（img / video 的 src），口径见 @reading/core/localFileUrl */
   localFileUrl(path: string): string;
 
-  /** 打开 app 数据库（url 形如 sqlite:reading-sby.db） */
-  openDatabase(url: string): Promise<PlatformDatabase>;
   /** 走主进程的外网请求（绕过 CORS） */
   fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
   /** 用系统浏览器打开链接 */

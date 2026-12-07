@@ -7,12 +7,12 @@
  * 下载进度由主进程推 remote-ebook-progress 事件，watchRemoteEbookProgress 按网址订阅。
  */
 import { invoke, listen } from '@/platform';
-import { isTauri } from '../env';
+import { isDesktop } from '../env';
 
 const inflight = new Map<string, Promise<string>>();
 
 export function downloadRemoteEbook(url: string): Promise<string> {
-  if (!isTauri()) return Promise.reject(new Error('Only available in the desktop app'));
+  if (!isDesktop()) return Promise.reject(new Error('Only available in the desktop app'));
   const running = inflight.get(url);
   if (running) return running;
   const task = invoke<string>('download_remote_ebook', { url }).finally(() => inflight.delete(url));
@@ -28,7 +28,7 @@ export interface RemoteEbookProgress {
 
 /** 订阅这个网址的下载进度；返回取消订阅（非桌面端什么也不做） */
 export function watchRemoteEbookProgress(url: string, onProgress: (p: RemoteEbookProgress) => void): () => void {
-  if (!isTauri()) return () => {};
+  if (!isDesktop()) return () => {};
   let stopped = false;
   let unlisten: (() => void) | null = null;
   void listen<RemoteEbookProgress & { url: string }>('remote-ebook-progress', ({ payload }) => {

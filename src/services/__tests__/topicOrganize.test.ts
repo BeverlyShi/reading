@@ -9,7 +9,7 @@
 
 import { describe, it, expect, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS, migrate } from '../db';
+import { MIGRATIONS, migrate } from '@reading/core/db';
 
 vi.mock('../env', () => ({ isDesktop: () => true }));
 // bookService 顶层 import parsers/fileService（epubjs/pdfjs/插件），测试不触达，挡掉避免加载

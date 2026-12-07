@@ -152,7 +152,8 @@ describe('removeBook：清掉网址导入的 PDF 文件', () => {
     mockInvoke.mockResolvedValue(undefined);
     await removeBook('b1');
     // 删书顺手清掉本地化的文章图片目录（批 2b 补的漏删）
-    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade', 'remove_article_images', 'remove_downloaded_pdf']);
+    expect(libraryApi.calls.map(c => c.op)).toContain('books.delete');
+    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['remove_article_images', 'remove_downloaded_pdf']);
     expect(mockInvoke).toHaveBeenLastCalledWith('remove_downloaded_pdf', { path: LOCAL_PDF });
   });
 
@@ -160,6 +161,7 @@ describe('removeBook：清掉网址导入的 PDF 文件', () => {
     libraryApi.on('books.get', () => ({ filePath: '/Users/me/Downloads/a.pdf', format: 'pdf', sourceUrl: null, mediaPath: null, relPath: null }));
     mockInvoke.mockResolvedValue(undefined);
     await removeBook('b2');
-    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['delete_book_with_degrade', 'remove_article_images']);
+    expect(libraryApi.calls.map(c => c.op)).toContain('books.delete');
+    expect(mockInvoke.mock.calls.map(c => c[0])).toEqual(['remove_article_images']);
   });
 });

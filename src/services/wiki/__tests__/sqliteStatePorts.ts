@@ -4,7 +4,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { aiEditStatements, localChangeStatements, localChangesNeedRows, type PageStateRow } from '@reading/core/wikiWrite';
-import { migrate } from '@/services/db';
+import { migrate } from '@reading/core/db';
 import type { PageAttributionPorts } from '../pageAttribution';
 
 export function makeSqliteExec() {

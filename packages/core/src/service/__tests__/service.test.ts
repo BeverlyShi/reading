@@ -145,6 +145,30 @@ describe('握手与调用', () => {
   });
 });
 
+describe('界面删裸 SQL 通道后补的操作（架构 v2 任务 B5）', () => {
+  it('settings.legacy*：白名单内的老行可读写删，其余键拒绝，只给界面', async () => {
+    const ui = connect(svc);
+    expect(await ui.call('settings.legacyGet', { key: 'wiki_layout_v2_done:/w' })).toBeNull();
+    await ui.call('settings.legacySet', { key: 'wiki_layout_v2_done:/w', value: '123' });
+    expect(await ui.call('settings.legacyGet', { key: 'wiki_layout_v2_done:/w' })).toBe('123');
+    await ui.call('settings.legacyRemove', { key: 'wiki_layout_v2_done:/w' });
+    expect(await ui.call('settings.legacyGet', { key: 'wiki_layout_v2_done:/w' })).toBeNull();
+    await expect(ui.call('settings.legacySet', { key: 'wiki_root', value: '/x' })).rejects.toMatchObject({ code: 'invalid_args' });
+    await expect(ui.call('settings.legacySet', { key: 'wiki_layout_v2_done:', value: 'x' })).rejects.toMatchObject({ code: 'invalid_args' });
+    await expect(connect(svc, 'mcp').call('settings.legacyGet', { key: 'deepseek_api_key' })).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('books.delete：删掉库里的行并发 book remove', async () => {
+    await svc.repo.db.execute("INSERT INTO books (id, file_path, title, created_at, format) VALUES ('d1', '/x/a.pdf', 'A', 0, 'pdf')");
+    const ui = connect(svc);
+    const batches: ChangeMessage[] = [];
+    ui.onChange((m) => batches.push(m));
+    expect(await ui.call('books.delete', { id: 'd1' })).toEqual({ degradedPages: 0 });
+    expect(await svc.repo.db.select("SELECT id FROM books WHERE id = 'd1'")).toEqual([]);
+    expect(batches.some((m) => m.type === 'changes' && m.changes.some((c) => c.entity === 'book' && c.op === 'remove' && c.key === 'd1'))).toBe(true);
+  });
+});
+
 describe('过渡期老通道', () => {
   it('裸 SQL（$1 占位符）与原 Tauri 数据命令', async () => {
     const client = connect(svc);

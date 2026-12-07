@@ -12,8 +12,8 @@ vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 const invoke = vi.fn();
 vi.mock('@/platform', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));
 
-vi.mock('../src/services/db', () => ({
-  getDb: async () => ({ execute: vi.fn(), select: vi.fn().mockResolvedValue([]) }),
+vi.mock('../src/services/api/inProcessDb', () => ({
+  inProcessDb: async () => ({ execute: vi.fn(), select: vi.fn().mockResolvedValue([]) }),
 }));
 
 const epubDeepParse = vi.fn();

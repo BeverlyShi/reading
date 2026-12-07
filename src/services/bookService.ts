@@ -644,16 +644,16 @@ async function importPodcastEpisode(
 }
 
 /**
- * 删一本书（BEV-173 / A-5）：走服务里的原子命令 `delete_book_with_degrade`——软删该书的 canvas
+ * 删一本书（BEV-173 / A-5）：走服务的 books.delete（core/commands 的 deleteBookWithDegrade）——软删该书的 canvas
  * 书锚行 + 清悬空 project_books + DELETE books(CASCADE 清子表)，同一事务里清掉全文检索行、
  * 把订阅条目的「已收录」指向置空（core/commands）。project 锚的研究产出不被触及。
  * 注：A-2 已摘掉 canvas_*→books 的 CASCADE，故必须由应用层显式降级，不能再裸 DELETE（否则 canvas 行变孤儿）。
- * 原文文件、图片、缓存这些库外的东西仍在这里清；整件事收成契约 books.delete 归任务 14。
+ * 原文文件、图片、缓存这些库外的东西仍在这里清。
  */
 export async function removeBook(id: string): Promise<void> {
   if (!isDesktop()) return;
   const meta = await getApi().call('books.get', { id });
-  await invoke('delete_book_with_degrade', { input: { bookId: id } });
+  await getApi().call('books.delete', { id });
   // 书没了，它的位置也就不在了：wiki 索引里主题的原文跟着少一本
   notifyBookLocationsChanged();
   // 给助手读的文字版跟着删（删不掉只记日志）

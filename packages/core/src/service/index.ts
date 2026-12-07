@@ -8,6 +8,7 @@ export * from './portClient.js';
 export * from './bridgeClient.js';
 export * from './envelope.js';
 export * from './settings.js';
+export * from './legacyRows.js';
 export * from './library.js';
 export * from './photos.js';
 export * from './translations.js';

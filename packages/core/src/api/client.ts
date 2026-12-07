@@ -48,7 +48,8 @@ export function validateArgs(op: string, args: unknown): void {
     const errors = [...Value.Errors(spec.args, args)].slice(0, 10).map((e) => `${e.instancePath || '/'} ${e.message}`);
     throw new ApiError('invalid_args', `${op} 参数不合格：${errors.join('；')}`, { errors });
   }
-  if (op.startsWith('settings.')) {
+  // settings.legacy*（不进登记表的老行）的键白名单在服务实现里核
+  if (op.startsWith('settings.') && !op.startsWith('settings.legacy')) {
     const a = args as { key?: string; keys?: string[]; value?: unknown };
     for (const key of a.keys ?? (a.key !== undefined ? [a.key] : [])) {
       const schema = settingSchema(key);

@@ -29,6 +29,7 @@ import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createModelService } from '../models.js';
 import { createUsageStore } from '../modelUsage.js';
 import { createSettingsHandlers, settingsRepo } from '../settings.js';
+import { createLegacyRowHandlers } from '../legacyRows.js';
 import { createLibraryHandlers } from '../library.js';
 import { createPhotoHandlers } from '../photos.js';
 import { createTranslationHandlers } from '../translations.js';
@@ -253,7 +254,8 @@ function legacyExtensions(
     if (params != null && !Array.isArray(params)) throw new ApiError('invalid_args', 'params 必须是数组');
     return { sql, params: (params ?? undefined) as unknown[] | undefined };
   };
-  // 界面（过渡期的裸 SQL）与主进程外壳（转写、照片导入等还没搬进服务的后台活）
+  // 主进程外壳（转写、照片导入等还没搬进服务的后台活）；界面那头的通道已删（预加载不再暴露，架构 v2 任务 B5），
+  // 服务这边随主进程的裸 SQL 一起删（B5 第 3 步）
   const callers = ['ui', 'service'] as const;
   /** 裸 SQL 计时：慢于阈值记「动词 + 表名」与耗时（含排队，正是调用方等的时间） */
   const timedSql = async <T>(sql: string, fn: () => Promise<T>): Promise<T> => {
@@ -440,6 +442,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
 
   const handlers: PartialHandlers = {
     ...createSettingsHandlers(repo.db, bus),
+    // 不进登记表的老行（一次性修复标记、API Key 历史明文行、知识地图 v4；架构 v2 任务 B5）
+    ...createLegacyRowHandlers(repo.db),
     ...models.handlers,
     ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => backupJob(() => repo.backup()) }),
     ...createJobHandlers(jobs),
@@ -449,6 +453,14 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     ...createPhotoHandlers(libraryDb, bus),
     // 划词翻译的存档（架构 v2 任务 B4）
     ...createTranslationHandlers(repo.db),
+    // 删一份资料在库里的那部分（架构 v2 任务 B5，原界面经 x.cmd 调 delete_book_with_degrade）：一条独占事务，
+    // 之后告诉索引资料少了一份（原文位置在索引里）；原文文件、图片等库外的东西界面自己清
+    'books.delete': async ({ id }, ctx) => {
+      await repo.exclusive((ex) => deleteBookWithDegrade(ex, id));
+      wiki?.noteDbWrite('DELETE FROM books', [id]);
+      bus.publish(ctx.origin, ctx.requestId, [{ entity: 'book', op: 'remove', key: id }]);
+      return { degradedPages: 0 };
+    },
   };
 
   // 写入流水（任务 B6）：每个写操作记操作名、发起方、路径、结局，不记正文

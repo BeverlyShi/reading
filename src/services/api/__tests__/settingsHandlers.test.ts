@@ -7,8 +7,8 @@ import type { ChangeMessage } from '@reading/core/api';
 
 const table = new Map<string, string>();
 
-vi.mock('@/services/db', () => ({
-  getDb: async () => ({
+vi.mock('@/services/api/inProcessDb', () => ({
+  inProcessDb: async () => ({
     select: async (sql: string, params: unknown[] = []) => {
       if (sql.includes('WHERE key IN')) {
         return params.filter(k => table.has(String(k))).map(k => ({ key: k, value: table.get(String(k)) }));
@@ -108,7 +108,7 @@ describe('legacySettingsRows', () => {
   });
 
   it('契约里的设置键与陌生键一律拒绝', async () => {
-    await expect(readLegacyRow('wiki_root')).rejects.toThrow(/settings\.\*/);
+    await expect(readLegacyRow('wiki_root')).rejects.toThrow(/白名单/);
     await expect(writeLegacyRow('wiki_layout_v2_done:', 'x')).rejects.toThrow();
     await expect(writeLegacyRow('anything', 'x')).rejects.toThrow();
   });

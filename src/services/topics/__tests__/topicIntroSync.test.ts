@@ -28,8 +28,8 @@ vi.mock('@/services/wiki/wikiService', () => ({
 }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ noteAppRewrite: fs.noteAppRewrite }));
 vi.mock('@/services/env', () => ({ isDesktop: () => true }));
-vi.mock('@/services/db', () => ({
-  getDb: async () => ({
+vi.mock('@/services/api/inProcessDb', () => ({
+  inProcessDb: async () => ({
     select: async (_sql: string, [key]: [string]) => (fs.settings.has(key) ? [{ value: fs.settings.get(key) }] : []),
     execute: async (_sql: string, [key, value]: [string, string]) => { fs.settings.set(key, value); },
   }),

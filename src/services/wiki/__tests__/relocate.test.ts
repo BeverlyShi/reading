@@ -5,7 +5,7 @@
  * wiki_page_state 与 books 的 SQL 接真 sqlite（node:sqlite 内存库 + 生产迁移），语句本身一并验到。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { migrate } from '@/services/db';
+import { migrate } from '@reading/core/db';
 import { makeSqliteExec, sqliteStatePorts } from './sqliteStatePorts';
 
 const fs = vi.hoisted(() => ({
