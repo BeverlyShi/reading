@@ -33,19 +33,16 @@ import {
   indexedRels,
   isFolderTopicRel,
   isIndexableRel,
-  parseNativeTopicEnvelope,
-  parsePage,
-  stripBlockId,
   topicDirOf,
   topicDirsOfTree,
   TOPIC_INTRO_REL,
   introEntries,
-  type DocNode,
   type IndexParser,
   type WikiIndex,
   type WikiIndexUpdate,
   type WikiPage,
 } from '../../wikiIndex/index.js';
+import { isReviewable, pageReviewState } from '../../review/engine.js';
 import { settingsRepo } from '../settings.js';
 import type { DiagRecord } from './diagLog.js';
 
@@ -104,44 +101,20 @@ async function statMtime(abs: string): Promise<number | null | undefined> {
   }
 }
 
-// ── 审查状态（比较口径） ────────────────────────────────────────────────
-
-function stripBlockIds(node: DocNode): unknown {
-  const attrs = node.attrs ? Object.fromEntries(Object.entries(node.attrs).filter(([k]) => k !== 'blockId')) : undefined;
-  return {
-    ...node,
-    ...(attrs ? { attrs } : {}),
-    ...(node.content ? { content: node.content.map(stripBlockIds) } : {}),
-  };
-}
-
-/** 只比正文：页头改动不审；块 id 的有无、行尾空白、空行数量不算改动（与界面 reviewEngine 同一方向的放宽） */
-function reviewComparable(text: string): string {
-  try {
-    const native = parseNativeTopicEnvelope(text);
-    if (native) return JSON.stringify(stripBlockIds(native.doc));
-  } catch {
-    return text;
-  }
-  const body = parsePage(text).body;
-  return body
-    .split(/\r?\n/)
-    .map(line => stripBlockId(line).replace(/[ \t]+$/, ''))
-    .join('\n')
-    .replace(/\n{2,}/g, '\n\n')
-    .trim();
-}
+// ── 审查状态 ────────────────────────────────────────────────────────
 
 /**
- * dirty = 用户在应用里写过这一页、有审查快照、且正文与快照不同（按上面的比较口径）。
- * 界面的 reviewEngine 再细一层（按块 diff，再滤掉只差块 id 的块）；两者在常见情形下一致，
- * 审查引擎随任务 14 搬进 core 后换成同一份。
+ * dirty = 用户在应用里写过这一页、有审查快照、且正文有待审查条目。口径是 core 的审查引擎（@reading/core/review，
+ * 任务 14 从界面搬来，界面与服务同一份）：页头改动不审，块 id、空行数量不算改动。
  */
 export function reviewStateOf(type: WikiPage['type'], row: StateRow | undefined, content: string): 'clean' | 'dirty' {
-  if (type !== 'question' && type !== 'output') return 'clean';
-  if (!row?.editedByUser || row.reviewSnapshot === null) return 'clean';
-  if (row.reviewSnapshot === content) return 'clean';
-  return reviewComparable(row.reviewSnapshot) === reviewComparable(content) ? 'clean' : 'dirty';
+  if (!isReviewable(type)) return 'clean';
+  try {
+    return pageReviewState(row ? { editedByUser: row.editedByUser, reviewSnapshot: row.reviewSnapshot } : null, content);
+  } catch {
+    // 认不出的原生文档：不硬判，只看全文是否一致
+    return row?.reviewSnapshot === content ? 'clean' : 'dirty';
+  }
 }
 
 // ── 服务 ────────────────────────────────────────────────────────────────
