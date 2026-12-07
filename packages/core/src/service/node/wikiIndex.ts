@@ -47,6 +47,10 @@ import { isReviewable, pageReviewState } from '../../review/engine.js';
 import { settingsRepo } from '../settings.js';
 import type { DiagRecord } from './diagLog.js';
 
+/** 冷启动 / 全量重建每解析这么多页让出一次事件循环（任务 B1：服务主线程一次同步计算不超过 50ms） */
+const YIELD_EVERY = 25;
+const yieldNow = () => new Promise<void>((resolve) => setImmediate(resolve));
+
 /** 页面在 wiki_page_state 里的那几列 */
 interface StateRow {
   /** 上次见到的内容指纹：编辑者对账用（指纹变了又不是 app 存的那一版 = 外部 agent 改的） */
@@ -535,12 +539,20 @@ export class WikiIndexService {
   }
 
   /** 记下一个文件读到的内容：指纹、版本号、编辑者对账（要写库的语句攒进 writes）、审查状态 */
-  private observe(rel: string, text: string, mtimeMs: number | null, type: WikiPage['type'] | null, writes: Write[]): void {
+  private observe(
+    rel: string,
+    text: string,
+    mtimeMs: number | null,
+    type: WikiPage['type'] | null,
+    writes: Write[],
+    files = this.files,
+    review = this.review,
+  ): void {
     const hash = contentHash(text);
-    const prev = this.files.get(rel);
-    this.files.set(rel, { hash, version: prev ? (prev.hash === hash ? prev.version : prev.version + 1) : 0, mtimeMs });
+    const prev = files.get(rel);
+    files.set(rel, { hash, version: prev ? (prev.hash === hash ? prev.version : prev.version + 1) : 0, mtimeMs });
     this.attribute(rel, text, hash, writes);
-    if (type) this.review.set(rel, reviewStateOf(type, this.rows.get(rel), text));
+    if (type) review.set(rel, reviewStateOf(type, this.rows.get(rel), text));
   }
 
   /**
@@ -611,17 +623,22 @@ export class WikiIndexService {
           return text;
         },
       },
-      { bookLocations, parser: this.parser },
+      { bookLocations, parser: this.parser, yieldEvery: YIELD_EVERY, yieldNow },
     );
+    // 每批页面让出一次（任务 B1）：让出期间别人看到的还是上一版的 files / review，处理完整体换上
     const prevFiles = this.files;
-    this.files = new Map();
-    this.review.clear();
+    const files = new Map<string, FileState>();
+    const review = new Map<string, 'clean' | 'dirty'>();
     const writes: Write[] = [];
+    let i = 0;
     for (const [rel, text] of texts) {
+      if (++i % YIELD_EVERY === 0) await yieldNow();
       const prev = prevFiles.get(rel);
-      if (prev) this.files.set(rel, prev);
-      this.observe(rel, text, mtimes.get(rel) ?? null, index.byRel.get(rel)?.type ?? null, writes);
+      if (prev) files.set(rel, prev);
+      this.observe(rel, text, mtimes.get(rel) ?? null, index.byRel.get(rel)?.type ?? null, writes, files, review);
     }
+    this.files = files;
+    this.review = review;
     await this.flushWrites(writes);
     this.index = index;
     // 冷启动 / 重建：不发逐页批次（调用方发 resync 或客户端本来就要拉快照），只刷新派生表
