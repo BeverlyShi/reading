@@ -1,7 +1,7 @@
 /**
  * modulePermissions — 模块权限的授权记录（学习路线 · 批 0）。
  *
- * 模块第一次用某类权限（files / data / assistant）要问用户。授权记在 app 的 settings 表，不进页面文件：
+ * 模块第一次用某类权限（files / data / assistant）要问用户。授权记在 app 的设置里（settings.*，契约登记的 module_grant / module_topic_grant 两族键），不进页面文件：
  * 一行一个模块，键 `module_grant:<页面 rel>#<模块 id>`（没有 id 的模块用 `title:<标题>` 兜底），值是已允许的权限 JSON 数组。
  * 「不允许」只记在内存里：本次会话同一模块同一权限不再问、直接拒绝，重启 app 后会再问一次。
  * 主题授权：用户在确认框里勾了「这个主题里的其他模块也允许」，再按「主题 + 这一类权限」记一行，
@@ -9,7 +9,7 @@
  * 页面或主题改名后键对不上，会重新问一次（不迁移授权）。
  * 非桌面环境（浏览器预览、测试）只记内存。
  */
-import { getDb } from '@/services/db';
+import { getApi } from '@/services/api';
 import { isTauri } from '@/services/env';
 import { normalizeModulePermissions, type ModulePermission } from '@reading/core/wikiModuleSpec';
 
@@ -37,9 +37,8 @@ export function __resetModulePermissions(): void {
 async function loadFromDb(settingsKey: string): Promise<Set<ModulePermission>> {
   if (!isTauri()) return new Set();
   try {
-    const db = await getDb();
-    const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [settingsKey]);
-    return new Set(normalizeModulePermissions(rows[0] ? JSON.parse(rows[0].value) : []));
+    const value = await getApi().call('settings.get', { key: settingsKey });
+    return new Set(normalizeModulePermissions(value ?? []));
   } catch (e) {
     console.warn('[modulePermissions] load failed:', e);
     return new Set();
@@ -69,14 +68,10 @@ async function saveGrants(settingsKey: string, update: (set: Set<ModulePermissio
   granted.set(settingsKey, set);
   if (!isTauri()) return;
   try {
-    const db = await getDb();
     if (set.size === 0) {
-      await db.execute('DELETE FROM settings WHERE key = ?', [settingsKey]);
+      await getApi().call('settings.remove', { key: settingsKey });
     } else {
-      await db.execute(
-        'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-        [settingsKey, JSON.stringify(normalizeModulePermissions([...set]))],
-      );
+      await getApi().call('settings.set', { key: settingsKey, value: normalizeModulePermissions([...set]) });
     }
   } catch (e) {
     console.warn('[modulePermissions] save failed:', e);

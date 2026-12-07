@@ -7,7 +7,7 @@
  */
 
 import i18n, { currentUiLanguage } from '@/i18n';
-import { getDb } from '@/services/db';
+import { getApi } from '@/services/api';
 import { isTauri } from '@/services/env';
 import { parseTopicDataRel } from '@reading/core/wikiModuleSpec';
 import { isTreeOrderRel } from '@reading/core/topicTreeOrder';
@@ -63,21 +63,13 @@ export function sortWikiTree(entries: WikiEntry[]): WikiEntry[] {
 
 export async function getWikiRoot(): Promise<string | null> {
   if (!isTauri()) return null;
-  const db = await getDb();
-  const rows = await db.select<Array<{ value: string }>>(
-    'SELECT value FROM settings WHERE key = ?',
-    [ROOT_KEY],
-  );
-  return rows[0]?.value || null;
+  const value = await getApi().call('settings.get', { key: ROOT_KEY });
+  return typeof value === 'string' && value ? value : null;
 }
 
 export async function setWikiRoot(path: string): Promise<void> {
   if (!isTauri()) return;
-  const db = await getDb();
-  await db.execute(
-    'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-    [ROOT_KEY, path],
-  );
+  await getApi().call('settings.set', { key: ROOT_KEY, value: path });
 }
 
 /**

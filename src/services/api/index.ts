@@ -9,6 +9,7 @@
 import { ChangeBus, createInProcessApi, type ApiClient } from '@reading/core/api';
 import { createFeedHandlers } from './feedHandlers';
 import { installLegacyBridges } from './legacyBridges';
+import { createSettingsHandlers } from './settingsHandlers';
 
 let bus: ChangeBus | null = null;
 let client: ApiClient | null = null;
@@ -18,6 +19,7 @@ export function getApi(): ApiClient {
     bus = new ChangeBus(`ui-inprocess-${Date.now().toString(36)}`);
     client = createInProcessApi(
       {
+        ...createSettingsHandlers(bus),
         ...createFeedHandlers(bus),
       },
       bus,

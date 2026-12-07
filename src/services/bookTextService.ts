@@ -14,6 +14,7 @@
  */
 import { invoke } from '@/platform';
 import { getDb } from './db';
+import { markMigrationDone, readLegacyRow } from './api/legacySettingsRows';
 import { isTauri } from './env';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
@@ -104,18 +105,8 @@ const CANDIDATES_SQL = `SELECT id, format, file_path, rel_path FROM books b
   ORDER BY created_at DESC`;
 
 export const productionBookTextBackfillPorts: BookTextBackfillPorts = {
-  isDone: async root => {
-    const db = await getDb();
-    const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [`${DONE_KEY_PREFIX}${root}`]);
-    return rows.length > 0;
-  },
-  markDone: async root => {
-    const db = await getDb();
-    await db.execute(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      [`${DONE_KEY_PREFIX}${root}`, String(Date.now())],
-    );
-  },
+  isDone: async root => (await readLegacyRow(`${DONE_KEY_PREFIX}${root}`)) !== null,
+  markDone: root => markMigrationDone(`${DONE_KEY_PREFIX}${root}`),
   listCandidates: async () => {
     const db = await getDb();
     const rows = await db.select<Array<{ id: string; format: string; file_path: string; rel_path: string | null }>>(CANDIDATES_SQL);

@@ -7,7 +7,7 @@
  * 宁可继续走老布局，也不在没迁的库里往新位置写东西。
  */
 
-import { getDb } from '@/services/db';
+import { markMigrationDone, readLegacyRow } from '@/services/api/legacySettingsRows';
 import { isTauri } from '@/services/env';
 import { legacyTopicRelOf, topicRelOf } from './wikiLayout';
 
@@ -59,9 +59,8 @@ export async function loadWikiLayoutV2(root: string): Promise<boolean> {
   let done = false;
   if (isTauri()) {
     try {
-      const db = await getDb();
-      const rows = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [wikiLayoutV2Key(root)]);
-      done = !!rows[0]?.value && rows[0].value !== '0' && rows[0].value !== 'false';
+      const value = await readLegacyRow(wikiLayoutV2Key(root));
+      done = !!value && value !== '0' && value !== 'false';
     } catch {
       done = false;
     }
@@ -73,11 +72,7 @@ export async function loadWikiLayoutV2(root: string): Promise<boolean> {
 /** 写完成标记（批 2 的一次性迁移收尾用），缓存同步更新 */
 export async function markWikiLayoutV2Done(root: string): Promise<void> {
   if (isTauri()) {
-    const db = await getDb();
-    await db.execute(
-      'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      [wikiLayoutV2Key(root), String(Date.now())],
-    );
+    await markMigrationDone(wikiLayoutV2Key(root));
   }
   setCached(root, true);
 }
