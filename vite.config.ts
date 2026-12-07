@@ -31,9 +31,20 @@ function currentGitBranch(): string {
   }
 }
 
+// React Compiler：编译期自动给组件和 hook 做记忆化（等于处处 memo/useMemo/useCallback），
+// 父组件重渲时没变的子树直接跳过。违反 React 规则（渲染中读写 ref、改 props 等）的组件编译器会整个跳过、照旧运行，
+// eslint 的 react-hooks 编译器规则（eslint.config.js）把这些点出来。
+// REACT_COMPILER=0 关掉（对比前后渲染次数、排查是不是编译器引起的问题时用）。
+// @ts-expect-error process is a nodejs global
+const reactCompiler = process.env.REACT_COMPILER !== "0";
+
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [react(), tailwindcss(), reactModulePlugin()],
+  plugins: [
+    react(reactCompiler ? { babel: { plugins: [["babel-plugin-react-compiler", { target: "19" }]] } } : {}),
+    tailwindcss(),
+    reactModulePlugin(),
+  ],
   // 预构建缓存放在当前检出自己的目录里，不用默认的 node_modules/.vite：worktree / 预览目录的
   // node_modules 是整体软链回主仓库的，默认位置等于全仓共用一份 deps。别处起停一次 vite 就会
   // 重建或清掉它，正在跑的预览之后的懒加载全部 504（2026-10-15 交互模块「显示」报

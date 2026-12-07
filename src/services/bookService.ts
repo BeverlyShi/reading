@@ -4,7 +4,6 @@ import { getDb } from './db';
 import { getApi } from './api';
 import { saveBookPages } from './contentRawService';
 import { refreshBookText, removeBookText } from './bookTextService';
-import { getParser, hasParserFor } from './parsers';
 import { getFileName, plainFileFormat } from './fileService';
 import { clampTitle } from '@/utils/titleUtils';
 import type { LightweightAiResult } from './lightweightAiService';
@@ -395,6 +394,8 @@ export async function importBook(
       if (same.length > 0) throw new DuplicateBookError(same[0].id);
     }
   }
+  // 解析器（pdf.js、epub.js、Readability……）很重，导入时才加载，不进首包
+  const { getParser, hasParserFor } = await import('./parsers');
   // 没有解析器的格式（图片、Office、压缩包……）：只存放，不解析
   if (folderRoot() && source.type === 'path' && !isUrlSource && !hasParserFor(inputPath)) {
     return importPlainFile(inputPath, localHash, opts);

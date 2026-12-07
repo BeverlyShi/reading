@@ -6,14 +6,13 @@
  * （宽屏开成那一天的标签、已开就切过去；窄屏原地换这一天）。
  */
 
-import { memo, useState } from 'react';
+import { lazy, memo, Suspense, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { CalendarDays, ChevronDown } from '@/components/ui/icons';
-import { enUS, zhCN } from 'react-day-picker/locale';
-import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
-import { currentUiLanguage } from '@/i18n';
-import { dateStart, localDate, monthDayLabel } from '@/services/digest/digestFile';
+import { localDate, monthDayLabel } from '@/services/digest/digestFile';
+
+const DigestCalendarGrid = lazy(() => import('./DigestCalendarGrid').then(m => ({ default: m.DigestCalendarGrid })));
 
 /** 页头报上来的那一份：速递工作区知道有哪些日子、开着哪些，页头只管画图标 */
 export interface DigestCalendarState {
@@ -66,24 +65,18 @@ export const DigestCalendar = memo(function DigestCalendar({ label, dates, openD
         </PopoverTrigger>
       )}
       <PopoverContent align="end" className="w-auto rounded-lg border border-border bg-background p-1 shadow-none backdrop-blur-none">
-        <Calendar
-          mode="single"
-          aria-label={t('calendar.pick')}
-          locale={currentUiLanguage() === 'en' ? enUS : zhCN}
-          weekStartsOn={1}
-          selected={activeDate ? new Date(dateStart(activeDate)) : undefined}
-          defaultMonth={new Date(dateStart(shown))}
-          endMonth={new Date(dateStart(today))}
-          disabled={day => {
-            const d = localDate(day.getTime());
-            return d > today || (d !== today && !has.has(d));
-          }}
-          modifiers={{ opened: day => opened.has(localDate(day.getTime())) && localDate(day.getTime()) !== activeDate }}
-          modifiersClassNames={{
-            opened: "relative after:pointer-events-none after:absolute after:bottom-[3px] after:left-1/2 after:size-1 after:-translate-x-1/2 after:rounded-full after:bg-current after:opacity-50 after:content-['']",
-          }}
-          onSelect={day => { if (day) pick(localDate(day.getTime())); }}
-        />
+        {/* 月历本体按需加载（日期选择器不进首包）；占位与月历同高，弹层不跳 */}
+        <Suspense fallback={<div className="h-[292px] w-[244px]" />}>
+          <DigestCalendarGrid
+            label={t('calendar.pick')}
+            has={has}
+            opened={opened}
+            activeDate={activeDate}
+            shown={shown}
+            today={today}
+            onPick={pick}
+          />
+        </Suspense>
         <p className="max-w-[244px] px-2 pb-1.5 text-meta leading-normal text-muted-foreground">{t('calendar.hint')}</p>
         {recent.length > 0 && (
           <div className="mx-1 mt-0.5 border-t border-border pt-1.5 pb-0.5">
