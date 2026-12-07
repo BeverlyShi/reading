@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.1.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.2.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -192,7 +192,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `search.library` | 查 | 全部 | 在资料原文里检索（词法 + 语义融合）。bookIds 不给 = 全库可检索的 |
 | `chunks.get` | 查 | 全部 | 按 id 取一个段落块 |
 | `chunks.ofChapter` | 查 | 全部 | 同一章的全部段落块（原文顺序） |
-| `transcribe.start` | 改·长任务 | ui/agent/service | 开一次转写，立即返回；cleanup 不给按用户设置，force 跳过缓存重新识别（会重新计费） |
+| `transcribe.start` | 改·长任务 | ui/agent/service | 开一次转写，立即返回；cleanup 不给按用户设置，force 跳过缓存重新识别（会重新计费）；1.2 起可带 audioUrl（没下载的播客，界面解析出的直链）与 durationMs（播放器读到的时长） |
 | `transcribe.state` | 查 | 全部 | 一份音视频的转写状态与当前步骤 |
 | `feeds.list` | 查 | 全部 | 全部已关注的源（按关注顺序） |
 | `feeds.folders` | 查 | 全部 | 全部分类（侧栏顺序） |

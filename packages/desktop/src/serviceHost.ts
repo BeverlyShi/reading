@@ -45,14 +45,18 @@ function pair(origin: Origin): Electron.MessagePortMain | null {
  * 模型 Key 交给服务（模型网关在服务里跑）：服务进程不读钥匙串（换个进程读会再弹一次授权框），
  * 由主进程读好交过去。服务起来时交一次，设置里改了 Key 再交一次（refreshServiceKeys）。
  */
+/** 模型之外服务也要用的 Key（任务 15）：百炼转写、硅基流动向量化与精排（含改名前的旧条目） */
+const SERVICE_KEY_ACCOUNTS = ['dashscope', 'siliconflow', 'siliconflow-proxy'];
+
 function modelKeys(): Record<string, string> {
   const keys: Record<string, string> = {};
-  for (const p of keychainProviders()) {
+  const accounts = [...keychainProviders().map(p => p.keychainAccount!), ...SERVICE_KEY_ACCOUNTS];
+  for (const account of new Set(accounts)) {
     try {
-      const key = getApiKey(p.keychainAccount!);
-      if (key) keys[p.keychainAccount!] = key;
+      const key = getApiKey(account);
+      if (key) keys[account] = key;
     } catch (e) {
-      console.warn(`[service] 读 ${p.label} Key 失败`, e);
+      console.warn(`[service] 读 ${account} Key 失败`, e);
     }
   }
   return keys;

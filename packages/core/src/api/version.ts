@@ -7,10 +7,11 @@
  *
  * 契约合入 main 后冻结：任何改动单独开 PR，只改 packages/core/src/api/ 与对应文档，并按上面的规则升版本。
  */
-export const API_VERSION = '1.1.0';
+export const API_VERSION = '1.2.0';
 
 /*
  * 版本记录
+ * - 1.2.0：transcribe.start 加可选参数 audioUrl、durationMs（任务 15，转写搬进服务）。
  * - 1.1.0：加流式操作（OpSpec.chunk、协议 chunk 消息、CallOptions.onChunk / HandlerContext.emit）与 models 领域
  *   （models.complete / stream / hasKey / agentModel / recordUsage / usage）。
  * - 1.0.0：首版（任务 1）。

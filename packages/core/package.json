@@ -37,6 +37,7 @@
     "./api": "./src/api/index.ts",
     "./service": "./src/service/index.ts",
     "./service/node": "./src/service/node/index.ts",
+    "./service/node/transcribe/*": "./src/service/node/transcribe/*.ts",
     "./service/client": "./src/service/clientEntry.ts",
     "./service/migrations": "./src/service/migrations/index.ts",
     "./service/migrations/*": "./src/service/migrations/*.ts",
