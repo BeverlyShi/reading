@@ -5,8 +5,11 @@
  * 工具规则，所以工具怎么用要在开头段里写全。Pi 仍会在后面接上：wiki 根目录的 CLAUDE.md（project_context）、
  * 可用的 skill 清单、当前目录。
  *
- * 开头段的正文放在配置目录的 SYSTEM.md / SYSTEM.en.md（见 config.ts），这里只拼上运行信息那一行。
+ * 开头段的正文放在配置目录的 SYSTEM.md / SYSTEM.en.md（见 config.ts）。其中 `{{wiki-rules}}` 一行换成 wiki 页面规范全文
+ * （真源 packages/core/src/rules/wiki-rules.{zh,en}.md，外部 Claude 的技能、工具说明与它同源），再拼上运行信息那一行。
  */
+
+import { wikiRules } from '@reading/core/rules';
 
 import type { WenjiApp } from './apps/registry.js';
 import { readSystemPromptBase } from './config.js';
@@ -88,6 +91,14 @@ export function rememberedSection(content: string): string | null {
   return body ? `${lines[start].trim()}\n\n${body}` : null;
 }
 
+/** SYSTEM(.en).md 里换成 wiki 页面规范全文的占位行 */
+export const WIKI_RULES_PLACEHOLDER = '{{wiki-rules}}';
+
+/** 开头段：SYSTEM(.en).md 正文，占位行换成规范全文（用函数替换：规范里有 `$…$`，字符串替换会把 $` 当特殊写法） */
+export function promptBase(lang: Lang): string {
+  return readSystemPromptBase(lang).replace(WIKI_RULES_PLACEHOLDER, () => wikiRules(lang));
+}
+
 /** 系统提示词开头段 + 应用清单 + 能执行命令时的那一节 + 运行信息（日期、时区、界面语言：check_feeds 判「今天」靠它） */
 export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo, apps: readonly WenjiApp[] = []): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -95,5 +106,5 @@ export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodeProm
     ? `Today is ${today(now)} (local time zone ${zone}). Interface language: English.`
     : `今天是 ${today(now)}（本机时区 ${zone}）。界面语言：中文。`;
   const appList = appsSection(lang, apps);
-  return `${readSystemPromptBase(lang)}${appList ? `\n\n${appList}` : ''}${code ? `\n\n${codeSection(lang, code)}` : ''}\n\n${info}`;
+  return `${promptBase(lang)}${appList ? `\n\n${appList}` : ''}${code ? `\n\n${codeSection(lang, code)}` : ''}\n\n${info}`;
 }

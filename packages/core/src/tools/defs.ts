@@ -17,6 +17,8 @@
  * 两版只差 summary / rules 文字（与 annotations.title），改说明必须两版同步改，切分也要对称。
  */
 
+import { hardRulesSummary } from '../rules/index.js';
+
 import type { McpUiLanguage } from './types.js';
 
 /** MCP 工具会暴露完整的嵌套对象、联合类型和约束，因此 Schema 必须递归表达。 */
@@ -578,7 +580,9 @@ export const TOOLS: McpToolDef[] = [
 
 **匹配与重名**（与 \`browse_topics\` 同一套规则）：页面标题、主题名一律模糊匹配；不命中时返回最接近的候选，照着问用户，不要自己挑一个接着写。同名但类型不同时，把 \`kind\` 传成报错里括号中的类型再调一次；同名且同类型时，让用户按所属主题选，再把候选行末的路径原样填回 \`title\`，**路径只用于回传，不必念给用户**。
 
-**返回里的 \`warnings\`** 不阻断写入：正文提到了已有页面的标题却没加 \`[[ ]]\`。照着补一次 \`edit\` 就好。`,
+**返回里的 \`warnings\`** 不阻断写入：正文提到了已有页面的标题却没加 \`[[ ]]\`。照着补一次 \`edit\` 就好。
+
+${hardRulesSummary('zh')}`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -1252,7 +1256,9 @@ Example: \`{"action":"update","categories":["投资"],"interval":"1d"}\``,
 
 **Matching and duplicate names** (same rules as \`browse_topics\`): page titles and Topic names are fuzzy-matched; when nothing matches the result lists the closest candidates — ask the user, don't pick one yourself and carry on writing. If the same name exists with different kinds, call again with \`kind\` set to the kind in parentheses from the error; if the same name exists with the same kind, let the user choose by Topic, then pass the path at the end of the candidate line back unchanged in \`title\`; **the path is only for passing back, no need to read it out to the user**.
 
-**\`warnings\` in the result** don't block the write: the body mentions the title of an existing page without \`[[ ]]\`. Just follow up with one \`edit\`.`,
+**\`warnings\` in the result** don't block the write: the body mentions the title of an existing page without \`[[ ]]\`. Just follow up with one \`edit\`.
+
+${hardRulesSummary('en')}`,
     inputSchema: {
       type: 'object',
       properties: {
