@@ -31,6 +31,7 @@ import type { ProviderInfo } from '../../gateway/providers/index.js';
 import type { UsageMeter } from '../../gateway/usage.js';
 import { dailyBackupsDir, getAppDataDir, preMigrationBackupsDir } from '../../paths.js';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/index.js';
+import { gitCommitsIdle } from '../../wiki/index.js';
 import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
 import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createModelService } from '../models.js';
@@ -191,6 +192,11 @@ export interface KnowledgeService {
   /** 数据体检（任务 A3） */
   doctor: DataDoctor;
   isReady(): boolean;
+  /**
+   * 等后台活都停下：内容迁移（含重跑）、体检、欠着的停笔提交（现在就提交）、所有在途的 git 提交。
+   * 关服务前调（close 是同步的，不等这些）；测试删临时目录前必须先等它，否则会撞上还在写 .git 的提交
+   */
+  settle(): Promise<void>;
   close(): void;
 }
 
@@ -613,6 +619,15 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     dailyBackup: daily,
     doctor: dataDoctor,
     isReady: () => ready,
+    async settle() {
+      // 迁移跑完可能触发体检、体检可能补提交：转两圈，直到都静下来
+      for (let i = 0; i < 2; i++) {
+        await migrator.idle();
+        await dataDoctor.idle();
+        await wikiWrites.flush();
+        await gitCommitsIdle();
+      }
+    },
     close() {
       ready = false;
       writes.close();
