@@ -96,6 +96,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // 后台的内容迁移会先打 git 回滚点：等它跑完再删目录，否则 git 还在写 .git/objects
+  await svc?.migrator.idle();
   svc?.close();
   svc = null;
   await fs.rm(dataDir, { recursive: true, force: true });
