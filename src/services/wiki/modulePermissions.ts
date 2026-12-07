@@ -10,7 +10,7 @@
  * 非桌面环境（浏览器预览、测试）只记内存。
  */
 import { getApi } from '@/services/api';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { normalizeModulePermissions, type ModulePermission } from '@reading/core/wikiModuleSpec';
 
 export const MODULE_GRANT_KEY_PREFIX = 'module_grant:';
@@ -35,7 +35,7 @@ export function __resetModulePermissions(): void {
 }
 
 async function loadFromDb(settingsKey: string): Promise<Set<ModulePermission>> {
-  if (!isTauri()) return new Set();
+  if (!isDesktop()) return new Set();
   try {
     const value = await getApi().call('settings.get', { key: settingsKey });
     return new Set(normalizeModulePermissions(value ?? []));
@@ -66,7 +66,7 @@ async function saveGrants(settingsKey: string, update: (set: Set<ModulePermissio
   const set = new Set(await loadGrants(settingsKey));
   update(set);
   granted.set(settingsKey, set);
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   try {
     if (set.size === 0) {
       await getApi().call('settings.remove', { key: settingsKey });

@@ -9,7 +9,7 @@
  */
 
 import { checkUpdate, getAppVersion as platformAppVersion, relaunch, type AppUpdate as Update } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { logError } from './errorLogSink';
 
 /** 手动检查要区分「已是最新」和「查不动」，所以比 checkForUpdate 多带一层结果 */
@@ -20,7 +20,7 @@ export type UpdateCheckResult =
 
 /** 能不能真去查：浏览器预览与 pnpm dev 都不查 */
 function updaterEnabled(): boolean {
-  return isTauri() && !import.meta.env.DEV;
+  return isDesktop() && !import.meta.env.DEV;
 }
 
 /**
@@ -65,9 +65,9 @@ export async function relaunchApp(): Promise<void> {
   await relaunch();
 }
 
-/** 当前版本号：非 Tauri 环境没有 app API，退回构建时注入的包版本 */
+/** 当前版本号：非桌面环境没有 app API，退回构建时注入的包版本 */
 export async function getAppVersion(): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   try {
     return await platformAppVersion();
   } catch {

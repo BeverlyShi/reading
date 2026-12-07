@@ -2,12 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { AppUpdate as Update } from '@/platform';
 
 const mocks = vi.hoisted(() => ({
-  isTauri: vi.fn(() => true),
+  isDesktop: vi.fn(() => true),
   check: vi.fn(),
   logError: vi.fn(),
 }));
 
-vi.mock('../env', () => ({ isTauri: mocks.isTauri }));
+vi.mock('../env', () => ({ isDesktop: mocks.isDesktop }));
 vi.mock('@/platform', () => ({ checkUpdate: mocks.check }));
 vi.mock('../errorLogSink', () => ({ logError: mocks.logError }));
 
@@ -19,7 +19,7 @@ const fakeUpdate = { version: '0.9.1', body: '修了几个 bug' } as unknown as 
 describe('updater', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.isTauri.mockReturnValue(true);
+    mocks.isDesktop.mockReturnValue(true);
     // 守卫里看的是「非开发态」，测试进程默认 DEV=true，得先关掉
     vi.stubEnv('DEV', false);
   });
@@ -28,8 +28,8 @@ describe('updater', () => {
     vi.unstubAllEnvs();
   });
 
-  it('浏览器预览（非 Tauri）不查更新', async () => {
-    mocks.isTauri.mockReturnValue(false);
+  it('浏览器预览（非桌面版）不查更新', async () => {
+    mocks.isDesktop.mockReturnValue(false);
     await expect(checkForUpdateResult()).resolves.toEqual({ status: 'latest' });
     await expect(checkForUpdate()).resolves.toBeNull();
     expect(mocks.check).not.toHaveBeenCalled();

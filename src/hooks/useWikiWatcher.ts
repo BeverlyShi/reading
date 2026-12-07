@@ -17,7 +17,7 @@ import i18n from '@/i18n';
 import { invoke } from '@/platform';
 import { getApi } from '@/services/api';
 import { clearBookLocations, setBookLocation, wikiAbsPath } from '@/services/bookLocationService';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import {
   adoptExternalTopic,
   finishExternalTopicRemoval,
@@ -167,7 +167,7 @@ let queue: Promise<void> = Promise.resolve();
 
 /** app 自己 2 秒内写过的路径去掉（自写登记在主进程）；问不到就当全是外部的 */
 async function externalOnly(root: string, paths: string[]): Promise<string[]> {
-  if (!isTauri()) return paths;
+  if (!isDesktop()) return paths;
   try {
     const kept = await invoke<string[] | null>('wiki_external_paths', { root, paths });
     return Array.isArray(kept) ? kept : paths;
@@ -202,7 +202,7 @@ export function receiveWikiPaths(root: string, raw: readonly string[], resync: b
  */
 export function useWikiWatcher(): void {
   useEffect(() => {
-    if (!isTauri()) return;
+    if (!isDesktop()) return;
     return getApi().onChange(msg => {
       if (msg.type !== 'changes') return;
       for (const change of msg.changes) {

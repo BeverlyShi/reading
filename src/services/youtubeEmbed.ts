@@ -4,12 +4,12 @@
  * 判据是 oembed 的状态码：401 = 上传者禁止外站嵌入（播放器只会给一屏黑的 Video unavailable），
  * 200 = 允许，其余状态码与网络失败一律算「未知」（null），调用方按不拦处理。
  *
- * Tauri 下走 Rust 命令（前端不直连 YouTube，CSP 不用开口子），web 预览直接 fetch。
+ * 桌面版走主进程命令（前端不直连 YouTube，CSP 不用开口子），web 预览直接 fetch。
  * 结果按 videoId 在内存里缓存到本次会话结束，null 也缓存——探不出来就别反复探。
  */
 
 import { invoke } from '@/platform';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 const cache = new Map<string, boolean | null>();
 
@@ -19,7 +19,7 @@ export function __resetYouTubeEmbedCache(): void {
 }
 
 async function probe(videoId: string): Promise<boolean | null> {
-  if (isTauri()) {
+  if (isDesktop()) {
     try {
       return await invoke<boolean>('check_youtube_embeddable', { videoId });
     } catch {

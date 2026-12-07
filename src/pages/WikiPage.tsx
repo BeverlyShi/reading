@@ -957,7 +957,7 @@ export function WikiPage({ navigationRef, rel, onBack, onOpenTopicsRoot, onOpenP
     <div className="flex flex-col h-full bg-background">
       {/* 主题详情不显示独立顶栏；其余 wiki 页保留返回、源码开关和保存状态。 */}
       {pageTypeOf(rel) !== 'question' && <div
-        data-tauri-drag-region={needsDragRegion ? 'deep' : undefined}
+        data-drag-region={needsDragRegion ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-14 pt-2 shrink-0 px-3 border-b border-border',
         )}

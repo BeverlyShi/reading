@@ -7,7 +7,7 @@
 import { appFetch } from './httpClient';
 import { getSiliconflowKey, SILICONFLOW_BASE_URL } from './embeddingService';
 import { getApi } from './api';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { RERANK_MODEL } from './retrieval/constants';
 
 export { RERANK_MODEL };
@@ -155,8 +155,8 @@ export async function rerankDocuments(query: string, documents: string[]): Promi
     return [];
   }
 
-  if (!isTauri()) {
-    console.warn('[rerank] Not running in Tauri; skipping rerank');
+  if (!isDesktop()) {
+    console.warn('[rerank] Not running in the desktop app; skipping rerank');
     return [];
   }
 

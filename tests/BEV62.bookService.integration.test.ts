@@ -14,7 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ── Mock（vi.mock 自动提升到文件顶部） ────────────────────────────────────────
 
-vi.mock('../src/services/env', () => ({ isTauri: () => true }));
+vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 
 const dbExecute = vi.fn().mockResolvedValue(undefined);
 const dbSelect  = vi.fn().mockResolvedValue([]); // 无重复书

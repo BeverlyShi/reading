@@ -4,7 +4,7 @@
  */
 
 import { invoke } from '@/platform';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 export interface FileInfo {
   size: number;
@@ -12,12 +12,12 @@ export interface FileInfo {
 }
 
 export async function imageThumb(path: string): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return invoke<string | null>('image_thumb', { path }).catch(() => null);
 }
 
 export async function imagePreview(path: string): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return invoke<string | null>('image_preview', { path }).catch(() => null);
 }
 
@@ -31,16 +31,16 @@ export interface ModelImage {
 }
 
 export async function imageForModel(path: string, maxEdge: number): Promise<ModelImage | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return invoke<ModelImage | null>('image_for_model', { path, maxEdge }).catch(() => null);
 }
 
 export async function fileInfo(path: string): Promise<FileInfo | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return invoke<FileInfo | null>('file_info', { path }).catch(() => null);
 }
 
 export async function openFileExternally(path: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await invoke('open_file_external', { path });
 }

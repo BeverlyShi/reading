@@ -6,7 +6,7 @@
  * 既满足 NOT NULL 约束，又把时间信息带进检索结果，供引用标到对应时间点。
  */
 import { invoke } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { getDb } from './db';
 import { createEmbeddingMounter, getSiliconflowKey } from './embeddingService';
 import type { ParagraphChunk, Sentence } from '@/types/mindmap';
@@ -125,7 +125,7 @@ export function buildTranscriptChunks(
  * 后台调用、不阻塞；无 key 时仍写分块/句（向量缺失，行为同未配 key 的普通书）。
  */
 export async function indexTranscriptForRag(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const rows = await db.select<
     Array<{ idx: number; start_ms: number; end_ms: number; text: string; clean_text: string | null; paragraph: number | null }>
@@ -161,7 +161,7 @@ export async function indexTranscriptForRag(bookId: string): Promise<void> {
  * 已就绪则跳过。供转写阅读器打开时调用，自愈历史未向量化的转写，让 AI 能检索它。幂等、不阻塞。
  */
 export async function ensureTranscriptIndexed(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const rows = await db.select<Array<{ segs: number; chunks: number; embeds: number }>>(
     `SELECT

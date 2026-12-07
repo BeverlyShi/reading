@@ -1,4 +1,4 @@
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import i18n, { currentUiLanguage } from '@/i18n';
 import { getDb } from './db';
 import { chatComplete } from './llm/llmClient';
@@ -121,7 +121,7 @@ export async function saveTranslation(params: {
   const id = crypto.randomUUID();
   const now = Date.now();
 
-  if (isTauri()) {
+  if (isDesktop()) {
     const db = await getDb();
     await db.execute(
       `INSERT INTO translations
@@ -151,7 +151,7 @@ export async function saveTranslation(params: {
 }
 
 export async function getBookTranslations(bookId: string): Promise<Translation[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   const rows = await db.select<TranslationRow[]>(
     'SELECT * FROM translations WHERE book_id = ? ORDER BY created_at DESC',
@@ -161,7 +161,7 @@ export async function getBookTranslations(bookId: string): Promise<Translation[]
 }
 
 export async function getAllTranslations(): Promise<Translation[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   const rows = await db.select<TranslationRow[]>(
     'SELECT * FROM translations ORDER BY created_at DESC'
@@ -170,7 +170,7 @@ export async function getAllTranslations(): Promise<Translation[]> {
 }
 
 export async function deleteTranslation(id: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   await db.execute('DELETE FROM translations WHERE id = ?', [id]);
 }

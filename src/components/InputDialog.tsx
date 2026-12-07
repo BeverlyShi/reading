@@ -1,7 +1,7 @@
 /**
  * InputDialog — 单行文本输入的通用弹窗（问题导向知识库 · 批 0a 修）
  *
- * Tauri 的 WKWebView 不支持原生 window.prompt（静默返回 null，点了没反应），
+ * 桌面壳里不用原生 window.prompt（换壳前的 WKWebView 静默返回 null，Electron 根本不支持），
  * 新建问题 / 新建主题 / 重命名主题一律改用这枚弹窗。受控组件：open 由调用方管，
  * 提交把去空白后的值交回 onSubmit，空值不提交；Enter 提交、Esc/取消走 onCancel。
  */

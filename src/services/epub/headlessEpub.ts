@@ -7,7 +7,7 @@
  */
 
 import ePub from 'epubjs';
-import { isTauri } from '../env';
+import { isDesktop } from '../env';
 import type { Book } from '../../types/book';
 import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -18,10 +18,10 @@ import { useWikiStore } from '@/stores/wikiStore';
  *
  * 调用方用完必须 book.destroy()。
  * @param book Book 对象（必须有 filePath）
- * @returns epubjs Book 实例，或 null 如果不支持（非 Tauri 或非 EPUB）
+ * @returns epubjs Book 实例，或 null 如果不支持（非桌面 或非 EPUB）
  */
 export async function loadHeadlessEpubBook(book: Book): Promise<any | null> {
-  if (!isTauri() || book.format !== 'epub') return null;
+  if (!isDesktop() || book.format !== 'epub') return null;
 
   const { readFile } = await import('@/platform');
   const bytes = await readFile(resolveBookPath(book, useWikiStore.getState().root));

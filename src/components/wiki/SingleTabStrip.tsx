@@ -14,7 +14,7 @@ import { TabMarkIcon, type TabMark } from './TabStrip';
 export function SingleTabStrip({ title, mark = 'book', onClose }: { title: string; mark?: TabMark; onClose: () => void }) {
   const { t } = useTranslation('page');
   return (
-    <div data-tauri-drag-region="deep" className="h-12 shrink-0 flex items-center px-2 bg-background">
+    <div data-drag-region="deep" className="h-12 shrink-0 flex items-center px-2 bg-background">
       <div role="tablist" aria-label={t('tabs.label')} className="min-w-0 shrink flex items-center">
         <div
           role="tab"

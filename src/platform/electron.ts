@@ -4,6 +4,7 @@
  */
 
 import type { ServiceBridge } from '@reading/core/service';
+import { localFileUrl } from '@reading/core/localFileUrl';
 import type { AppUpdate, Platform, PlatformDatabase, PlatformEvent, Unlisten } from './types';
 
 interface ProxyHead {
@@ -162,8 +163,7 @@ export function createElectronPlatform(bridge: WenjiBridge): Platform {
     invoke: <T>(cmd: string, args?: Record<string, unknown>) => bridge.invoke(cmd, args) as Promise<T>,
     listen: async <T>(event: string, handler: (event: PlatformEvent<T>) => void): Promise<Unlisten> =>
       bridge.onEvent(event, payload => handler({ payload: payload as T })),
-    // 与 Tauri 在 mac 上的地址格式一致：正文里存的老地址照样能显示
-    convertFileSrc: path => `asset://localhost/${encodeURIComponent(path)}`,
+    localFileUrl,
 
     async openDatabase(url) {
       await bridge.db.load(url);

@@ -9,7 +9,7 @@
 # 注意事项：
 # - 预览 app 独占 1420 端口；别处手动起 dev:electron 默认 1430，pnpm dev:branch 会自动挑空闲端口，
 #   都不会抢到 1420。Electron 开发版共用同一个浏览器缓存目录（ReadingWiki-dev），可以同时开多个窗口
-# - 早于 PR#720 的老分支没有 Electron 壳，预览没在跑时会退回 Tauri dev 启动（没有助手）
+# - 早于 PR#720 的老分支没有 Electron 壳，不再支持启动（换壳前的 Tauri dev 不认数据目录锁，会和正式版抢写同一个库）
 # - node_modules 软链主仓库共享，分支依赖不一致时脚本会提醒（去主仓库 pnpm install）
 # - 数据：预览默认用真实数据目录（验收要看真数据）。起预览时真实数据被占着（正式版开着，或别的进程拿着
 #   数据目录的锁）就退到快照（.claude/dev-data/_preview，每次退都从真实数据重拷），窗口标题注明「快照数据」，
@@ -133,15 +133,12 @@ if LISTEN_PID="$(lsof -tnP -iTCP:$PORT -sTCP:LISTEN 2>/dev/null | head -1)" && [
     if [ "$HAS_ELECTRON" = 1 ]; then
       echo "✓ 已切到 ${BRANCH}，预览 app 会自动热更新，无需重启"
     else
-      echo "⚠ 已切到 ${BRANCH}，但这个分支没有 Electron 壳（早于 PR#720）：关掉预览窗口后重跑 pnpm sw $BRANCH，会改用 Tauri 启动"
+      echo "✗ 已切到 ${BRANCH}，但这个分支早于 Electron 壳（PR#720），预览跑不了它：pnpm sw main 切回，或先 merge main" >&2
+      exit 1
     fi
     exit 0
   fi
-  if [ "$HAS_ELECTRON" = 0 ] && [ "$LISTEN_CWD" = "$WT_DIR" ]; then
-    echo "✓ 已切到 ${BRANCH}（老分支，Tauri 预览），预览 app 会自动热更新，无需重启"
-    exit 0
-  fi
-  echo "✗ 代码已切到 ${BRANCH}，但 $PORT 端口被别的进程占着，不是 Electron 预览（多半是换壳前的 Tauri 预览窗口）：" >&2
+  echo "✗ 代码已切到 ${BRANCH}，但 $PORT 端口被别的进程占着，不是 Electron 预览（比如换壳前留下的 Tauri 预览窗口）：" >&2
   lsof -nP -iTCP:$PORT -sTCP:LISTEN >&2 || true
   echo "  关掉它（窗口里 Cmd+Q，或 kill 上面的 PID）后重跑 pnpm sw $BRANCH" >&2
   exit 1
@@ -157,10 +154,8 @@ fi
 
 cd "$WT_DIR"
 if [ "$HAS_ELECTRON" = 0 ]; then
-  # 老分支自带 src-tauri 与共享 Rust 编译缓存脚本，用它自己那份补回 .cargo/config.toml，免得冷编译
-  [ -f "$WT_DIR/scripts/ensure-cargo-cache.sh" ] && bash "$WT_DIR/scripts/ensure-cargo-cache.sh" "$ROOT"
-  echo "▶ 预览 app 未在运行；${BRANCH} 早于 Electron 壳，启动 Tauri dev（没有助手）"
-  exec pnpm tauri dev
+  echo "✗ 代码已切到 ${BRANCH}，但这个分支早于 Electron 壳（PR#720），不再支持启动：换壳前的 Tauri dev 不认数据目录锁。pnpm sw main 切回，或先 merge main" >&2
+  exit 1
 fi
 # 真实数据被占着就退到快照：正式版（0.9.x 及更早的正式版还不拿锁，按进程认）或数据目录锁的持有者活着
 if [ -z "${READING_DATA_DIR:-}" ]; then

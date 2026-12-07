@@ -10,7 +10,7 @@
  * 红线①：清洗绝不改动 ASR 句子边界，逻辑在 @reading/core/transcribe 的 cleanupSegments。
  */
 import { invoke, listen, type Unlisten as UnlistenFn } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import i18n from '@/i18n';
 import { chatComplete, hasDeepseekKey } from './llm/llmClient';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
@@ -136,7 +136,7 @@ export async function startTranscription(
   onProgress?: (p: ServiceTranscribeProgress) => void,
   opts: TranscribeOptions = {},
 ): Promise<TranscribeResult> {
-  if (!isTauri()) return {};
+  if (!isDesktop()) return {};
   if (book.format !== 'transcript' || !book.mediaPath) return {};
   return runServiceTranscription(book, opts, onProgress);
 }
@@ -146,7 +146,7 @@ export async function startTranscription(
  * 返回本地路径，调用方据此更新内存里的书；非桌面环境 / 没有来源链接返回 null。
  */
 export async function downloadPodcastMedia(book: Book): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   if (book.format !== 'transcript' || book.mediaPath || !book.sourceUrl) return null;
   const episode = await resolvePodcastEpisode(book.sourceUrl);
   const { mediaPath } = await invoke<{ mediaPath: string }>('download_media', {
@@ -165,7 +165,7 @@ export async function startPodcastTranscription(
   onMediaPath?: (path: string) => void,
   opts: TranscribeOptions = {},
 ): Promise<TranscribeResult> {
-  if (!isTauri()) return {};
+  if (!isDesktop()) return {};
   if (book.format !== 'transcript') return {};
   const url = book.sourceUrl;
   if (!url) throw new Error(i18n.t('import:transcribe.noSourceUrl'));
@@ -208,7 +208,7 @@ export async function startYouTubeTranscription(
   onMediaPath?: (path: string) => void,
   opts: TranscribeOptions = {},
 ): Promise<TranscribeResult> {
-  if (!isTauri()) return {};
+  if (!isDesktop()) return {};
   const videoId = youTubeVideoIdOf(book);
   if (!videoId) return {};
   const allowChromeLogin = hasChromeLoginConsent();

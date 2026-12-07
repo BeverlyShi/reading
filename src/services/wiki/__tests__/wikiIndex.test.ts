@@ -8,7 +8,7 @@ import { serializeNativeTopic } from '../nativeTopic';
 import { migrateTopicMarkdown } from '../topicDocument';
 import type { WikiEntry } from '../wikiService';
 
-/** 内存 ports：喂一张 rel → 文件内容的表，不碰 Tauri */
+/** 内存 ports：喂一张 rel → 文件内容的表，不碰桌面壳 */
 function memoryPorts(files: Record<string, string>, opts: { unreadable?: string[] } = {}): WikiIndexPorts {
   const dirs = new Set<string>();
   for (const rel of Object.keys(files)) {

@@ -2,26 +2,26 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { YouTubePlayer } from './YouTubePlayer';
 
-const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn(), isTauri: vi.fn(), checkEmbeddable: vi.fn(), listen: vi.fn() }));
+const mocks = vi.hoisted(() => ({ invoke: vi.fn(), openUrl: vi.fn(), isDesktop: vi.fn(), checkEmbeddable: vi.fn(), listen: vi.fn() }));
 vi.mock('@/platform', async importOriginal => ({
   ...(await importOriginal<typeof import('@/platform')>()),
   invoke: mocks.invoke,
   openUrl: mocks.openUrl,
   listen: mocks.listen,
 }));
-vi.mock('@/services/env', () => ({ isTauri: mocks.isTauri }));
+vi.mock('@/services/env', () => ({ isDesktop: mocks.isDesktop }));
 vi.mock('@/services/youtubeEmbed', () => ({ checkYouTubeEmbeddable: mocks.checkEmbeddable }));
 
 describe('YouTubePlayer', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mocks.isTauri.mockReturnValue(true);
+    mocks.isDesktop.mockReturnValue(true);
     mocks.openUrl.mockResolvedValue(undefined);
     mocks.checkEmbeddable.mockResolvedValue(true);
     localStorage.clear();
   });
 
-  it('uses the local wrapper in Tauri without exposing the import token', async () => {
+  it('uses the local wrapper in the desktop app without exposing the import token', async () => {
     mocks.invoke.mockResolvedValue('http://127.0.0.1:17872/youtube/M7lc1UVf-VE');
     render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
     const frame = await screen.findByTitle('YouTube 视频播放器');
@@ -57,8 +57,8 @@ describe('YouTubePlayer', () => {
     expect(frame).not.toBeInTheDocument();
   });
 
-  it('uses the official embed in browser previews without calling Tauri', async () => {
-    mocks.isTauri.mockReturnValue(false);
+  it('uses the official embed in browser previews without calling the desktop shell', async () => {
+    mocks.isDesktop.mockReturnValue(false);
     render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
     expect(await screen.findByTitle('YouTube 视频播放器')).toHaveAttribute('src', 'https://www.youtube.com/embed/M7lc1UVf-VE');
     expect(mocks.invoke).not.toHaveBeenCalled();
@@ -112,7 +112,7 @@ describe('YouTubePlayer：在 app 里播放', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
-    mocks.isTauri.mockReturnValue(true);
+    mocks.isDesktop.mockReturnValue(true);
     mocks.openUrl.mockResolvedValue(undefined);
     mocks.checkEmbeddable.mockResolvedValue(true);
   });
@@ -210,7 +210,7 @@ describe('YouTubePlayer：在 app 里播放', () => {
   });
 
   it('浏览器预览没有「在 app 里播放」，也不读偏好', async () => {
-    mocks.isTauri.mockReturnValue(false);
+    mocks.isDesktop.mockReturnValue(false);
     localStorage.setItem('youtube.player', 'native');
     render(<YouTubePlayer videoId="M7lc1UVf-VE" />);
     expect(await screen.findByTitle('YouTube 视频播放器')).toBeInstanceOf(HTMLIFrameElement);

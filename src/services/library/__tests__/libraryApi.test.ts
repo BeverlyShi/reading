@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ApiClient, BookMeta, ChangeMessage } from '@reading/core/api';
 
-vi.mock('@/services/env', () => ({ isTauri: () => true }));
+vi.mock('@/services/env', () => ({ isDesktop: () => true }));
 vi.mock('@/services/parsers', () => ({ getParser: () => null, hasParserFor: () => false }));
 vi.mock('@/stores/wikiStore', () => ({ useWikiStore: { getState: () => ({ root: null }) } }));
 

@@ -6,10 +6,10 @@
  * scan_import_paths 清点、import_photos 复制 / 转码 / 缩略图 / 落库，进度事件 photo-import-progress。
  */
 
-import { convertFileSrc, invoke, listen } from '@/platform';
+import { invoke, localFileUrl, listen } from '@/platform';
 import type { ScanPlan } from '@reading/core/photos/scanPlan';
 import type { Book } from '@/types/book';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { getDb } from './db';
 
 export type { ScanPlan, ScanCategory, ScanCategoryKind, ScanSkip, ScanSkipReason } from '@reading/core/photos/scanPlan';
@@ -116,7 +116,7 @@ function toPhoto(r: PhotoRow): Photo {
 
 /** 清点选中的文件 / 文件夹（递归），分五类并列出自动跳过的部分 */
 export async function scanImportPaths(paths: string[], mode: 'album' | 'files' = 'album'): Promise<ScanImportResult | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return invoke<ScanImportResult>('scan_import_paths', { paths, mode });
 }
 
@@ -132,7 +132,7 @@ export async function createAlbum({ title, sourceDir, destDir }: { title: string
   const id = crypto.randomUUID();
   const now = Date.now();
   const filePath = sourceDir ?? `photos://${id}`;
-  if (isTauri()) {
+  if (isDesktop()) {
     const db = await getDb();
     await db.execute(
       `INSERT INTO books (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at)
@@ -153,7 +153,7 @@ export async function createAlbum({ title, sourceDir, destDir }: { title: string
     topicSource: 'ai',
     firstOpenedAt: null,
   };
-  if (!isTauri()) return book;
+  if (!isDesktop()) return book;
   const placed = await (await import('./sources/bookFolders')).placeNewBook(book, destDir);
   return placed ? { ...book, ...placed } : book;
 }
@@ -172,7 +172,7 @@ export async function importPhotos({
   onProgress?: (p: PhotoImportProgress) => void;
   jobId?: string;
 }): Promise<PhotoImportResult> {
-  if (!isTauri() || files.length === 0) return { imported: 0, failed: [] };
+  if (!isDesktop() || files.length === 0) return { imported: 0, failed: [] };
   const unlisten = await listen<PhotoImportProgress>('photo-import-progress', e => {
     if (e.payload.jobId === jobId) onProgress?.(e.payload);
   });
@@ -185,7 +185,7 @@ export async function importPhotos({
 
 /** 照片集里的照片，按拍摄时间升序 */
 export async function listPhotos(albumId: string): Promise<Photo[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   const rows = await db.select<PhotoRow[]>(
     'SELECT * FROM photos WHERE album_id = ? ORDER BY taken_at ASC, created_at ASC',
@@ -196,7 +196,7 @@ export async function listPhotos(albumId: string): Promise<Photo[]> {
 
 /** 照片集登记的视频（各自是独立的音视频原文），按拍摄时间升序 */
 export async function listAlbumVideos(albumId: string): Promise<AlbumVideo[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   const rows = await db.select<Array<{ album_id: string; book_id: string; taken_at: number | null }>>(
     'SELECT album_id, book_id, taken_at FROM photo_album_videos WHERE album_id = ? ORDER BY taken_at ASC',
@@ -207,7 +207,7 @@ export async function listAlbumVideos(albumId: string): Promise<AlbumVideo[]> {
 
 /** 登记随照片导进来的视频；已登记过的忽略 */
 export async function addAlbumVideos(albumId: string, videos: Array<{ bookId: string; takenAt: number | null }>): Promise<void> {
-  if (!isTauri() || videos.length === 0) return;
+  if (!isDesktop() || videos.length === 0) return;
   const db = await getDb();
   for (const v of videos) {
     await db.execute(
@@ -219,14 +219,14 @@ export async function addAlbumVideos(albumId: string, videos: Array<{ bookId: st
 
 /** 从照片集里删几张照片（主进程删正片、缩略图、Live mov 与行）；返回实际删掉的张数 */
 export async function deletePhotos(albumId: string, photoIds: string[]): Promise<number> {
-  if (!isTauri() || photoIds.length === 0) return 0;
+  if (!isDesktop() || photoIds.length === 0) return 0;
   const { deleted } = await invoke<{ deleted: number }>('delete_photos', { albumId, photoIds });
   return deleted;
 }
 
 /** 视频不再出现在这个照片集（只删登记，音视频原文还在） */
 export async function removeAlbumVideos(albumId: string, bookIds: string[]): Promise<void> {
-  if (!isTauri() || bookIds.length === 0) return;
+  if (!isDesktop() || bookIds.length === 0) return;
   const db = await getDb();
   await db.execute(
     `DELETE FROM photo_album_videos WHERE album_id = ? AND book_id IN (${bookIds.map(() => '?').join(', ')})`,
@@ -238,7 +238,7 @@ export async function removeAlbumVideos(albumId: string, bookIds: string[]): Pro
 export async function albumSummary(albumIds: string[]): Promise<Record<string, AlbumSummary>> {
   const out: Record<string, AlbumSummary> = {};
   for (const id of albumIds) out[id] = { count: 0, from: null, to: null, coverThumbs: [] };
-  if (!isTauri() || albumIds.length === 0) return out;
+  if (!isDesktop() || albumIds.length === 0) return out;
   const db = await getDb();
   const marks = albumIds.map(() => '?').join(', ');
   const [stats, covers] = await Promise.all([
@@ -263,5 +263,5 @@ export async function albumSummary(albumIds: string[]): Promise<Record<string, A
 
 /** 本地照片路径 → img src */
 export function photoUrl(path: string): string {
-  return convertFileSrc(path);
+  return localFileUrl(path);
 }
