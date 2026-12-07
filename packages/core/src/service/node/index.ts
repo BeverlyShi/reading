@@ -5,3 +5,5 @@ export * from './repository.js';
 export * from './intentLog.js';
 export * from './runtime.js';
 export * from './diagLog.js';
+export * from './wikiIndex.js';
+export * from './wikiHandlers.js';

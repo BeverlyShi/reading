@@ -50,7 +50,8 @@
 | 通道 | 说明 |
 |---|---|
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
-| `system.info`、`system.backup` | 正式实现。`system.setWikiRoot`、`jobs.*` 等索引与长任务搬进服务后再做 |
+| `system.info`、`system.backup` | 正式实现。`jobs.*` 等长任务搬进服务后再做 |
+| `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节）。`pages.relationMap` 与写入类（`pages.create / write`、`topics.create / rename …`）随任务 14 |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
@@ -83,3 +84,33 @@
 
 服务里的调用记录（操作名、发起方、耗时、错误码，不记参数内容）：失败与超过 500ms 的慢调用写诊断日志；
 意图日志的恢复结局也写进去。
+
+## 8. wiki 页面索引（任务 9a）
+
+服务自己扫描 wiki 根、解析页面、监听文件变化，在内存里维护索引，按页增量更新，并按实体推变更批次。
+代码：`core/service/node/wikiIndex.ts`（`WikiIndexService`）、`wikiHandlers.ts`（契约处理函数）；
+解析与装配是 `@reading/core/wikiIndex`（从界面 `src/services/wiki/` 搬来的纯函数，界面原位置只留再导出）。
+
+- **无头也建好**：`startKnowledgeService` 迁完库就起索引（不挡 `ready`），界面没开也照样建、照样监听。
+  索引类查询自己等冷启动建完（`wiki.ready`）。
+- **数据来源**：wiki 根是 settings 的 `wiki_root`（改了就换根重建，发 `resync`）；页面来自盘（`wikiListTree` /
+  `wikiReadFile`，原生主题 JSON 映射成 `主题.md`）；原文位置是 `books.rel_path`；指纹（sha256，与
+  `wiki_page_state.last_seen_hash` 同一算法，主题按原生 JSON 算）、编辑者、审查快照来自 `wiki_page_state`。
+- **一条队列**：冷启动、监听的一批、换根、库写入引起的重查都排队执行，变更批次与内存索引始终一致，
+  `pages.snapshot` 的 `seq` 正好对应它给的页面。
+- **增量**：监听报上来一批 rel。全是 `.md` 且没有主题文件增删 → 只重读这几页，整批装配一次
+  （`applyWikiIndexUpdates`）；有文件夹挪动 / 删除、主题新建 / 删除 → 列一次树按 mtime 对账，只读变了的。
+  之后把新旧两份元数据逐页比，变了的发 `page upsert / remove`、反链集合变了的发 `backlinks upsert`（完整列表）、
+  主题变了的发 `topic upsert / remove`，一批 `origin = watcher`。
+- **过渡期的库写入**：界面还经裸 SQL / 老命令写 `books`、`topics`、`wiki_page_state`。服务在 `x.sql.execute`、
+  `db_execute_batch` 与动书 / 主题的老命令之后通知索引（合批 50ms）：原文位置、主题 id 重查，状态行按语句参数里的
+  页 rel 重读那几页。任务 16 去掉裸 SQL 后这条旁路一起删。
+- **和界面的口径差异**：原生主题文档的正文，界面用编辑器的 `docToMarkdown`（逐字节保真），服务用 core 的轻量转写
+  （`nativeDoc.ts`），只保证链接与摘要算出来一样（`wikiIndexCoreParity.test.ts` 对拍）。审查状态服务按「正文与快照
+  在去掉块 id、行尾空白、多余空行后是否相同」判，界面的 reviewEngine 再细一层（按块 diff），审查引擎随任务 14 搬进
+  core 后合成一份。
+- **还在两处跑**：任务 9b 之前界面仍自己 `buildWikiIndex`、主进程仍为界面开一个文件监听（`desktop/src/wikiWatcher.ts`）；
+  9b 让界面改为 `pages.snapshot` + 订阅批次，再删掉这两处。
+- **性能**（`pnpm perf --only serviceIndexCold,serviceIndexChange`，固定测试库 117 页含 200 节大页面，云端 4 核）：
+  无头冷启动到索引建好中位约 50ms；外部改一页到批次到达 p95 约 308ms，其中 300ms 是监听防抖，服务自己处理约 2–6ms
+  （200 节大页面也一样）。
