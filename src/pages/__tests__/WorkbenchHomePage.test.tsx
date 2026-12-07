@@ -34,6 +34,7 @@ vi.mock('@/stores/wikiStore', () => {
 vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, reviewStates: state.reviewStates }),
+  useWikiIndexLoader: () => {},
   useWikiIndexStore: (select: (s: unknown) => unknown) => select({ index: state.index, indexedRoot: state.indexedRoot }),
 }));
 vi.mock('@/stores/bookStore', () => ({

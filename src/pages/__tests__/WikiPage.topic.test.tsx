@@ -120,12 +120,16 @@ vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, refresh: state.refreshIndex }),
   settleRenamedPages: (...args: unknown[]) => { state.calls.push('settleRenamedPages'); return state.settleRenamedPages(...args); },
   // 新建页面先把这一页记进索引：记过的 rel 就算索引里有
-  useWikiIndexStore: {
-    getState: () => ({
-      applyDraft: (rel: string) => { state.calls.push('applyDraft'); state.drafted.add(rel); },
-      index: { byRel: { has: (rel: string) => state.drafted.has(rel) || state.index.byRel.has(rel) } },
-    }),
-  },
+  useWikiIndexStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ index: state.index, refresh: state.refreshIndex }),
+    {
+      getState: () => ({
+        applyDraft: (rel: string) => { state.calls.push('applyDraft'); state.drafted.add(rel); },
+        index: { byRel: { has: (rel: string) => state.drafted.has(rel) || state.index.byRel.has(rel) } },
+      }),
+    },
+  ),
+  useWikiIndexLoader: () => {},
 }));
 vi.mock('@/components/materials/DeleteMaterialDialog', () => ({ DeleteMaterialDialog: () => null }));
 vi.mock('@/components/wiki/useWikiDocument', () => ({

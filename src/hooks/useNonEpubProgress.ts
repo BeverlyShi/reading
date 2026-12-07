@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
-import { getProgress } from '@/stores/entityCache';
+import { getProgress } from '@/hooks/data';
 import { useBookStore } from '@/stores/bookStore';
 import type { Book } from '@/types/book';
 
@@ -15,11 +15,13 @@ export function useNonEpubProgress(book: Book | undefined) {
     if (!book || book.format === 'epub') return;
     if (openedRef.current) return;
     openedRef.current = true;
+    // 进度实体里还没有就退回书对象上的快照
     const progress = getProgress(book.id);
-    if ((progress?.progressPercent ?? 0) === 0) {
+    const percent = progress?.progressPercent ?? book.progress?.progressPercent ?? 0;
+    if (percent === 0) {
       // saveProgress 自己发 progress 变更，不再另外 patchBook（以前这里一次保存替换两遍 books）
       saveProgress(book.id, {
-        cfiPosition: progress?.position ?? undefined,
+        cfiPosition: progress?.position ?? book.progress?.cfiPosition ?? undefined,
         progressPercent: 1,
         lastReadAt: Date.now(),
       }).catch(() => {});
@@ -61,6 +63,10 @@ export function useNonEpubProgress(book: Book | undefined) {
 
   // 上次读到的位置：现取一次（不订阅进度）
   const bookId = book?.id;
-  const initialPosition = useMemo(() => (bookId ? getProgress(bookId)?.position ?? null : null), [bookId]);
+  const initialPosition = useMemo(
+    () => (bookId ? getProgress(bookId)?.position ?? book?.progress?.cfiPosition ?? null : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在换书时取一次
+    [bookId],
+  );
   return { handleProgress, initialPosition, flush };
 }
