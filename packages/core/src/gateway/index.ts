@@ -15,7 +15,7 @@ export * from './http.js';
 export * from './models.js';
 export * from './usage.js';
 export * from './gateway.js';
-export { PROVIDERS, getProvider, isProviderId, type ProviderId, type ProviderInfo } from './providers/index.js';
+export { PROVIDERS, getProvider, isProviderId, keychainProviders, type ProviderId, type ProviderInfo } from './providers/index.js';
 export { deepseekAdapter, DEEPSEEK_BASE_URL, DEEPSEEK_TOOLS_BASE_URL } from './providers/deepseek.js';
 export { containsDsml, stripDsml, salvageDsmlToolCalls, DsmlStreamFilter } from './dsmlGuard.js';
 export { ToolCallAssembler } from './toolCallAssembly.js';

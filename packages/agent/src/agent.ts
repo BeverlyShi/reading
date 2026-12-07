@@ -27,7 +27,7 @@ import { failureBreakerExtension } from './extensions/failureBreaker.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import {
-  agentUsage, DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, MODEL_PROVIDERS, modelRef, readModelKey, type WenjiModelId,
+  agentUsage, DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, resolveAgentModel, type ResolvedAgentModel, type WenjiModelId,
 } from './models.js';
 import { agentHome, attachmentsDir, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
 import { rememberedSection, systemPrompt, type Lang } from './prompt.js';
@@ -232,11 +232,20 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const wikiRoot = realOr(wikiRootRaw);
     const lang: Lang = opts.lang ?? ((await ports.deps.uiLanguage()) === 'en' ? 'en' : 'zh');
 
-    // Key 经模型网关读；opts.apiKey 是默认模型那家的
+    // 模型配置与 Key：桌面 app 里向知识库服务取（网关在服务里），命令行 / 评测台本进程查网关；opts.apiKey 是所选模型那家的
     const modelId = opts.model ?? DEFAULT_MODEL;
-    const mainProvider = modelRef(modelId).provider;
-    const apiKey = opts.apiKey ?? (await readModelKey(mainProvider));
+    const refs = Object.fromEntries(
+      await Promise.all(MODEL_IDS.map(async id => [id, await resolveAgentModel(id)] as const)),
+    ) as Record<WenjiModelId, ResolvedAgentModel>;
+    const modelRef = (id: WenjiModelId) => refs[id];
+    const mainProvider = refs[modelId].provider;
+    const apiKey = opts.apiKey ?? refs[modelId].apiKey;
     if (!apiKey) throw new MissingApiKeyError(mainProvider);
+    /** 各服务商的 Key（同一家只取一次） */
+    const providerKeys = new Map<string, string>([[mainProvider, apiKey]]);
+    for (const ref of Object.values(refs)) {
+      if (ref.apiKey && !providerKeys.has(ref.provider)) providerKeys.set(ref.provider, ref.apiKey);
+    }
 
     // 模型与 Key：凭据只放内存，模型目录不联网刷新
     const runtime = await pi.ModelRuntime.create({
@@ -245,11 +254,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
-    // 下拉里各模型落到哪家服务商、Pi 的哪个模型，都由模型网关（AGENT_MODELS）定
-    for (const provider of MODEL_PROVIDERS) {
-      const key = provider === mainProvider ? apiKey : await readModelKey(provider);
-      if (key) await runtime.setRuntimeApiKey(provider, key);
-    }
+    for (const [provider, key] of providerKeys) await runtime.setRuntimeApiKey(provider, key);
     const piModel = (id: WenjiModelId) => {
       const ref = modelRef(id);
       return runtime.getModel(ref.provider, ref.model);
@@ -325,7 +330,8 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         (await waitForAnswer(id => ({ type: 'confirm_request', id, command, note }), signal)) === true
       : undefined;
     // 搜索、读网页兜底、识字用的 DeepSeek Key：与对话同一把
-    const deepseekKey = async () => apiKey;
+    // 联网搜索、读网页兜底、扫描版 OCR 走 DeepSeek 自家接口，用 DeepSeek 的 Key
+    const deepseekKey = async () => providerKeys.get('deepseek');
     const ask = async (questions: AskQuestion[], signal?: AbortSignal) => {
       const value = await waitForAnswer(id => ({ type: 'question', id, questions }), signal);
       return Array.isArray(value) ? value : null;

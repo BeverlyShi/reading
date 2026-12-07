@@ -12,7 +12,9 @@ import { join } from 'node:path';
 
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { isAgentTaskSkill, splitAttachmentBlock, splitContextBlock, splitQuoteBlock, splitSkillBlock } from '@reading/core/agent';
+import { isProviderId } from '@reading/core/gateway';
 import { setHandedKeys } from '@reading/core/keychain';
+import { createPortApiClient, fromEmitterPort, type EmitterPortLike, type PortApiClient } from '@reading/core/service/client';
 import type {
   AgentAttachment,
   AgentHistoryItem,
@@ -24,7 +26,7 @@ import type {
 } from '@reading/core/agent';
 
 import { createWenjiAgent, DEFAULT_SKILLS_DIR, type WenjiAgent } from './agent.js';
-import { MissingApiKeyError } from './models.js';
+import { MissingApiKeyError, setAgentModelSource } from './models.js';
 import { taskSessionsDir } from './paths.js';
 import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
 import { deleteSession, listSessions, renameSession } from './sessions.js';
@@ -33,6 +35,41 @@ import { createTaskRunner } from './taskRunner.js';
 export interface HostPort {
   post(message: AgentHostMessage): void;
   onMessage(listener: (message: { reqId: number; request: AgentHostRequest }) => void): void;
+  /**
+   * 主进程发来的知识库服务端口（父进程消息 { type: 'service-port' } + ports[0]；服务重启后会再发）。
+   * 有了它，模型配置与 Key 向服务取、每轮用量报给服务；没有（老入口、测试）就本进程直接查网关。
+   */
+  onServicePort?(listener: (port: EmitterPortLike) => void): void;
+}
+
+/** 接上知识库服务：模型配置与 Key 从服务取（models.agentModel），用量报回服务（models.recordUsage） */
+export function connectModelService(port: HostPort): PortApiClient | null {
+  if (!port.onServicePort) return null;
+  const client = createPortApiClient({ origin: 'agent' });
+  port.onServicePort(p => client.attach(fromEmitterPort(p)));
+  setAgentModelSource({
+    async resolve(id) {
+      const r = await client.call('models.agentModel', { model: id });
+      if (!isProviderId(r.provider)) throw new Error(`服务给了不认识的服务商：${r.provider}`);
+      return { provider: r.provider, model: r.model, label: r.label, ...(r.apiKey ? { apiKey: r.apiKey } : {}) };
+    },
+    recordUsage(record) {
+      const { costUsd, error, ...rest } = record;
+      void client
+        .call('models.recordUsage', {
+          record: {
+            ...rest,
+            promptTokens: Math.max(0, Math.round(rest.promptTokens)),
+            completionTokens: Math.max(0, Math.round(rest.completionTokens)),
+            totalTokens: Math.max(0, Math.round(rest.totalTokens)),
+            ...(costUsd !== undefined && costUsd >= 0 ? { costUsd } : {}),
+            ...(error ? { error } : {}),
+          },
+        })
+        .catch(e => console.warn('[agent] 用量报给服务失败', e));
+    },
+  });
+  return client;
 }
 
 interface ContentPart {
@@ -113,8 +150,10 @@ export function historyOf(messages: AgentSession['messages']): AgentHistoryItem[
 }
 
 export function runHost(port: HostPort): void {
-  // Key 只用主进程交来的（每次开会话交一份），本进程不读钥匙串：读了会在 app 之外再弹一次授权框
+  // 非模型的 Key 只用主进程交来的（每次开会话交一份），本进程不读钥匙串：读了会在 app 之外再弹一次授权框。
+  // 模型的服务商、模型与 Key 向知识库服务取
   setHandedKeys({});
+  connectModelService(port);
   let agent: WenjiAgent | null = null;
   let unsubscribe: (() => void) | null = null;
   let tracer: RoundTracer | null = null;

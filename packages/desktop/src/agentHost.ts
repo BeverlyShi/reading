@@ -3,7 +3,8 @@
  * 把助手事件转给界面（事件名 agent-event）。
  *
  * 助手跑在独立的 utilityProcess 里：模型请求、读文件、上下文整理都重，放主进程会卡界面；崩了也只丢当前回复。
- * Key 由主进程读钥匙串交给子进程（钥匙串授权框只弹在 app 本体上）。
+ * 模型的服务商、模型与 Key 由助手经端口向知识库服务取（模型网关在服务里，见 serviceHost.subscribeServicePort）；
+ * 其余 Key（硅基流动）仍由主进程读钥匙串交给子进程（钥匙串授权框只弹在 app 本体上）。
  */
 
 import path from 'node:path';
@@ -16,6 +17,7 @@ import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { emit } from './ipc';
 import { localEndpoint } from './localServer';
+import { subscribeServicePort } from './serviceHost';
 
 /**
  * 打包后：和 main.cjs 同在 dist/ 的 agent-host.mjs（scripts/build.mjs 打的）；
@@ -71,6 +73,8 @@ function spawn(): Promise<void> {
       },
     });
     child = proc;
+    // 连知识库服务：模型配置与 Key 从那儿取、用量报回去；服务重启后会再发一个新端口
+    const offServicePort = subscribeServicePort('agent', servicePort => proc.postMessage({ type: 'service-port' }, [servicePort]));
     proc.stdout?.on('data', d => process.stdout.write(`[agent] ${d}`));
     proc.stderr?.on('data', d => process.stderr.write(`[agent] ${d}`));
     proc.on('message', (msg: AgentHostMessage) => {
@@ -83,6 +87,7 @@ function spawn(): Promise<void> {
       else p.reject(new AgentError(msg.error, msg.code));
     });
     proc.on('exit', code => {
+      offServicePort();
       const wasReady = child === proc;
       child = null;
       ready = null;
@@ -120,14 +125,12 @@ async function call(req: AgentHostRequest): Promise<unknown> {
 }
 
 /**
- * 子进程要用的 Key：DeepSeek（模型）、硅基流动（搜索资料的向量检索；改名前的旧条目兜底）。
+ * 子进程要用的非模型 Key：硅基流动（搜索资料的向量检索；改名前的旧条目兜底）。模型的 Key 助手向服务取。
  * 每次开会话现读，用户刚在设置里改过也能跟上
  */
 function handedKeys(): Record<string, string> {
   const keys: Record<string, string> = {};
-  const deepseek = getApiKey('deepseek');
   const siliconflow = getApiKey('siliconflow') || getApiKey('siliconflow-proxy');
-  if (deepseek) keys.deepseek = deepseek;
   if (siliconflow) keys.siliconflow = siliconflow;
   return keys;
 }
@@ -140,7 +143,6 @@ registerCommand('agent_start', a => {
     options: {
       session,
       model: a.model as AgentModelId,
-      apiKey: keys.deepseek,
       keys,
       allowBash: Boolean(a.allowBash),
       // 模块打开的对话：结果去处（只对新对话有效）
@@ -174,7 +176,6 @@ registerCommand('agent_task', a => {
       topic: typeof a.topic === 'string' && a.topic ? a.topic : null,
       ...(typeof a.model === 'string' ? { model: a.model as AgentModelId } : {}),
       ...(a.lang === 'en' || a.lang === 'zh' ? { lang: a.lang as 'zh' | 'en' } : {}),
-      apiKey: keys.deepseek,
       keys,
       ...(isResultBinding(a.bind) ? { bind: a.bind } : {}),
       ...(isAgentTaskSkill(a.skill) ? { skill: a.skill } : {}),
