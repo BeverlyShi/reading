@@ -1,6 +1,6 @@
 # 数据库结构与主进程命令
 
-> 最后核实：2026-10-16（概念 / 实体改成属于主题、页头 `book_ids` 退役与运行时迁移，见「单一归属」与「概念 / 实体归到主题下」；SQLite 迁移未变，下一个仍是 v108）· 更早核实 2026-10-15（审查规则重定：只审用户写过的页被外部改了正文、待审查不锁页，`moveRelState` 快照随迁移推进，见「按 rel 存的状态改键」下「审查规则」）· 更早核实 2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
+> 最后核实：2026-12-07（架构 v2 收尾 C2：迁移现到 v116、下一个 v117；主进程命令表按现存 `registerCommand` 重列；「谁能发 SQL」补无头 MCP；画布 / 运行时迁移的老文件名标为已删）· 更早核实 2026-10-16（概念 / 实体改成属于主题、页头 `book_ids` 退役与运行时迁移，见「单一归属」与「概念 / 实体归到主题下」；SQLite 迁移未变，下一个仍是 v108）· 更早核实 2026-10-15（审查规则重定：只审用户写过的页被外部改了正文、待审查不锁页，`moveRelState` 快照随迁移推进，见「按 rel 存的状态改键」下「审查规则」）· 更早核实 2026-09-13（主题书架合并：主题与资料多对多与未归类口径、文档归属、固定主题与旧分组标记的 localStorage 结构、主题资料文件夹界面限两层；SQLite 迁移未变）· 更早核实 2026-09-08（wikiLink 原书 target 与书籍引用上下文；主题多层资料文件夹与子树移动；主题自定义模块支持 React/HTML 与文字编辑；学习主题 TipTap 原生文件与 book_ids 契约；SQLite 迁移未变）· 画布老表
 > （岛/簇/节点/边/大纲/产出物那一族）前端代码已一行不读不写，表与迁移历史原样保留、只剩 Rust 级联
 > 清理会顺手清行；**写作卡片画布（`canvas_cards` v83 / `canvas_components` v84 / `canvas_templates`
 > v85 / `canvas_regions` v86 / `canvas_card_media` v88）也已于 2026-08-30 随产品转向退役**，其中只有
@@ -85,8 +85,11 @@
 
 ### 概念 / 实体归到主题下（2026-10-16，运行时迁移）
 
-App 级 `hooks/useKnowledgeTopicMigration.ts`（挂法同 `useSourcePageMigration`）在 wiki 根与索引就绪、且没有待迁的内容总结时，
-对 `services/topics/migrateKnowledgeTopics.ts` 认出的待迁页逐页读盘改写（**无 schema 迁移，下一个 DB 迁移仍是 v108**）：
+> 2026-12 起：这两个界面 hook（`useKnowledgeTopicMigration` / `useSourcePageMigration`）与 `services/topics/migrate*.ts` 已删，内容迁移统一由知识库服务的
+> 内容迁移器做（[knowledge-service.md](knowledge-service.md) 第 9 节）；2026-12-03 起概念 / 实体页整体取消（PR #777）。下面是当时的口径，留作历史。
+
+当时 App 级 `hooks/useKnowledgeTopicMigration.ts` 在 wiki 根与索引就绪、且没有待迁的内容总结时，
+对 `services/topics/migrateKnowledgeTopics.ts` 认出的待迁页逐页读盘改写（无 schema 迁移）：
 
 - **a. `book_ids` → 书引用行**：页头 `book_ids` 里正文（含引用块）还没引到的书写成正文开头的书引用行，删掉 `book_ids` 行。
   不受下面的标记限制，每次开 app / 文件树刷新都扫，兜底 MCP 还按旧口径写 `book_ids` 的页。
@@ -115,7 +118,7 @@ App 级 `hooks/useKnowledgeTopicMigration.ts`（挂法同 `useSourcePageMigratio
   主题改名时全库指向旧主题的链接（`[[…]]`、`[文字](路径.md)`、页头 `topic`、原生 wikiLink / link 标记）一起改写，文档归属随之保持。
   主题 / 文档改名与内容总结迁移共用 `renameTopic.rewriteTopicLinksInText` 一个入口，引用块出处 `:::excerpt{src=<旧 rel> …}`
   （markdown 围栏行与原生 excerpt 容器节点）也在里面一并换成新 rel，引原书的 `src=book:…` 不动（2026-10-10 批 ②B 修：此前改名后引用块会断）。
-- **知识页归属（批 7，批 ②B 改口径）**：`services/wiki/bookKnowledge.ts` 的 `collectBookKnowledge` 出四组——
+- **知识页归属（批 7，批 ②B 改口径；`services/wiki/bookKnowledge.ts` 已随概念 / 实体页取消删除，以下为历史口径）**：`collectBookKnowledge` 出四组——
   总结 = 正文里引到这本书的总结（`输出/`，书链接 `[[book:<id>…]]` 或原文引用块 `:::excerpt{src=book:<id> …}`，都在索引 `linkNames` 里）；
   摘录 = 页头 `book_id` 是这本书的摘录页；概念 / 实体 = 与上面那些总结直接相连（正文链接、反链）∪ 自己正文引用了这本书
   （书没有总结引它时后者照样成立；2026-10-16 起页头 `book_ids` 不再算）。界面不直接列这四组，用在页尾「出现在这些资料里」
@@ -218,10 +221,11 @@ MCP（packages/core 的 edit_page 还按旧口径建「总结页」）经桥建�
 
 ## 迁移
 
-`MIGRATIONS` 数组，**当前 v91**（v87 留给并行开发的画布媒体卡片分支，跳号无害——`migrate()` 按
-数组顺序执行 `version > current` 的条目，不要求连续）。定义已按版本段拆到 `packages/core/src/db/schema/*`，由
-`packages/core/src/db/migrations.ts` 顺序拼接；`src/services/db/migrations.ts` 与 `src/services/db.ts`
-只剩对 `@reading/core/db` 的再导出（历史 import 路径不变）。
+`MIGRATIONS` 数组，**当前 v116**（`agent_checkpoints`，W3），**下一个迁移用 v117**（v87 曾留给并行分支，跳号无害——`migrate()` 按
+数组顺序执行 `version > current` 的条目，不要求连续）。定义按版本段拆在 `packages/core/src/db/schema/*`，由
+`packages/core/src/db/migrations.ts` 顺序拼接，推进器 `packages/core/src/db/migrate.ts`；`src/services/db/migrations.ts`
+只剩对 `@reading/core/db` 的一行再导出（迁移测试用），`src/services/db.ts` 已删（B5）。
+**schema 迁移只由知识库服务跑**，跑之前先备份数据库、备份失败不迁（A2）；无头 MCP、内置助手、评测脚本都不迁移（A1）。
 只追加新条目，禁止改已有版本。WAL 模式 + 忙重试。
 
 下面只摘录仍在影响当前架构的条目；v51–v69 的逐条说明写在 `db/schema/v36_v50.ts` 的行内注释里，
@@ -248,14 +252,14 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
   产出物是画布上的持久节点。「同一范围只对应一个产出物」的覆盖更新语义由唯一约束兜底
   （覆盖复用保留原 id 与 created_at，画布节点身份稳定）。`status` 四态
   generating/done/aborted/error。无外键（画布层惯例）；删主题的级联清理本期未接，
-  孤儿行按 topic_id 查不到即不会被读到，无害。CRUD 在 `src/services/canvas/articles.ts`。
+  孤儿行按 topic_id 查不到即不会被读到，无害。CRUD 曾在 `src/services/canvas/articles.ts`（已删）。
   **（2026-08-23 已退役：`write_article` 工具与产出物渲染整套删除，`canvas/articles.ts` 一并删除，
   表与本条迁移原样留着。）**
 - **v83**：画布写作卡片（2026-08-22）——新表 `canvas_cards`：`scope_kind + scope_id`（与
   `CanvasScope` 同口径，不走 book/project 双列 CHECK 锚点）+ `x/y` + `title` + `doc_json`
   （TipTap 文档 JSON 原文，事实源）+ 时间戳，一条 `(scope_kind, scope_id)` 联合索引。无外键、
   不接删主题/删书级联——读取一律按 scope 走，范围没了孤儿行就再也查不到。
-  读写在 `src/services/canvas/cardDocs.ts`。**2026-08-23 起这是画布唯一的内容表；2026-08-30 画布退役
+  读写曾在 `src/services/canvas/cardDocs.ts`（已删）。**2026-08-23 起这是画布唯一的内容表；2026-08-30 画布退役
   后应用侧没有写入口，2026-09-02 删掉 MCP `read_excerpts` 后连读路径也没了（`cardDocs.listCardDocs`
   只剩单测在调）。**
 - **v84**：画布组件库（2026-08-22）——新表 `canvas_components`（`name` / `height` /
@@ -346,7 +350,7 @@ v73–v81 的逐条说明写在 `db/schema/v70_plus.ts` 的行内注释里。
 - **v104 / v105**：订阅文件夹（2026-10-06）——v104 新表 `feed_folders`（`id`、`name`、`sort_order`、`created_at`，
   名字不唯一），v105 给 `feeds` 追加可空列 `folder_id`（纯 ADD COLUMN，`NULL` = 未归类）。只有一层：订阅 → 文件夹
   → 源，一个源最多属于一个文件夹。`folder_id` 不建外键也不建索引：删文件夹只拆文件夹、源退回未归类，由
-  `feedRepo.deleteFolder` 在同一批原子写里先置 NULL 再删行。**下一个迁移用 v106。**
+  `feeds.deleteFolder`（`packages/core/src/feeds/repo.ts`）在同一批原子写里先置 NULL 再删行。（下一个迁移号见本节开头。）
 
 ## 现存表（按主题）
 
@@ -379,33 +383,37 @@ agent 与老对话层那一族（14 张 `agent_*` + `ai_conversations` / `chat_e
 
 **废弃字段（BEV-297，停写不删列）**：`canvas_clusters.headline`/`loop_note`、`canvas_nodes.slot`/`order_index`、`canvas_clusters.archetype` 的 `'card'` 哨兵值——**整段已随老画布退役**，无代码再读它们，仅作历史记录保留。
 
-## 主进程命令（`packages/desktop/src` 各模块 `registerCommand` 注册，入口 `commands.ts`；命令名与参数沿用换壳前的 Rust 命令，多表事务实现在 `packages/core/src/commands`）
+## 主进程命令（`packages/desktop/src` 各模块 `registerCommand` 注册，入口 `commands.ts`）
 
-下表是数据与内容相关的命令；另有 wiki 磁盘端（`wiki_*`）、助手（`agent_*`）、中转（`relay_*`）、`db_execute_batch`、`set_ui_language` 等，以 `registerCommand` 为准。
+主进程外壳**不碰数据库**（架构 v2 B5）：要读写库时经 `shell.ts` 的 `serviceApi()`（契约操作）或 `shellOp()`（服务内部操作 `x.shell.*`，
+语句写死在 `core/service/node/shellOps.ts`）。换壳前的 Rust 时代命令（`write_chapter_phase1`、`search_similar_chunks`、`delete_book_with_degrade`、
+`move_book_to_topic`、`db_execute_batch` …）都已删：级联删书是服务的 `books.delete`，检索是服务的 `search.library`。下表按现存注册列（以代码为准）：
 
 | 类别 | 命令 |
 |---|---|
-| Keychain | `get_api_key` / `set_api_key`（provider: deepseek / siliconflow-proxy / dashscope） |
-| 批量写 | `write_chapter_phase1`（3 表原子）、`write_chunk_embeddings_batch`、`update_chunk_contexts_batch`、`backfill_chunk_fts` |
-| 检索 | `search_similar_chunks`（cosine，主进程计算）、`search_chunks_fts` |
-| 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类）——**老画布表的行也只在这两条里被清理**（见上「已退役表的口径」） |
-| 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
-| 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
-| 对外端口 | `get_extension_import_token`（浏览器扩展导入 token）（MCP 工具调用不再经界面：主进程 `toolDispatch.ts` 交给知识库服务） |
-| 其他 | `download_article_image`（图片本地化，须自定义 Referer 故走主进程）、`preview_git_state` / `preview_switch`（预览 app 切码，DEV） |
+| wiki 磁盘 | `wiki_read_file` / `wiki_write_file` / `wiki_create_file` / `wiki_delete_file` / `wiki_delete_source_file` / `wiki_move` / `wiki_copy_in` / `wiki_ensure_dir` / `wiki_remove_dir` / `wiki_list_dir` / `wiki_list_files` / `wiki_list_tree` / `wiki_stat_paths` / `wiki_read_image` / `wiki_commit` / `wiki_seed` / `wiki_ensure_gitignore`、自写登记 `wiki_external_paths`、组件库 `wiki_component*`。编辑器保存走服务 `pages.write`，这些是界面编排的其余文件操作（写完经 `files.noteLocalChanges` 给服务记账） |
+| 钥匙串 | `get_api_key` / `set_api_key`（deepseek / siliconflow-proxy / dashscope 等） |
+| 助手 | `agent_*`（start / send / stop / answer / close / set_model / 会话增删改 / task）、附件 `agent_attach_*` |
+| 抓取 / 转写 / 媒体 | `zhihu_fetch_run` / `_close`、`youtube_*`、`download_media`、`download_remote_ebook` / `download_remote_pdf` / `remove_downloaded_pdf`、`allow_media_file`、`write_transcript_cleanup`、`remove_transcribe_cache`、`book_text_list` / `_refresh` / `_remove` |
+| 照片与图片 | `scan_import_paths`、`import_photos`、`delete_photos`、`remove_photo_album_files`、`move_photo_album_into_wiki`、`image_preview` / `image_thumb` / `image_for_model`、`download_article_image` / `remove_article_images`（须自定义 Referer 故走主进程） |
+| 对外端口与中转 | `get_extension_import_token`（浏览器扩展导入 token）、`relay_status` / `relay_request_pairing_code` / `relay_set_lang`；MCP 工具调用由 `toolDispatch.ts` 交给服务，不是命令 |
+| 诊断与杂项 | `diag_log` / `diag_export`、`set_ui_language`、`file_info`、`open_file_external`、`preview_git_state` / `preview_switch`（预览 app 切码，DEV） |
 
-**随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /
-`apply_outline_change_op` / `write_cluster_embeddings_batch` / `search_similar_clusters`。
-**卡内媒体两条命令**（`canvas_media::import_card_media` / `canvas_media::remove_card_media_file`）
-在画布退役后无调用方，2026-09-02 连同 `src-tauri/src/canvas_media.rs` 整个模块一并摘除；
-`$APPDATA/canvas_media/blocks/` 下的存量文件原样保留（asset 协议仍放行 `canvas_media`，见 build-release.md）。
+设置页「数据」一节的 `backup_list` / `backup_restore` / `doctor_report` / `model_usage_by_day` 不是主进程命令：预加载脚本直接转给服务的 `x.*` 内部操作
+（knowledge-service.md 第 4 节）。
 
 ## 谁能发 SQL
 
 只有知识库服务（架构 v2 任务 B5 起）：界面与主进程都没有数据库连接，也没有裸 SQL 通道。界面经契约操作（`@reading/core/api`），
 主进程外壳经契约与服务内部操作 `x.shell.*`（语句写死在 `core/service/node/shellOps.ts`）。新的读写在契约里加操作、服务里实现；
 跨表多步写在服务里用 `repo.exclusive` / `executeBatch` 收成一个事务（`packages/core/src/commands` 的写法，BEV-298 教训）。
-界面侧有 eslint 规则 `local/no-raw-sql` 全禁 getDb / openDatabase / `window.wenji.db`。
+界面侧有 eslint 规则 `local/no-raw-sql`（`eslint-rules/no-raw-sql.js`）全禁 `getDb`、`executeBatchAtomic`、`openDatabase`、`invoke('db_execute_batch')` 与 `window.wenji.db`。
+
+例外与旁路（都受数据目录锁 `reading.lock` 约束，同一时刻只有一个进程能写，A1）：
+- **无头 MCP**（`packages/mcp/src/dataAccess.ts`）：app 没开时自己 `openAppDb({ migrate: false })` 直开库、拿锁后读写（写经 `guardedExecutor` 把关），不跑迁移，库版本落后只回一句提示；app 开着时一律转发给 app。
+- **内置助手**（`packages/agent/src/agent.ts`）：`openAppDb(dataDir, { readOnly: true })` 只读连接，不迁移；写一律经服务。
+- **评测脚本**（`packages/mcp/src/eval/run.ts`）：必须给 `READING_DATA_DIR`（默认拒绝真实目录），拿锁后 `migrate: false` 打开。
+- **服务内的测试**造数据用 `svc.repo.db`。
 
 ## 设计原则
 

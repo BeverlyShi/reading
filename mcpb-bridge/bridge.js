@@ -2,7 +2,7 @@
  * bridge.js — 薄桥的转发逻辑（MCP 接入批次 1）
  *
  * 这一层只做三件事：找到 app 监听的端口、把工具调用 POST 到 /mcp/call、把应答原样带回。
- * 工具怎么执行、结果长什么样全在 app 那一侧（src/services/mcpBridgeService.ts），
+ * 工具怎么执行、结果长什么样全在 app 那一侧（知识库服务里的 core/tools/run.ts），
  * 这里**不解析也不加工任何工具结果**——薄桥一旦开始理解数据，两边的口径迟早漂移。
  *
  * 端口：app 默认监听 127.0.0.1:17872，被占用会顺延到 17876（与 Rust 侧 PORT_CANDIDATES、
@@ -21,7 +21,7 @@ export const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 /** 探活超时：回环地址上的一次 GET，1.5 秒还不回就当这个端口没人 */
 const PING_TIMEOUT_MS = 1500;
 /**
- * 调用超时按工具分档，每档都比 app 侧（packages/desktop/src/toolBridge.ts 的超时：
+ * 调用超时按工具分档，每档都比 app 侧（packages/desktop/src/toolDispatch.ts 的超时：
  * 120 / 225 秒）多留 5 秒——超时要以 app 的 ok:false 形式回来，而不是薄桥先掐断：
  * 前者能告诉用户「哪件工具超时了」，后者只剩一个断掉的连接。两档都得在 Claude 上限 240s 之内。
  */
