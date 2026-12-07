@@ -12,7 +12,7 @@
  */
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ClipboardEvent, ReactNode, Ref, SyntheticEvent } from 'react';
-import { convertFileSrc, invoke, openUrl } from '@/platform';
+import { invoke, localFileUrl, openUrl } from '@/platform';
 import { ArrowDown, CalendarDays, Clock, File, Link2, TriangleAlert } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 import { useBookStore } from '@/stores/bookStore';
 import { useTranslationStore } from '@/stores/translationStore';
 import { useSaveExcerpt } from '@/hooks/useSaveExcerpt';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { getExtension, getFileName } from '@/services/fileService';
 import { translate } from '@/services/translationService';
 import { getContentRawText } from '@/services/contentRawService';
@@ -376,7 +376,7 @@ export function TranscriptReaderPage({
   const youTubeId = book ? youTubeVideoIdOf(book) : null;
   // YouTube 播在线流（桌面版才取得到）；本地下的音频只给转写用。
   // 打开不取：先摆封面，点播放 / 点某一句才取（取一次十来秒，还可能要借登录）
-  const youTube = useYouTubeStream(youTubeId && isTauri() ? youTubeId : null, { autoStart: false });
+  const youTube = useYouTubeStream(youTubeId && isDesktop() ? youTubeId : null, { autoStart: false });
   const localMediaPath = youTubeId ? undefined : book?.mediaPath;
   const isVideo = youTubeId ? true : localMediaPath ? VIDEO_EXTS.includes(getExtension(localMediaPath).toLowerCase()) : false;
   // ⑤ asset 作用域已收窄为空：播放前先对这一个文件动态授权，授权后再生成可播 URL
@@ -388,7 +388,7 @@ export function TranscriptReaderPage({
     setFileMissing(false);
     setTruncation(null);
     playableMsRef.current = Infinity;
-    if (!path || !isTauri()) { setMediaUrl(''); return; }
+    if (!path || !isDesktop()) { setMediaUrl(''); return; }
     void (async () => {
       try {
         const info = await invoke<{ mtimeMs?: number | null; truncation?: MediaTruncation | null } | undefined>('allow_media_file', { path });
@@ -401,7 +401,7 @@ export function TranscriptReaderPage({
         // 授权失败仍尝试，至多走 mediaError
         if (!cancelled) setFileMissing(true);
       }
-      if (!cancelled) setMediaUrl(convertFileSrc(path));
+      if (!cancelled) setMediaUrl(localFileUrl(path));
     })();
     return () => { cancelled = true; };
   }, [localMediaPath]);
@@ -634,7 +634,7 @@ export function TranscriptReaderPage({
 
   const watchUrl = youTubeId ? canonicalYouTubeUrl(youTubeId) : '';
   const youTubeState = youTube.state;
-  const youTubeUnavailable = !youTubeId || !isTauri() || youTubeState.kind === 'ready' ? null
+  const youTubeUnavailable = !youTubeId || !isDesktop() || youTubeState.kind === 'ready' ? null
     : youTubeState.kind === 'idle' || (youTubeState.kind === 'loading' && !youTubeState.firstRun) ? (
     <YouTubePoster
       videoId={youTubeId}
@@ -664,7 +664,7 @@ export function TranscriptReaderPage({
     <div className="flex items-center gap-2 rounded-md bg-muted px-3 py-2.5 text-xs text-muted-foreground">
       {t('transcript.downloading')}
     </div>
-  ) : localMediaPath && isTauri() && !mediaUrl && !mediaError ? (
+  ) : localMediaPath && isDesktop() && !mediaUrl && !mediaError ? (
     <div className="h-12" />
   ) : mediaError || !playUrl ? (
     <div className="flex items-center gap-2 rounded-md bg-warning/10 px-3 py-2.5 text-xs text-warning">

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { assetUrl, fontCandidates, fontPlatform, systemFontFallback } from '../pdfFonts';
+import { localFileUrl } from '@reading/core/localFileUrl';
+import { fontCandidates, fontPlatform, systemFontFallback } from '../pdfFonts';
 
 const GB2312 = 134;
 
@@ -31,10 +32,10 @@ describe('systemFontFallback', () => {
   it('按顺序试候选，第一个读得到的就用', () => {
     const [first, second] = fontCandidates('mac', GB2312);
     const font = new Uint8Array([1, 2, 3]);
-    const read = vi.fn((url: string) => (url === assetUrl(second) ? font : null));
+    const read = vi.fn((url: string) => (url === localFileUrl(second) ? font : null));
     const { fontLoader } = systemFontFallback('mac', read);
     expect(fontLoader('sysfont:134')).toBe(font);
-    expect(read.mock.calls.map(call => call[0])).toEqual([assetUrl(first), assetUrl(second)]);
+    expect(read.mock.calls.map(call => call[0])).toEqual([localFileUrl(first), localFileUrl(second)]);
   });
 
   it('都读不到、或不是 sysfont: 的地址，给 null', () => {
@@ -43,7 +44,7 @@ describe('systemFontFallback', () => {
     expect(fontLoader('https://cdn.example/font.otf')).toBeNull();
   });
 
-  it('asset 地址把整条路径编码进去（和 convertFileSrc 一样）', () => {
-    expect(assetUrl('/System/Library/Fonts/STHeiti Light.ttc')).toBe('asset://localhost/%2FSystem%2FLibrary%2FFonts%2FSTHeiti%20Light.ttc');
+  it('asset 地址把整条路径编码进去', () => {
+    expect(localFileUrl('/System/Library/Fonts/STHeiti Light.ttc')).toBe('asset://localhost/%2FSystem%2FLibrary%2FFonts%2FSTHeiti%20Light.ttc');
   });
 });

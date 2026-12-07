@@ -3,7 +3,7 @@
  * agentV2/research/tools/deliveryContext.ts 的 loadAdjacentChunkText 抽出）。
  *
  * 只决定「要取哪些 seq」与「怎么把邻块文本装配成交付块」，实际查库（按 chapter_chunk_id
- * + seq 查 paragraph_chunks）留在调用方（deliveryContext.ts 是 Tauri 适配器；评测侧
+ * + seq 查 paragraph_chunks）留在调用方（deliveryContext.ts 是桌面 app 适配器；评测侧
  * 走 Node 适配器）。
  *
  * 原「已知缺陷」（BEV-368 方案 D 遗留的 C2）已在**适配器层**修复，本模块保持纯装配不变：

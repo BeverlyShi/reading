@@ -8,7 +8,7 @@
  */
 
 import { markMigrationDone, readLegacyRow } from '@/services/api/legacySettingsRows';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { legacyTopicRelOf, topicRelOf } from './wikiLayout';
 
 export const WIKI_LAYOUT_V2_KEY_PREFIX = 'wiki_layout_v2_done:';
@@ -57,7 +57,7 @@ export function __resetWikiLayoutV2Cache(): void {
 /** 从 settings 读一次标记进缓存，返回读到的值 */
 export async function loadWikiLayoutV2(root: string): Promise<boolean> {
   let done = false;
-  if (isTauri()) {
+  if (isDesktop()) {
     try {
       const value = await readLegacyRow(wikiLayoutV2Key(root));
       done = !!value && value !== '0' && value !== 'false';
@@ -71,7 +71,7 @@ export async function loadWikiLayoutV2(root: string): Promise<boolean> {
 
 /** 写完成标记（批 2 的一次性迁移收尾用），缓存同步更新 */
 export async function markWikiLayoutV2Done(root: string): Promise<void> {
-  if (isTauri()) {
+  if (isDesktop()) {
     await markMigrationDone(wikiLayoutV2Key(root));
   }
   setCached(root, true);

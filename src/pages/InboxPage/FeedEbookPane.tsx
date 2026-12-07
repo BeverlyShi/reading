@@ -218,7 +218,7 @@ export function FeedEbookPane({ itemId, embedded, active = true, focus, listLabe
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-background">
       {!embedded && (
-        <div data-tauri-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border pt-2 pr-4 pl-6">
+        <div data-drag-region="deep" className="flex h-14 shrink-0 items-center gap-2 border-b border-border pt-2 pr-4 pl-6">
           <Breadcrumb
             className="min-w-0 flex-1"
             onBack={() => onOpenInbox()}

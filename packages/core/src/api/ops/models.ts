@@ -156,7 +156,7 @@ export const MODELS = {
     { callers: ['agent'] },
   ),
   'models.usage': query(
-    '本次启动以来的模型用量：总计、按任务、按模型，加最近的明细（旧的在前）',
+    '模型用量：总计、按任务、按模型为全部历史（服务里按天落库，重启不清零），明细为本次启动以来最近的几条（旧的在前）',
     Type.Object({ limit: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })) }),
     Type.Object({
       all: UsageTotalsShape,

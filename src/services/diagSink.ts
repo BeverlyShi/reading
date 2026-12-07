@@ -4,10 +4,10 @@
  * 记录先攒在内存里，每 2 秒或攒够 50 条批量经命令 diag_log 交给主进程写盘（见 packages/desktop/src/diagMain.ts）。
  * 只送元数据：种类、耗时、页面类型、错误消息与堆栈。不送正文、Key、URL 查询串。
  * 每分钟最多 120 条，超出的只计数，下一批里补一条 dropped，免得异常情况下刷爆日志。
- * 纯浏览器（pnpm dev 无壳）与单元测试里 isTauri() 为假，全部是空操作。
+ * 纯浏览器（pnpm dev 无壳）与单元测试里 isDesktop() 为假，全部是空操作。
  */
 
-import { isTauri } from './env';
+import { isDesktop } from './env';
 
 export interface DiagEntry {
   kind: string;
@@ -39,7 +39,7 @@ export function getDiagView(): string {
 }
 
 function enabled(): boolean {
-  return !disabled && isTauri();
+  return !disabled && isDesktop();
 }
 
 export function diagRecord(entry: DiagEntry): void {

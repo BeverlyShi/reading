@@ -1,8 +1,8 @@
 /**
  * electron/protocol.ts — 两个自定义协议。
  *
- * - asset://localhost/<编码后的绝对路径>：界面里显示本地文件（文章图片、音视频）。地址格式和
- *   Tauri 在 mac 上的 convertFileSrc 一模一样，所以正文里存的老图片地址不用改就能显示。只放行
+ * - asset://localhost/<编码后的绝对路径>：界面里显示本地文件（文章图片、音视频）。地址口径见
+ *   @reading/core/localFileUrl（正文里存着这种地址，格式不能改）。只放行
  *   app 数据目录下的 article_images / canvas_media / agent/attachments（助手附件）/ photos（照片集）、wiki 根下的图片与视频
  *   （主题即文件夹布局的照片集），和界面授权过的音视频文件；支持分段读取
  *   （视频拖进度要用）。
@@ -14,6 +14,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { protocol } from 'electron';
+import { localFileUrlToPath } from '@reading/core/localFileUrl';
 import { getAppDataDir } from '@reading/core/paths';
 import { wikiRootFromDb } from './photos/paths';
 
@@ -186,15 +187,9 @@ async function assetAllowed(file: string): Promise<boolean> {
 
 const WIKI_MEDIA_EXT = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp', '.svg', '.heic', '.heif', '.tif', '.tiff', '.mov', '.mp4', '.m4v']);
 
-/** asset://localhost/<encodeURIComponent(绝对路径)> → 绝对路径 */
-export function assetUrlToPath(url: string): string {
-  const u = new URL(url);
-  return decodeURIComponent(u.pathname.replace(/^\//, ''));
-}
-
 export function registerProtocolHandlers(distDir: string): void {
   protocol.handle('asset', async request => {
-    const file = assetUrlToPath(request.url);
+    const file = localFileUrlToPath(request.url);
     if (!(await assetAllowed(file))) return new Response('Forbidden', { status: 403 });
     return serveFile(file, request);
   });

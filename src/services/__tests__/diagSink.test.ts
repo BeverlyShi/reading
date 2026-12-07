@@ -3,15 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const invoke = vi.fn((..._args: unknown[]) => Promise.resolve(0));
 vi.mock('@/platform', () => ({ invoke: (...a: unknown[]) => invoke(...a) }));
-const tauri = vi.fn(() => true);
-vi.mock('../env', () => ({ isTauri: () => tauri() }));
+const desktop = vi.fn(() => true);
+vi.mock('../env', () => ({ isDesktop: () => desktop() }));
 
 import { diagRecord, flushDiag, resetDiagSink, setDiagView } from '../diagSink';
 
 beforeEach(() => {
   resetDiagSink();
   invoke.mockClear();
-  tauri.mockReturnValue(true);
+  desktop.mockReturnValue(true);
 });
 afterEach(() => resetDiagSink());
 
@@ -41,7 +41,7 @@ describe('diagSink', () => {
   });
 
   it('不在桌面壳里什么都不送', async () => {
-    tauri.mockReturnValue(false);
+    desktop.mockReturnValue(false);
     diagRecord({ kind: 'error', message: 'x' });
     await flushDiag();
     expect(invoke).not.toHaveBeenCalled();

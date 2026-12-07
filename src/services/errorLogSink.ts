@@ -12,7 +12,7 @@
  *  - 防递归：sink 自身失败时的报错不许再进 console.error 拦截循环。
  */
 
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { diagRecord } from './diagSink';
 
 // ── 全局状态 ──
@@ -47,12 +47,12 @@ declare global {
 
 /** 开发版逐会话文件的开关：DEV && 桌面壳 && 未被运行时关闭 */
 function sinkEnabled(): boolean {
-  return import.meta.env.DEV && isTauri() && window.__errorLogSink !== false;
+  return import.meta.env.DEV && isDesktop() && window.__errorLogSink !== false;
 }
 
 /** 捕获开关：桌面壳里正式版也捕获（送诊断日志），纯浏览器不装 */
 function captureEnabled(): boolean {
-  return isTauri() && window.__errorLogSink !== false;
+  return isDesktop() && window.__errorLogSink !== false;
 }
 
 // ── 记录类型 ──

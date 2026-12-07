@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useMemo, useState } from 'react';
 import { act, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
-vi.mock('@/platform', () => ({ convertFileSrc: (path: string) => path, pathForFile: (file: File) => `/d/${file.name}` }));
+vi.mock('@/platform', () => ({ localFileUrl: (path: string) => path, pathForFile: (file: File) => `/d/${file.name}` }));
 vi.mock('@/services/sources/fileAccess', () => ({ imageThumb: vi.fn(async () => '') }));
 
 const importState = vi.hoisted(() => ({

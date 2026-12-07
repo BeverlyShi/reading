@@ -27,6 +27,8 @@ let restartTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** 与 service/entry.ts 的 EXIT_DATA_LOCKED 一致（不从那边 import：那是服务进程的入口，一 import 就会跑起来） */
 const EXIT_DATA_LOCKED = 3;
+/** 与 service/entry.ts 的 EXIT_RESTART 一致：服务要求重启（从备份恢复），马上拉起、不算崩溃 */
+const EXIT_RESTART = 4;
 
 /** 服务因数据目录被别的进程锁着起不来时的回调（main.ts 弹窗）；holder 为 null 是锁文件读不出来 */
 export type DataLockedHandler = (info: { dataDir: string | null; holder: LockHolder | null }) => void;
@@ -40,6 +42,23 @@ const shellClient = createPortApiClient({ origin: 'service', connectTimeoutMs: C
 /** 主进程外壳连服务的客户端（origin = service） */
 export function serviceClient(): PortApiClient {
   return shellClient;
+}
+
+/**
+ * 外部工具调用方的连接（任务 14b）：本地 MCP（/mcp/call）与云端中转转来的主题工具交给服务执行，
+ * 各用自己角色的连接，服务据此把写入记成 AI 改的、批次标上发起方。懒建，服务重启后换新端口。
+ */
+const toolClients = new Map<'mcp' | 'relay', PortApiClient>();
+
+export function toolClient(origin: 'mcp' | 'relay'): PortApiClient {
+  let c = toolClients.get(origin);
+  if (!c) {
+    c = createPortApiClient({ origin, connectTimeoutMs: CONNECT_TIMEOUT_MS });
+    toolClients.set(origin, c);
+    const port = pair(origin);
+    if (port) c.attach(fromPortMain(port));
+  }
+  return c;
 }
 
 /** 建一对端口：一端连同角色发给服务，另一端返回给调用方 */
@@ -119,6 +138,11 @@ function spawn(): void {
       onDataLocked?.(info);
       return;
     }
+    if (code === EXIT_RESTART) {
+      console.log('[service] 知识库服务要求重启（从备份恢复）');
+      start();
+      return;
+    }
     console.error(`[service] 知识库服务退出（${code}），准备重启`);
     // 退避：0.5s、1s、2s… 最多 10s；起来跑稳（发了 ready）就清零
     const delay = Math.min(10_000, 500 * 2 ** restarts++);
@@ -136,6 +160,10 @@ function spawn(): void {
   for (const c of consumers) {
     const port = pair(c.origin);
     if (port) c.deliver(port);
+  }
+  for (const [origin, c] of toolClients) {
+    const port = pair(origin);
+    if (port) c.attach(fromPortMain(port));
   }
 }
 
@@ -161,6 +189,8 @@ export function stopService(): void {
   stopping = true;
   if (restartTimer) clearTimeout(restartTimer);
   shellClient.close();
+  for (const c of toolClients.values()) c.close();
+  toolClients.clear();
   child?.kill();
   child = null;
 }

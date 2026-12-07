@@ -15,6 +15,7 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { ConnectClaudeSection } from '@/components/ConnectClaudeSection';
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
+import { DataSection } from '@/components/DataSection';
 import { getApiKey } from '@/services/translationService';
 import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
@@ -24,7 +25,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useUpdateStore } from '@/stores/updateStore';
 import { checkForUpdateResult, getAppVersion } from '@/services/updater';
 import { flushDiag } from '@/services/diagSink';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 interface ApiKeySettingsDialogProps {
   open: boolean;
@@ -112,7 +113,7 @@ function TranscribeCleanupToggle() {
 function AboutSection() {
   const { t } = useTranslation('settings');
   const showUpdate = useUpdateStore(s => s.showUpdate);
-  // 非 Tauri 环境（浏览器预览）拿不到版本号，显示「—」
+  // 非桌面环境（浏览器预览）拿不到版本号，显示「—」
   const [version, setVersion] = useState<string | null>(null);
   const [checkState, setCheckState] = useState<'idle' | 'checking' | 'latest' | 'error'>('idle');
 
@@ -158,7 +159,7 @@ function AboutSection() {
 function DiagnosticsRow() {
   const { t } = useTranslation('settings');
   const [busy, setBusy] = useState(false);
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const handleExport = async () => {
     setBusy(true);
     try {
@@ -313,6 +314,13 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           <div className="pt-4 border-t">
             <ExtensionImportSection />
           </div>
+
+          {/* 数据：体检结果、模型用量、从备份恢复（只在桌面版），不参与本弹窗的保存/取消 */}
+          {isDesktop() && (
+            <div className="pt-4 border-t">
+              <DataSection />
+            </div>
+          )}
 
           {/* 关于：版本与手动查更新（自动检查在启动 8 秒后跑一次，见 useUpdateCheck） */}
           <div className="pt-4 border-t">

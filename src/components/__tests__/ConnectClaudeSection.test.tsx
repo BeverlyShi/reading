@@ -14,8 +14,8 @@ vi.mock('@/platform', async importOriginal => ({
   }),
 }));
 
-const isTauri = vi.fn(() => true);
-vi.mock('@/services/env', () => ({ isTauri: () => isTauri() }));
+const isDesktop = vi.fn(() => true);
+vi.mock('@/services/env', () => ({ isDesktop: () => isDesktop() }));
 
 const toastSuccess = vi.fn();
 vi.mock('sonner', () => ({ toast: { success: (...a: any[]) => toastSuccess(...a), error: vi.fn() } }));
@@ -34,7 +34,7 @@ describe('ConnectClaudeSection', () => {
   beforeEach(() => {
     invoke.mockReset();
     toastSuccess.mockReset();
-    isTauri.mockReturnValue(true);
+    isDesktop.mockReturnValue(true);
     statusListener = null;
   });
 
@@ -70,8 +70,8 @@ describe('ConnectClaudeSection', () => {
     expect(invoke.mock.calls.filter(([cmd]) => cmd === 'relay_request_pairing_code')).toHaveLength(2);
   });
 
-  it('不在 Tauri 里不调命令', () => {
-    isTauri.mockReturnValue(false);
+  it('不在桌面版里不调命令', () => {
+    isDesktop.mockReturnValue(false);
     render(<ConnectClaudeSection />);
     expect(screen.getByText('未连接')).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalled();

@@ -11,7 +11,7 @@
  *
  * BEV-378 A1：检索编排逻辑（短文档直读分流 / 混合召回 / RRF / 精排）已抽到
  * retrieval/pipeline.ts；本文件只是
- * 把 Tauri invoke / plugin-sql / embeddingService / rerankService 包成 RetrievalPorts
+ * 把平台层 invoke / 数据库 / embeddingService / rerankService 包成 RetrievalPorts
  * 喂给核心的适配器，所有导出签名保持不变。
  */
 
@@ -224,7 +224,7 @@ async function embedQueryPort(text: string): Promise<number[]> {
   return embedQuery(text, apiKey);
 }
 
-/** 把 Tauri invoke / plugin-sql / embeddingService / rerankService 包成核心要的 RetrievalPorts。 */
+/** 把平台层 invoke / 数据库 / embeddingService / rerankService 包成核心要的 RetrievalPorts。 */
 function buildPorts(): RetrievalPorts {
   return {
     async vectorSearch(bookId, queryEmbedding, topK, chapterChunkIds): Promise<RetrievalCandidate[]> {

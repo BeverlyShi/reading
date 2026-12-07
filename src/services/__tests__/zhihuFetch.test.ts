@@ -2,7 +2,7 @@
  * zhihuFetch.test.ts — 知乎回答链接识别（BEV-201）
  *
  * 只覆盖纯函数 isZhihuAnswerUrl：哪些 URL 会被分流到隐藏 WebView 抓取路径。
- * fetchZhihuAnswer 依赖 Tauri WebView，留给手动验收。
+ * fetchZhihuAnswer 依赖桌面壳的隐藏窗口，留给手动验收。
  */
 
 import { describe, it, expect } from 'vitest';

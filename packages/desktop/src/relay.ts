@@ -22,7 +22,7 @@ import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { dbSelect } from './db';
 import { emit } from './ipc';
-import { callTimeoutMs, DispatchError, dispatchToFrontend, timeoutMessage, type ToolReply } from './toolBridge';
+import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage, type ToolReply } from './toolBridge';
 
 const DEFAULT_RELAY_URL = 'https://mcp.readingwiki.com';
 const IDENTITY_FILE = 'relay_device.json';
@@ -242,7 +242,7 @@ async function handleCall(ws: WebSocket, id: unknown, method: string, params?: R
   else {
     label = plan.tool ? `${plan.method} ${plan.tool}` : plan.method;
     try {
-      const reply = await dispatchToFrontend(plan.method, plan.tool, plan.args, plan.timeoutMs);
+      const reply = await dispatchTool('relay', plan.method, plan.tool, plan.args as Record<string, unknown>, plan.timeoutMs);
       frame = outcomeFrame(id, plan.method, plan.tool, { ok: true, reply }, langEn);
     } catch (e) {
       const error = e instanceof DispatchError ? e : new DispatchError('emit', String(e));

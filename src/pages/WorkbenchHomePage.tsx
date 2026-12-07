@@ -49,8 +49,8 @@ export function WorkbenchHomePage({ onOpenPage, onOpenBook, onOpenTopic, onOpenT
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
-      <div data-tauri-drag-region="deep" className="h-3.5 shrink-0" />
-      <div data-tauri-drag-region="deep" className="flex min-h-9 shrink-0 items-center justify-between px-6">
+      <div data-drag-region="deep" className="h-3.5 shrink-0" />
+      <div data-drag-region="deep" className="flex min-h-9 shrink-0 items-center justify-between px-6">
         <Breadcrumb items={[{ label: t('home.overview') }]} />
         {root && (
           <Button variant="ghost" className="h-7 gap-1.5 px-2 text-xs text-fg-2" onClick={() => setIntroOpen(true)}>

@@ -30,6 +30,7 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprot
 
 import { createNodeToolDeps } from '@reading/core/node';
 import { getAppDataDir } from '@reading/core/paths';
+import { mcpInstructions } from '@reading/core/rules';
 import { mcpToolContent } from '@reading/core/tools';
 
 import { AppBridgeError, callApp, isAppRunning } from './appBridge.js';
@@ -45,9 +46,10 @@ const db = await openMcpDb(dataDir);
 const local = createLocalRunner({ dataDir, db, version: VERSION });
 const deps = createNodeToolDeps(local.db);
 
+// initialize 的 instructions：三句话介绍 Reading，指向插件技能 reading-wiki（规范真源在 core/rules）。按启动时的界面语言给一版
 const server = new Server(
   { name: 'reading-mcp', version: VERSION },
-  { capabilities: { tools: {} } },
+  { capabilities: { tools: {} }, instructions: mcpInstructions(await deps.uiLanguage().catch(() => 'zh' as const)) },
 );
 
 // 工具说明按界面语言给中文或英文版，每次列工具时现读语言

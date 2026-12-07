@@ -13,8 +13,8 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-// isTauri → 强制返回 true，让 DB guard 不短路
-vi.mock('../src/services/env', () => ({ isTauri: () => true }));
+// isDesktop → 强制返回 true，让 DB guard 不短路
+vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 
 const dbExecute = vi.fn();
 const dbSelect  = vi.fn();

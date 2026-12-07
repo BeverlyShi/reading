@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.3.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.4.1`（1.4.1 只改 models.usage 的说明：总计改为全部历史；1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -43,7 +43,7 @@
 - 错误一律 `{ code, message, details? }`，调用方按 `code` 分支，不解析文字：
   `invalid_args`、`unknown_op`、`version_mismatch`、`forbidden`、`not_found`、`already_exists`、`conflict`、
   `precondition_failed`、`unavailable`、`timeout`、`cancelled`、`internal`。
-- 反向调用：服务可以请求界面做只有界面能做的事（`ui.*`，目前只有 `ui.appContext`）。界面没开时服务收到
+- 反向调用：服务可以请求界面做只有界面能做的事（`ui.*`：`ui.appContext`，以及主题工具在服务里执行后还要界面做的看图、画 PDF 页、导入）。界面没开时服务收到
   `unavailable`，按工具自己的降级规则处理。
 
 ## 3. 形状约定（`schema.ts`）
@@ -241,6 +241,9 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `tools.list` | 查 | ui/agent/mcp/relay/service | 某个客户端可见的工具清单（名字、说明、参数 schema），说明按语言出 |
 | `tools.call` | 改 | ui/agent/mcp/relay/service | 调一个工具。工具的参数校验与错误文字由工具自己负责（结果里给模型看），所以工具层面的失败也是正常返回；只有工具不存在（unknown_op）、超时、取消才走错误 |
 | `ui.appContext` | 查 | service | 用户此刻在 app 里看什么（当前页面、选区、打开的资料）——get_app_context 工具的数据源 |
+| `ui.imagePreview` | 查 | service | 把一份图片资料转成给模型看的图（长边 maxEdge）；转不出来返回 null |
+| `ui.renderPdfPage` | 查 | service | 把 PDF 资料的一页画成图（长边 maxEdge）；画不出来返回 null |
+| `ui.importInto` | 命令 | service | 从外部导入进 destDir（manage_files import 的落地），走界面的导入管线 |
 
 ## 13. 模型（`ops/models.ts`，1.1.0）
 

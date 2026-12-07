@@ -14,9 +14,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // ── 依赖 mock（vi.mock 会自动提升到文件顶部）────────────────────────────────
 
-// isTauri 始终返回 true，确保 DB 路径执行
+// isDesktop 始终返回 true，确保 DB 路径执行
 vi.mock('../src/services/env', () => ({
-  isTauri: () => true,
+  isDesktop: () => true,
 }));
 
 // DB mock

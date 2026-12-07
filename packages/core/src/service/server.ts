@@ -26,7 +26,7 @@ export interface ExtensionOp {
 }
 export type ExtensionOps = Record<string, ExtensionOp>;
 
-/** 每次调用结束报一声（诊断日志记慢调用、错误用）；不带参数内容 */
+/** 每次调用结束报一声（诊断日志记慢调用、错误、写入流水用） */
 export interface CallRecord {
   op: string;
   origin: Origin;
@@ -39,6 +39,8 @@ export interface CallRecord {
    */
   queueMs?: number;
   dbMs?: number;
+  /** 原样的参数：接收方只许挑路径这类元信息记，不许把参数整个落盘（会带正文） */
+  args?: unknown;
 }
 
 /** 一次调用的上下文（服务进程用 AsyncLocalStorage 实现，见 node/callContext.ts） */
@@ -204,6 +206,7 @@ export class ServerConnection {
         op,
         origin: this.origin,
         ms: Date.now() - started,
+        args,
         ...(error ? { error } : {}),
         ...(scope ? scope.measures() : {}),
       });

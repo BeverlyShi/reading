@@ -16,7 +16,7 @@ vi.mock('@/platform', () => ({
   invoke,
   listen: vi.fn(async () => () => {}),
 }));
-vi.mock('@/services/env', () => ({ isTauri: () => true }));
+vi.mock('@/services/env', () => ({ isDesktop: () => true }));
 vi.mock('@/services/bookService', () => ({ importBook: vi.fn() }));
 vi.mock('@/services/podcast', () => ({
   resolvePodcastEpisode: vi.fn(async () => ({ audioUrl: 'https://cdn.example.com/ep.mp3' })),

@@ -66,8 +66,8 @@ export interface Platform {
   invoke<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T>;
   /** 订阅主进程推来的事件 */
   listen<T = unknown>(event: string, handler: (event: PlatformEvent<T>) => void): Promise<Unlisten>;
-  /** 本地文件 → 界面里能用的地址（img / video 的 src） */
-  convertFileSrc(path: string): string;
+  /** 本地文件 → 界面里能用的地址（img / video 的 src），口径见 @reading/core/localFileUrl */
+  localFileUrl(path: string): string;
 
   /** 打开 app 数据库（url 形如 sqlite:reading-sby.db） */
   openDatabase(url: string): Promise<PlatformDatabase>;

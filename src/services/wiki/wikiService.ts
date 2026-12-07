@@ -8,7 +8,7 @@
 
 import i18n, { currentUiLanguage } from '@/i18n';
 import { getApi, servedByService } from '@/services/api';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { parseTopicDataRel } from '@reading/core/wikiModuleSpec';
 import { isTreeOrderRel } from '@reading/core/topicTreeOrder';
 import { isWikiLayoutV2 } from './wikiLayoutFlag';
@@ -62,13 +62,13 @@ export function sortWikiTree(entries: WikiEntry[]): WikiEntry[] {
 // ── 根目录（settings 表）──────────────────────────────────────────────────
 
 export async function getWikiRoot(): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const value = await getApi().call('settings.get', { key: ROOT_KEY });
   return typeof value === 'string' && value ? value : null;
 }
 
 export async function setWikiRoot(path: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await getApi().call('settings.set', { key: ROOT_KEY, value: path });
 }
 
@@ -80,14 +80,14 @@ export async function setWikiRoot(path: string): Promise<void> {
  * 其余交给主进程看盘判断（有老目录 = 老布局照旧补，空根 = 新布局）。
  */
 export async function seedWiki(root: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const { invoke } = await import('@/platform');
   await invoke('wiki_seed', { root, lang: currentUiLanguage(), layout: isWikiLayoutV2(root) ? 'v2' : null });
 }
 
 /** 弹目录选择器 → 记住根 → 幂等播种骨架。用户取消返回 null。 */
 export async function pickWikiRoot(): Promise<string | null> {
-  if (!isTauri()) throw new Error(i18n.t('editor:wikiService.desktopOnly'));
+  if (!isDesktop()) throw new Error(i18n.t('editor:wikiService.desktopOnly'));
   const { openDialog: open } = await import('@/platform');
   const picked = await open({ directory: true, multiple: false });
   if (!picked) return null;
@@ -101,7 +101,7 @@ export async function pickWikiRoot(): Promise<string | null> {
 // ── 磁盘操作（Rust 命令薄封装）─────────────────────────────────────────────
 
 export async function listTree(root: string): Promise<WikiEntry[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const { invoke } = await import('@/platform');
   return await invoke<WikiEntry[]>('wiki_list_tree', { root });
 }
@@ -191,7 +191,7 @@ export async function readImage(root: string, rel: string): Promise<string> {
  * keep：目录里放一枚 `.gitkeep`，空着也能进 git（主题固定的 `概念与实体/` 用）。
  */
 export async function ensureDir(root: string, dir: string, opts?: { keep?: boolean }): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const { invoke } = await import('@/platform');
   await invoke('wiki_ensure_dir', { root, dir, keep: opts?.keep ?? false });
 }
@@ -201,14 +201,14 @@ export async function ensureDir(root: string, dir: string, opts?: { keep?: boole
  * 返回删没删。不提交 git、不改按 rel 记的状态——调用方收尾（commitWiki、relocateRemoved）。
  */
 export async function removeDir(root: string, dir: string, opts?: { recursive?: boolean }): Promise<boolean> {
-  if (!isTauri()) return false;
+  if (!isDesktop()) return false;
   const { invoke } = await import('@/platform');
   return await invoke<boolean>('wiki_remove_dir', { root, dir, recursive: opts?.recursive ?? false });
 }
 
 /** 把主库备份一份到数据目录 `backups/`（整理成主题文件夹之前用），返回备份文件的绝对路径 */
 export async function backupDatabase(): Promise<string | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const { invoke } = await import('@/platform');
   return await invoke<string>('db_backup', {});
 }
@@ -252,7 +252,7 @@ export async function moveEntry(root: string, from: string, to: string): Promise
 
 /** 幂等写 / 补 wiki 根的 .gitignore（原文二进制不进 git）；返回这次有没有改动 */
 export async function ensureGitignore(root: string): Promise<boolean> {
-  if (!isTauri()) return false;
+  if (!isDesktop()) return false;
   const { invoke } = await import('@/platform');
   return await invoke<boolean>('wiki_ensure_gitignore', { root });
 }
@@ -274,14 +274,14 @@ export interface WikiPathStat {
 
 /** 一批 rel 现在在不在、是文件还是文件夹（原文二进制不在列树里，只能逐个看） */
 export async function statPaths(root: string, rels: string[]): Promise<WikiPathStat[]> {
-  if (!isTauri() || rels.length === 0) return rels.map(rel => ({ rel, kind: null, size: null, mtimeMs: null }));
+  if (!isDesktop() || rels.length === 0) return rels.map(rel => ({ rel, kind: null, size: null, mtimeMs: null }));
   const { invoke } = await import('@/platform');
   return await invoke<WikiPathStat[]>('wiki_stat_paths', { root, rels });
 }
 
 /** 一个文件夹底下的全部文件（任意扩展名、任意深度，隐藏项跳过） */
 export async function listFiles(root: string, dir: string): Promise<string[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const { invoke } = await import('@/platform');
   return await invoke<string[]>('wiki_list_files', { root, dir });
 }
@@ -296,7 +296,7 @@ export interface WikiDirEntry {
 
 /** 一个目录里的全部文件与文件夹（不只 .md，隐藏项跳过）；dir 为空串 = wiki 根，recursive 连子文件夹一起平铺 */
 export async function listDir(root: string, dir: string, recursive = false): Promise<WikiDirEntry[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const { invoke } = await import('@/platform');
   return await invoke<WikiDirEntry[]>('wiki_list_dir', { root, dir, recursive });
 }

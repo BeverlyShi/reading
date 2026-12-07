@@ -27,7 +27,7 @@ vi.mock('@/services/wiki/wikiService', () => ({
   commitWiki: fs.commitWiki,
 }));
 vi.mock('@/services/wiki/pageAttribution', () => ({ noteAppRewrite: fs.noteAppRewrite }));
-vi.mock('@/services/env', () => ({ isTauri: () => true }));
+vi.mock('@/services/env', () => ({ isDesktop: () => true }));
 vi.mock('@/services/db', () => ({
   getDb: async () => ({
     select: async (_sql: string, [key]: [string]) => (fs.settings.has(key) ? [{ value: fs.settings.get(key) }] : []),

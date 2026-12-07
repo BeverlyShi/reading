@@ -2,7 +2,7 @@
  * node/retrievalPorts.ts — 无头侧的 RetrievalPorts 实现。
  *
  * 与前端 semanticSearchService.buildPorts() 是同一套端口的两个适配器：那边 vectorSearch /
- * ftsSearch 走 Tauri invoke 到 Rust，这边直接调批 1 移植进 core 的同一份算法；SQL 则与
+ * ftsSearch 走平台层 invoke 到桌面壳，这边直接调批 1 移植进 core 的同一份算法；SQL 则与
  * 那边的 loadAllChunksOfBookRows / fetchChunksById / getBookIndexedChars / getBookLanguage
  * 逐字段对齐（占位符从 `$1` 换成 `?`——node:sqlite 只认位置参数，这是唯一的差别）。
  */

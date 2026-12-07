@@ -52,7 +52,7 @@ vi.mock('@/platform', async importOriginal => ({
 }));
 
 vi.mock('../src/services/env', () => ({
-  isTauri: () => true,
+  isDesktop: () => true,
 }));
 
 // ── 真实模块导入（mock 已就位）────────────────────────────────────────────────

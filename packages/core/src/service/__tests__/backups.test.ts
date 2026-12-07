@@ -61,7 +61,8 @@ async function schemaVersionOf(file: string): Promise<number> {
 describe('schema 迁移前备份', () => {
   it('老库迁移前先备份一份（文件名带迁移前版本），备份里是迁移前的库', async () => {
     const from = await oldDb();
-    const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: dbFile(), contentMigrations: false, wikiIndex: { watch: false } });
+    // 迁移后服务会在后台跑一次体检并落 service/doctor-last.json；关服务不等它，afterEach 删目录会撞上（ENOTEMPTY）
+    const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: dbFile(), contentMigrations: false, wikiIndex: { watch: false }, doctor: false });
     try {
       const files = await fs.readdir(preMigrationBackupsDir(dataDir));
       expect(files).toHaveLength(1);

@@ -1,15 +1,19 @@
 /**
  * toolBridge.ts — 把一次 MCP 工具调用交给界面执行、等回执（原 src-tauri/src/mcp_endpoint.rs 的核心）。
  *
- * 本地端口 /mcp/call、云端中转、助手子进程的写入都走这一套：登记 id → 推 mcp-tool-call 事件给
- * 界面 → 等界面调 mcp_tool_result 回执。超时两档：manage_files（import 要抓取解析）225 秒，
+ * 本地端口 /mcp/call、云端中转的工具调用都走这一套：登记 id → 推 mcp-tool-call 事件给
+ * 界面 → 等界面调 mcp_tool_result 回执。主题与页面那四件（runsInService）例外，dispatchTool 直接交给知识库服务
+ * 执行（任务 14b，连接按调用方分 mcp / relay；内置助手经自己的服务端口，不走这里）。超时两档：manage_files（import 要抓取解析）225 秒，
  * 其余 120 秒；超时只是这一次不等了，界面那边照样把活干完。
  */
 
 import { BrowserWindow } from 'electron';
+import { ApiError } from '@reading/core/api';
+import { callServiceTool, McpToolError, runsInService } from '@reading/core/tools';
 import { isUiEn } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { emit } from './ipc';
+import { toolClient } from './serviceHost';
 
 export interface ToolReply {
   ok: boolean;
@@ -74,3 +78,26 @@ registerCommand('mcp_tool_result', a => {
   pending.delete(Number(a.id));
   resolve({ ok: !!a.ok, result: a.result ?? null, error: a.error ?? null });
 });
+
+/**
+ * 一次工具调用的选路：主题与页面那四件交给服务（按调用方的角色连接），其余推给界面执行。
+ * 结局形状同界面回执：工具层面的失败是 ok=false + 给模型看的文字；超时抛 DispatchError('timeout')。
+ */
+export async function dispatchTool(
+  origin: 'mcp' | 'relay',
+  method: string,
+  tool: string,
+  args: Record<string, unknown>,
+  timeoutMs: number,
+): Promise<ToolReply> {
+  if (method !== 'tools/call' || !runsInService(tool, args)) return dispatchToFrontend(method, tool, args, timeoutMs);
+  const signal = AbortSignal.timeout(timeoutMs);
+  try {
+    return { ok: true, result: (await callServiceTool(toolClient(origin), tool, args, { signal })) ?? null };
+  } catch (e) {
+    if (e instanceof ApiError && (e.code === 'timeout' || e.code === 'cancelled')) throw new DispatchError('timeout', 'timeout');
+    if (signal.aborted) throw new DispatchError('timeout', 'timeout');
+    // 工具层面的失败、规则失败、服务内部错误：文字交给模型（同界面执行时回执 error 的口径）
+    return { ok: false, error: e instanceof McpToolError || e instanceof Error ? e.message : String(e) };
+  }
+}

@@ -8,7 +8,7 @@
  */
 
 import { invoke, listen } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { sanitizeArticleHtml } from './htmlSanitize';
 
 export interface ZhihuAnswer {
@@ -57,7 +57,7 @@ function wallToError(wall: ProgressEntry['wall']): Error {
 }
 
 export async function fetchZhihuAnswer(url: string): Promise<ZhihuAnswer> {
-  if (!isTauri()) throw new Error('ZHIHU_TAURI_ONLY');
+  if (!isDesktop()) throw new Error('ZHIHU_DESKTOP_ONLY');
 
   return new Promise<ZhihuAnswer>((resolve, reject) => {
     let settled = false;

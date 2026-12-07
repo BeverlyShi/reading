@@ -14,8 +14,7 @@
 #
 # 端口：从 1430 起自动挑一个空闲的（跳过预览 app 独占的 1420），几个 worktree 可以同时开；
 # 想指定就 VITE_DEV_PORT=1450 pnpm dev:branch <分支>。各窗口共用 ReadingWiki-dev 浏览器缓存
-# 目录。早于 PR#720 的老分支没有 Electron 壳，退回 Tauri dev（固定 1420，会和预览 app 抢端口，
-# 用 Tauri 自己的数据目录，不做快照）。
+# 目录。早于 PR#720 的老分支没有 Electron 壳，不再支持启动（换壳前的 Tauri dev 不认数据目录锁，会和正式版抢写同一个库）。
 set -euo pipefail
 
 BRANCH=""
@@ -111,10 +110,8 @@ done
 
 cd "$WT_DIR"
 if [ ! -f "$WT_DIR/packages/desktop/scripts/dev.mjs" ]; then
-  # 老分支自带 src-tauri 与共享 Rust 编译缓存脚本，用它自己那份补回 .cargo/config.toml
-  [ -f "$WT_DIR/scripts/ensure-cargo-cache.sh" ] && bash "$WT_DIR/scripts/ensure-cargo-cache.sh" "$ROOT"
-  echo "▶ ${BRANCH} 早于 Electron 壳，启动 Tauri dev @ ${SAFE}"
-  exec pnpm tauri dev
+  echo "✗ ${BRANCH} 早于 Electron 壳（PR#720），不再支持启动：换壳前的 Tauri dev 不认数据目录锁，会和正式版抢写同一个库。先 merge main 再来" >&2
+  exit 1
 fi
 
 port_busy() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }

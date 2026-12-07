@@ -172,7 +172,7 @@ export interface WikiIndex<T extends LegacyAwarePageType = WikiPageType> {
 /** 迁移用索引：界面五类之外还收着盘上待迁移的旧内容总结 */
 export type LegacyAwareWikiIndex = WikiIndex<LegacyAwarePageType>;
 
-/** 索引要的两件 IO——产品侧接 Tauri 命令，测试侧喂内存数据 */
+/** 索引要的两件 IO——产品侧接主进程命令，测试侧喂内存数据 */
 export interface WikiIndexPorts {
   listTree: () => Promise<IndexTreeEntry[]>;
   readFile: (rel: string) => Promise<string>;

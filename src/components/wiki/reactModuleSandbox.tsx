@@ -1,4 +1,4 @@
-/** 仅进入隔离 iframe 的独立 bundle；不导入任何应用 service、store 或 Tauri API。 */
+/** 仅进入隔离 iframe 的独立 bundle；不导入任何应用 service、store 或桌面壳 API。 */
 import * as React from 'react';
 import * as ReactDOM from 'react-dom';
 import * as ReactDOMClient from 'react-dom/client';

@@ -14,6 +14,7 @@ describe('MCP 端点（本地应答）', () => {
     expect(body.result.capabilities).toEqual({ tools: { listChanged: false } });
     expect(body.result.serverInfo.name).toBe('readingwiki-relay');
     expect(body.result.serverInfo.version).toMatch(/^\d+\.\d+\.\d+/);
+    expect(body.result.instructions).toContain('reading-wiki');
   });
 
   it('initialize 版本不支持时回 2025-06-18', async () => {

@@ -31,7 +31,7 @@ import {
 } from '@reading/core/agent';
 import type { ResultBinding } from '@reading/core/assessment';
 import i18n from '@/i18n';
-import { convertFileSrc } from '@/platform';
+import { localFileUrl } from '@/platform';
 import {
   convertAttachmentText,
   removeAttachment,
@@ -439,7 +439,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
         }
       }
       const { busy, title } = get();
-      const images = attachments.filter(a => a.kind === 'image').map(a => convertFileSrc(a.path));
+      const images = attachments.filter(a => a.kind === 'image').map(a => localFileUrl(a.path));
       const files = attachments.filter(a => a.kind !== 'image');
       set(s => ({
         blocks: [...s.blocks.filter(b => b.kind !== 'needKey'), {
@@ -621,7 +621,7 @@ export const useAgentStore = create<AgentState>((set, get) => {
           }
           // 存的时候用户已经点了 ×
           if (!stillThere(draft.key)) { void removeAttachment(att.id).catch(() => {}); return; }
-          const preview = att.kind === 'image' ? convertFileSrc(att.path) : undefined;
+          const preview = att.kind === 'image' ? localFileUrl(att.path) : undefined;
           if (att.kind !== 'pdf' && att.kind !== 'epub') {
             patch(draft.key, { att, preview, status: 'done' });
             return;

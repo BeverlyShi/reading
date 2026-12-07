@@ -29,6 +29,8 @@ interface Case {
   name: string;
   op: string;
   args: unknown;
+  /** 发起方（默认 ui）；助手工具的用例用 agent */
+  origin?: 'ui' | 'agent';
 }
 
 const CASES: Case[] = [
@@ -51,6 +53,19 @@ const CASES: Case[] = [
     name: '资料归主题（原文从待整理挪进主题文件夹、库里位置跟着改）',
     op: 'files.move',
     args: { entries: [{ kind: 'book', rel: '待整理/另一本.pdf', bookId: 'b2' }], targetDir: '写作方法' },
+  },
+  // 任务 14b：助手工具在服务里执行，写入走同一套写入命令
+  {
+    name: '助手整页重写一页（tools.call edit_page，记成 AI 改的）',
+    op: 'tools.call',
+    args: { name: 'edit_page', args: { action: 'edit', title: '工作记忆', rewrite: true, new_text: '助手整页重写：容量约四块。' } },
+    origin: 'agent',
+  },
+  {
+    name: '助手删书（tools.call manage_files delete，待整理里的资料真删）',
+    op: 'tools.call',
+    args: { name: 'manage_files', args: { action: 'delete', items: ['待整理/第三本.pdf'] } },
+    origin: 'agent',
   },
 ];
 
@@ -101,7 +116,7 @@ function runChild(d: Dirs, c: Case, killAt: number | null): Promise<ChildResult>
   if (killAt !== null) env.READING_TEST_INTENT_KILL_AT = String(killAt);
   return new Promise((resolve, reject) => {
     // 直接起 node（tsx 当加载器），不经 tsx 的包装进程：SIGKILL 落在服务进程本身
-    const child = spawn(process.execPath, ['--import', 'tsx', CHILD, JSON.stringify({ dataDir: d.dataDir, op: c.op, args: c.args })], {
+    const child = spawn(process.execPath, ['--import', 'tsx', CHILD, JSON.stringify({ dataDir: d.dataDir, op: c.op, args: c.args, origin: c.origin ?? 'ui' })], {
       cwd: PKG,
       env,
       stdio: ['ignore', 'pipe', 'pipe'],

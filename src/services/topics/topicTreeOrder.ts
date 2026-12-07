@@ -13,7 +13,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import { parseTreeOrderDoc, serializeTreeOrderDoc, treeOrderRel, type TreeOrderDoc } from '@reading/core/topicTreeOrder';
 import { NO_TREE_ORDER, type TreeOrder } from '@/components/topics/topicTreeModel';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { readFile, statPaths, writeFile } from '@/services/wiki/wikiService';
 
 export {
@@ -57,7 +57,7 @@ export function __resetTreeOrder(): void {
 
 async function readDoc(root: string, topic: string): Promise<TreeOrderDoc> {
   const rel = treeOrderRel(topic);
-  if (!rel || !isTauri()) return parseTreeOrderDoc(null);
+  if (!rel || !isDesktop()) return parseTreeOrderDoc(null);
   const [stat] = await statPaths(root, [rel]);
   if (!stat || stat.kind !== 'file') return parseTreeOrderDoc(null);
   return parseTreeOrderDoc(await readFile(root, rel));
@@ -85,7 +85,7 @@ export function loadTreeOrder(root: string, topic: string): Promise<void> {
 function scheduleWrite(root: string, topic: string): void {
   const key = keyOf(root, topic);
   const rel = treeOrderRel(topic);
-  if (!rel || !isTauri() || unwritable.has(key) || dirty.has(key)) return;
+  if (!rel || !isDesktop() || unwritable.has(key) || dirty.has(key)) return;
   dirty.add(key);
   writes = writes.then(async () => {
     dirty.delete(key);

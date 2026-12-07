@@ -5,13 +5,15 @@
  * - 报错文字按界面语言出（每次调用现读 ui_language）；没填 Key 收成 precondition_failed + details.reason = no_api_key，
  *   客户端据此还原成 NoApiKeyError。
  * - 流式：网关按 token 回调，这里按网络批次合并成一片再推（一个批次一条消息，不是一个 token 一条）。
- * - 用量：经这里的调用由网关记；助手经 models.recordUsage 报。都进同一个计量器，models.usage 查。
+ * - 用量：经这里的调用由网关记；助手经 models.recordUsage 报。都进同一个计量器；给了 store（服务进程，任务 B6）
+ *   时计量器的每条记录由宿主累加进 model_usage_daily，models.usage 的总计从表里算（重启不清零），明细仍取内存。
  *
  * 浏览器安全（不引 node:*）：界面在没有服务进程时（测试、浏览器预览）用同一份实现跑进程内。
  */
 import type { HandlerContext, PartialHandlers } from '../api/client.js';
 import { ApiError } from '../api/protocol.js';
 import type { ArgsOf, ResultOf, ServiceOps } from '../api/registry.js';
+import type { UsageStore } from './modelUsage.js';
 import {
   AGENT_MODELS,
   createGateway,
@@ -43,6 +45,8 @@ export interface ModelHandlersOptions {
   /** 报错文字的语言；缺省中文 */
   lang?: () => Promise<'zh' | 'en'>;
   usage?: UsageMeter;
+  /** 落盘的用量（服务进程给）：models.usage 的总计读它；读失败退回本次启动的计量器 */
+  store?: Pick<UsageStore, 'snapshot'>;
   warn?: GatewayDeps['warn'];
 }
 
@@ -163,7 +167,10 @@ export function createModelService(opts: ModelHandlersOptions): ModelService {
       return null;
     },
 
-    'models.usage': async ({ limit }) => ({ ...usage.snapshot(), recent: usage.recent(limit ?? 50) }),
+    'models.usage': async ({ limit }) => {
+      const totals = opts.store ? await opts.store.snapshot().catch(() => usage.snapshot()) : usage.snapshot();
+      return { ...totals, recent: usage.recent(limit ?? 50) };
+    },
   };
 
   return { handlers, usage, gateway: (lang = 'zh') => gateways[lang] };

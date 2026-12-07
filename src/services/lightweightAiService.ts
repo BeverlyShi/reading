@@ -1,5 +1,5 @@
 import { getDb } from './db';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { chatComplete, hasDeepseekKey } from './llm/llmClient';
 import { buildPrompt } from './prompts/category';
 import { currentUiLanguage } from '@/i18n';
@@ -58,7 +58,7 @@ export async function getSeedTextForBook(
   bookId: string,
   format: string,
 ): Promise<string> {
-  if (!isTauri()) return '';
+  if (!isDesktop()) return '';
   // 照片集没有正文
   if (format === 'photos' || format === 'image' || format === 'file') return '';
   const db = await getDb();
@@ -98,7 +98,7 @@ async function runLightweightAi(
   seedText: string,
   onComplete?: CompletionCallback,
 ): Promise<void> {
-  if (!isTauri() || !seedText.trim()) return;
+  if (!isDesktop() || !seedText.trim()) return;
 
   // Key 在知识库服务里，界面只问有没有
   if (!(await hasDeepseekKey())) {

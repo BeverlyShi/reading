@@ -10,7 +10,7 @@ const state = vi.hoisted(() => ({ rels: new Set<string>() }));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndexStore: { getState: () => ({ index: { byRel: { has: (rel: string) => state.rels.has(rel) } } }) },
 }));
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('../topicData', () => ({
   isTopicDataValue: (value: unknown) => !!value && typeof value === 'object' && !Array.isArray(value),
   readTopicData: vi.fn(async () => ({ n: 1 })),

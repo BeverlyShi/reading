@@ -41,6 +41,17 @@ function legacy(op: string, args: unknown): Promise<unknown> {
   });
 }
 
+/**
+ * 界面经 invoke 调的服务内部操作（契约之外，任务 B6 设置页用）：备份列表与恢复、数据体检、按天的模型用量。
+ * 名字沿用 invoke 的蛇形写法，直接发给服务，不经主进程
+ */
+const SERVICE_INTERNAL: Record<string, string> = {
+  backup_list: 'x.backup.list',
+  backup_restore: 'x.backup.restore',
+  doctor_report: 'x.doctor.report',
+  model_usage_by_day: 'x.models.usageByDay',
+};
+
 const cancels = new Map<number, AbortController>();
 const api: ServiceBridge & { serveUi(handlers: UiHandlers): void } = {
   call(op, args, callId, onChunk) {
@@ -68,7 +79,9 @@ const bridge = {
       : // 界面的诊断记录直接交给服务写（统一诊断日志），不经主进程
         cmd === 'diag_log'
         ? legacy('x.diag.write', { records: args?.records ?? [] })
-        : ipcRenderer.invoke('wenji:cmd', cmd, args),
+        : Object.hasOwn(SERVICE_INTERNAL, cmd)
+          ? legacy(SERVICE_INTERNAL[cmd], args ?? {})
+          : ipcRenderer.invoke('wenji:cmd', cmd, args),
   /** 订阅主进程事件，返回取消订阅 */
   onEvent: (name: string, handler: (payload: unknown) => void) =>
     on('wenji:event', (eventName, payload) => {

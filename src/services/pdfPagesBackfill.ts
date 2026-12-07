@@ -12,7 +12,7 @@ import { bookPagesFailedStatements } from '@reading/core/bookPages';
 import { saveBookPages } from './contentRawService';
 import { refreshBookText } from './bookTextService';
 import { executeBatchAtomic, getDb } from './db';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { resolveBookPath } from './sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
 
@@ -43,7 +43,7 @@ export async function runPdfPagesBackfill(
   isCancelled: () => boolean = () => false,
 ): Promise<BackfillResult> {
   const result: BackfillResult = { done: [], failed: [] };
-  if (!isTauri()) return result;
+  if (!isDesktop()) return result;
   const db = await getDb();
   const pending = await db.select<PendingPdfRow[]>(PENDING_SQL);
   if (pending.length === 0) return result;
@@ -87,7 +87,7 @@ export async function runPdfPagesBackfill(
 
 /** 启动补抽：wiki 根读完后延迟 BACKFILL_DELAY_MS 开始。返回的函数取消（还没开始就不开始，跑着就在下一本前停） */
 export function startPdfPagesBackfill(delayMs = BACKFILL_DELAY_MS): () => void {
-  if (!isTauri()) return () => {};
+  if (!isDesktop()) return () => {};
   let cancelled = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let unsubscribe: (() => void) | null = null;

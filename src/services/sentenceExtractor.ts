@@ -10,7 +10,7 @@
  */
 
 import { invoke } from '@/platform';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { isBeforeFirstContent } from '../utils/epubContentUtils';
 import { normalizeHref } from '../utils/hrefUtils';
 import { buildTocTitleMap, lookupChapterTitle } from '../utils/tocTitle';
@@ -189,7 +189,7 @@ export function resolveSectionHeadingLevels(doc: Document): Set<string> {
   return result;
 }
 
-// 导出供单测直接调用（不依赖 Tauri / 真实 epub 环境）
+// 导出供单测直接调用（不依赖桌面壳 / 真实 epub 环境）
 export function extractSentencesFromItem(
   item: any,   // epubjs Section（已 load）
   bookId: string,
@@ -365,7 +365,7 @@ export async function annotateAllChapters(
   onProgress?: (p: AnnotateProgress) => void,
   onChapterPersisted?: (chunks: ParagraphChunk[]) => void,
 ): Promise<string[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
 
   // spine.items 是原始元数据对象（SpineItem），没有 load() 方法
   // 必须通过 spine.get(index) 获取真正的 Section 对象（有 load/unload/cfiFromRange）
@@ -686,7 +686,7 @@ export async function annotateChapterUnits(
   onProgress?: (p: AnnotateProgress) => void,
   onChapterPersisted?: (chunks: ParagraphChunk[]) => void,
 ): Promise<string[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
 
   const total = units.length;
   const processedHrefs: string[] = [];
