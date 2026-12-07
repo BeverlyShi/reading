@@ -51,7 +51,8 @@
 |---|---|
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
 | `system.info`、`system.backup` | 正式实现。`jobs.*` 等长任务搬进服务后再做 |
-| `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节）。`pages.relationMap` 与写入类（`pages.create / write`、`topics.create / rename …`）随任务 14 |
+| `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节） |
+| `pages.write / create / markReviewed / relationMap`、`topics.*` 写、`files.mkdir / move / rename / delete / addAliases / removeAliases` | 正式实现（任务 14a，见第 10 节） |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
