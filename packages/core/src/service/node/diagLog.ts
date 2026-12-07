@@ -5,8 +5,9 @@
  * 记什么：错误、长任务、慢命令、窗口无响应、进程崩溃。只记命令名、耗时、页面类型这类元数据，
  * 不记正文内容、Key、URL 查询串、SQL 参数——调用方负责只传这些字段，这里再兜一道长度截断。
  *
- * 刻意不依赖 Electron：只用 node:fs，目录由调用方给。将来搬进知识库服务进程时整个文件直接挪走。
- * Electron 侧的接线（进程事件、窗口无响应、导出对话框）在 diagMain.ts。
+ * 不依赖 Electron：只用 node:fs，目录由调用方给。写入方只有知识库服务进程一个（统一诊断日志）：
+ * 服务自己的慢调用 / 失败、主进程（packages/desktop/src/diagMain.ts）与界面送来的记录都经服务落盘；
+ * 服务不在（正在重启）时主进程才临时自己追加。导出时主进程直接读目录。
  */
 
 import fs from 'node:fs';
@@ -164,4 +165,12 @@ export class DiagLog {
     }
     return parts.join('\n') + '\n';
   }
+}
+
+/** SQL 只留「动词 + 表名」，不记参数和字面值 */
+export function sqlShape(sql: string): string {
+  const s = sql.trim().replace(/\s+/g, ' ');
+  const verb = /^(\w+)/.exec(s)?.[1]?.toUpperCase() ?? '?';
+  const table = /\b(?:FROM|INTO|UPDATE|TABLE)\s+["`]?([\w.]+)/i.exec(s)?.[1] ?? '';
+  return table ? `${verb} ${table}` : verb;
 }

@@ -1,55 +1,54 @@
 /**
  * diagMain.ts — 诊断日志在 Electron 主进程这边的接线。
  *
- *  - 日志目录：正式版 <数据目录>/logs，开发版 <数据目录>/dev-logs/diag（两边数据目录相同，分开免得混）
- *  - 主进程未捕获异常 / 未处理的 Promise 拒绝、界面或子进程崩溃、窗口无响应 → 记一条
- *  - 慢命令：wenji:cmd 与数据库请求超过阈值记命令名和耗时（ipc.ts 调 timed）
- *  - 命令 diag_log：界面批量送来的记录（错误、长任务）；diag_export：存成一个文件给开发者
- *
- * 写入、滚动、导出本身在 diagLog.ts（不依赖 Electron）。
+ * 诊断日志统一由知识库服务进程写（@reading/core/service/node 的 DiagLog；目录见 diagDir.ts）：
+ *  - 主进程未捕获异常 / 未处理的 Promise 拒绝、界面或子进程崩溃、窗口无响应 → 送给服务记一条
+ *  - 慢命令：wenji:cmd 超过阈值记命令名和耗时（ipc.ts 调 timed）；慢 SQL 由服务自己记
+ *  - 界面的记录（错误、长任务）由预加载脚本直接送服务（x.diag.write）；命令 diag_log 只是兜底转发
+ *  - diag_export：先让服务把排队的写完，再由这里读目录、存成一个文件给开发者
+ * 服务不在（正在重启）时这里临时自己追加；主进程马上要崩时同步写。
  */
 
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { app, BrowserWindow, dialog } from 'electron';
-import { getAppDataDir } from '@reading/core/paths';
 import { tr } from '@reading/core/uiLang';
+import { DiagLog, type DiagRecord } from '@reading/core/service/node';
 import { registerCommand } from './commands';
-import { DiagLog, type DiagRecord } from './diagLog';
+import { diagDir } from './diagDir';
+import { serviceClient } from './serviceHost';
 
-/** 命令超过这个毫秒数记慢命令；数据库是单队列，慢一条卡全部，阈值更低 */
+/** 命令超过这个毫秒数记慢命令 */
 export const SLOW_COMMAND_MS = 1000;
-export const SLOW_DB_MS = 200;
 /** 界面一次最多送多少条（防止异常情况下刷爆） */
 const MAX_BATCH = 200;
 
 let log: DiagLog | null = null;
 
+/** 本进程直接读写日志目录用（导出、服务不在时兜底、崩溃前同步写） */
 export function diagLog(): DiagLog {
-  if (!log) {
-    const isDev = !app.isPackaged;
-    log = new DiagLog({ dir: path.join(getAppDataDir(), ...(isDev ? ['dev-logs', 'diag'] : ['logs'])) });
-  }
+  if (!log) log = new DiagLog({ dir: diagDir() });
   return log;
 }
 
-export function diag(record: DiagRecord): void {
-  void diagLog().write({ src: 'main', ...record });
+/** 送一批记录给服务写；服务不在就自己追加（行级追加，和服务交错也不会写坏一行） */
+function forward(records: DiagRecord[]): void {
+  serviceClient()
+    .request('x.diag.write', { records })
+    .catch(() => {
+      for (const r of records) void diagLog().write(r);
+    });
 }
 
-/** SQL 只留「动词 + 表名」，不记参数和字面值 */
-export function sqlShape(sql: string): string {
-  const s = sql.trim().replace(/\s+/g, ' ');
-  const verb = /^(\w+)/.exec(s)?.[1]?.toUpperCase() ?? '?';
-  const table = /\b(?:FROM|INTO|UPDATE|TABLE)\s+["`]?([\w.]+)/i.exec(s)?.[1] ?? '';
-  return table ? `${verb} ${table}` : verb;
+export function diag(record: DiagRecord): void {
+  forward([{ src: 'main', ...record }]);
 }
 
 /**
  * 给一个异步调用计时，超过阈值记 slow-command。只记名字和耗时；出错时也记耗时（错误本身调用方会处理）。
  */
-export async function timed<T>(kind: 'cmd' | 'db', name: string, fn: () => T | Promise<T>): Promise<T> {
+export async function timed<T>(kind: 'cmd', name: string, fn: () => T | Promise<T>): Promise<T> {
   const t0 = performance.now();
   let ok = true;
   try {
@@ -59,7 +58,7 @@ export async function timed<T>(kind: 'cmd' | 'db', name: string, fn: () => T | P
     throw e;
   } finally {
     const ms = performance.now() - t0;
-    if (ms >= (kind === 'db' ? SLOW_DB_MS : SLOW_COMMAND_MS)) {
+    if (ms >= SLOW_COMMAND_MS) {
       diag({ kind: 'slow-command', via: kind, name, ms: Math.round(ms), ok });
     }
   }
@@ -77,7 +76,7 @@ export function installMainDiagnostics(): void {
   if (installed) return;
   installed = true;
   const l = diagLog();
-  void l.prune();
+  // 旧日志的清理由服务启动时做
   diag({ kind: 'session-start', version: app.getVersion(), packaged: app.isPackaged, platform: process.platform, arch: process.arch });
 
   // uncaughtExceptionMonitor 只旁听，不改变 Electron 默认的崩溃处理
@@ -108,13 +107,12 @@ export function installMainDiagnostics(): void {
   app.on('browser-window-created', (_e, w) => watch(w));
 }
 
+// 兜底：预加载脚本正常会把 diag_log 直接发给服务，走到这里说明是老预加载或别的调用方
 registerCommand('diag_log', args => {
-  const records = Array.isArray(args.records) ? (args.records as unknown[]).slice(0, MAX_BATCH) : [];
-  for (const r of records) {
-    if (r && typeof r === 'object' && typeof (r as DiagRecord).kind === 'string') {
-      void diagLog().write({ ...(r as DiagRecord), src: 'renderer' });
-    }
-  }
+  const records = (Array.isArray(args.records) ? (args.records as unknown[]).slice(0, MAX_BATCH) : []).filter(
+    (r): r is DiagRecord => !!r && typeof r === 'object' && typeof (r as DiagRecord).kind === 'string',
+  );
+  if (records.length) forward(records.map(r => ({ ...r, src: 'renderer' })));
   return records.length;
 });
 
@@ -129,6 +127,8 @@ registerCommand('diag_export', async () => {
   };
   const r = w ? await dialog.showSaveDialog(w, opts) : await dialog.showSaveDialog(opts);
   if (r.canceled || !r.filePath) return null;
+  // 服务那边排队没写完的先落盘（服务不在就算了）
+  await serviceClient().request('x.diag.flush', {}).catch(() => {});
   const text = await l.exportText({
     version: app.getVersion(),
     packaged: app.isPackaged,

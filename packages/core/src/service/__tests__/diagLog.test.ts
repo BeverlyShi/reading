@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DiagLog, sanitize } from '../packages/desktop/src/diagLog';
+import { DiagLog, sanitize, sqlShape } from '../node/diagLog.js';
 
 let dir: string;
 beforeEach(async () => {
@@ -70,5 +70,14 @@ describe('sanitize', () => {
     expect(out).not.toHaveProperty('skip');
     expect(out).not.toHaveProperty('fn');
     expect(out.n).toBe(3);
+  });
+});
+
+describe('sqlShape', () => {
+  it('只留动词与表名', () => {
+    expect(sqlShape("SELECT * FROM books WHERE title = 'secret'")).toBe('SELECT books');
+    expect(sqlShape('INSERT INTO settings (key, value) VALUES (?, ?)')).toBe('INSERT settings');
+    expect(sqlShape('  update  "pages" set x = 1')).toBe('UPDATE pages');
+    expect(sqlShape('PRAGMA foreign_keys = ON')).toBe('PRAGMA');
   });
 });

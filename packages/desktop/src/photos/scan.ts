@@ -13,7 +13,7 @@ import path from 'node:path';
 import { buildFilesPlan, buildScanPlan, type ScanEntry, type ScanExisting, type ScanPlan, type ScanPlatform } from '@reading/core/photos/scanPlan';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
-import { enqueue, executor } from '../db';
+import { dbSelect } from '../db';
 
 export interface ScanResult {
   plan: ScanPlan;
@@ -76,18 +76,15 @@ function todayName(): string {
 }
 
 async function loadExisting(): Promise<ScanExisting> {
-  return enqueue(async () => {
-    const ex = executor();
-    const photos = await ex.select<Array<{ source_path: string; file_name: string; size_bytes: number }>>(
-      'SELECT source_path, file_name, size_bytes FROM photos',
-    );
-    const books = await ex.select<Array<{ file_path: string }>>('SELECT file_path FROM books');
-    return {
-      sourcePaths: new Set(photos.map(p => p.source_path)),
-      nameSizeKeys: new Set(photos.map(p => `${p.file_name}\u0000${p.size_bytes}`)),
-      bookPaths: new Set(books.map(b => b.file_path)),
-    };
-  });
+  const [photos, books] = await Promise.all([
+    dbSelect<Array<{ source_path: string; file_name: string; size_bytes: number }>>('SELECT source_path, file_name, size_bytes FROM photos'),
+    dbSelect<Array<{ file_path: string }>>('SELECT file_path FROM books'),
+  ]);
+  return {
+    sourcePaths: new Set(photos.map(p => p.source_path)),
+    nameSizeKeys: new Set(photos.map(p => `${p.file_name}\u0000${p.size_bytes}`)),
+    bookPaths: new Set(books.map(b => b.file_path)),
+  };
 }
 
 /** album = 照片集的清点规则；files = 放进主题文件夹，任何格式都收，查重交给导入时按内容比 */
@@ -129,12 +126,9 @@ export async function scanImportPaths(paths: string[], mode: ScanMode = 'album')
 
   let existingAlbumId: string | null = null;
   if (roots.length > 0) {
-    const rows = await enqueue(() =>
-      executor().select<Array<{ id: string }>>(
-        "SELECT id FROM books WHERE format = 'photos' AND file_path = ? LIMIT 1",
-        [roots[0]],
-      ),
-    );
+    const rows = await dbSelect<Array<{ id: string }>>("SELECT id FROM books WHERE format = 'photos' AND file_path = ? LIMIT 1", [
+      roots[0],
+    ]);
     existingAlbumId = rows[0]?.id ?? null;
   }
 
