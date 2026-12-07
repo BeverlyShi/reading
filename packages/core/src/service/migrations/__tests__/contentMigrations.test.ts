@@ -2,12 +2,14 @@
  * 内容迁移器：老库样本（新布局 + 老布局各一份）在服务里迁移。
  * 起服务时不连任何客户端（= 无头），迁移照样跑；版本号到顶后再起服务不扫盘；撞写不覆盖；意图日志能回滚。
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import type { ChangeMessage } from '../../../api/index.js';
+import { gitEnv } from '../../../wiki/index.js';
 import { startKnowledgeService, type KnowledgeService } from '../../node/runtime.js';
 import { IntentLog } from '../../node/intentLog.js';
 import { hashContent, registerRewritePage, rewritePage } from '../pageRewrite.js';
@@ -180,6 +182,27 @@ describe('新布局老库', () => {
     expect(result.changed.length).toBeGreaterThan(0);
     expect(seen.filter((m) => m.type === 'resync').map((m) => (m.type === 'resync' ? m.scope : null))).toEqual(['wiki']);
     await expect(fs.stat(path.join(root, '.git'))).resolves.toBeTruthy();
+  });
+
+  it('迁移前打 git 回滚点：标签 pre-content-migration-v1 指着迁移前的内容', async () => {
+    const svc = await start({ contentMigrations: false });
+    const result = await svc.migrator.runFor(root);
+    expect(result.snapshotTag).toBe('pre-content-migration-v1');
+    const show = (ref: string) => execFileSync('git', ['show', ref], { cwd: root, env: gitEnv(), encoding: 'utf8' });
+    expect(show('pre-content-migration-v1:机器学习/梯度下降.md')).toBe(V2_FILES['机器学习/梯度下降.md']);
+    expect(show('HEAD:机器学习/梯度下降.md')).not.toBe(V2_FILES['机器学习/梯度下降.md']);
+  });
+
+  it('回滚点打不上：整轮不跑，文件与版本号都不动', async () => {
+    // .git 是个坏文件：git add 失败
+    await fs.writeFile(path.join(root, '.git'), 'gitdir: /不存在的地方\n');
+    const svc = await start({ contentMigrations: false });
+    const result = await svc.migrator.runFor(root);
+    expect(result.snapshotTag).toBeNull();
+    expect(result.failures[0]?.error).toMatch(/回滚点/);
+    expect(result.changed).toEqual([]);
+    expect(await readContentVersion(svc.repo.db, root)).toBe(0);
+    expect(await read('机器学习/梯度下降.md')).toBe(V2_FILES['机器学习/梯度下降.md']);
   });
 });
 

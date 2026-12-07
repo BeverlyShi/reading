@@ -214,9 +214,10 @@ export class DataDoctor {
     const found = results.reduce((n, r) => n + r.found, 0);
     const fixed = results.reduce((n, r) => n + r.fixed, 0);
     const report: DoctorReport = { at: now(), reason, ms: Math.round(performance.now() - t0), found, fixed, issues: found - fixed, checks: results };
-    this.last = report;
     this.record(report);
+    // 先落盘再挂到内存：lastReport() 看得到这份时，doctor-last.json 也一定已经写好
     await this.persist(report).catch(() => {});
+    this.last = report;
     return report;
   }
 

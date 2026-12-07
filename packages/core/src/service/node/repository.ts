@@ -7,12 +7,12 @@
  *
  * SQL 口径与 Tauri plugin-sql 对齐：界面 SQL 里的 `$1` 占位符进来先改写成 SQLite 的 `?1`。
  */
-import fs from 'node:fs/promises';
-import path from 'node:path';
-
 import { openNodeSqlite } from '../../db/node.js';
 import type { SqlExecutor } from '../../db/types.js';
 import { backupsDir, dbPath } from '../../paths.js';
+import { vacuumBackup } from './backups.js';
+
+export { backupStamp } from './backups.js';
 
 /** `$1` → `?1`，跳过引号里的内容（字符串字面量、带引号的标识符） */
 export function rewritePlaceholders(sql: string): string {
@@ -38,12 +38,6 @@ export function rewritePlaceholders(sql: string): string {
     out += c;
   }
   return out;
-}
-
-/** 备份文件名里的时间：本地时间 `YYYYMMDD-HHmmss`，按名字排就是按时间排 */
-export function backupStamp(d: Date = new Date()): string {
-  const p = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
 export interface BatchStatement {
@@ -126,18 +120,8 @@ export function openRepository(opts: RepositoryOptions = {}): Repository {
     },
     exclusive: (fn) => enqueue(() => fn(ex)),
     executeBatch: (statements) => enqueue(() => executeBatch(statements)),
-    backup: () =>
-      enqueue(async () => {
-        // VACUUM INTO：连同还在 WAL 里没落进主文件的写一起，得到一份自洽的库（直接拷文件会漏 WAL）
-        const dir = opts.backupDir ?? backupsDir(opts.dataDir);
-        await fs.mkdir(dir, { recursive: true });
-        let file = path.join(dir, `reading-sby-${backupStamp()}.db`);
-        for (let n = 2; await fs.stat(file).then(() => true, () => false); n++) {
-          file = path.join(dir, `reading-sby-${backupStamp()}-${n}.db`);
-        }
-        await ex.execute(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
-        return file;
-      }),
+    // 手动备份（VACUUM INTO，见 backups.ts）；自动备份（迁移前、每日）走各自目录与保留规则
+    backup: () => enqueue(() => vacuumBackup(ex, opts.backupDir ?? backupsDir(opts.dataDir), 'reading-sby-')),
     close() {
       if (closed) return;
       closed = true;
