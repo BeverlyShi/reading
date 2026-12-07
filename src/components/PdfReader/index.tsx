@@ -26,6 +26,7 @@ import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
 import { openPdf, PdfCancelled, PRIORITY_NEARBY, PRIORITY_VISIBLE, type PdfDocHandle, type PdfRequest, type PdfTextRun } from '@/services/pdf/pdfiumClient';
 import { getProgress } from '@/stores/entityCache';
+import { useLatest } from '@/hooks/useLatest';
 
 /** 尺寸停下来多久才按新倍数重画位图 */
 const RERENDER_SETTLE_MS = 150;
@@ -185,8 +186,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
 
     const numPages = doc?.pages.length ?? 0;
     const currentPage = layout ? currentPageAt(layout, scrollTop, viewport) + 1 : 1;
-    const currentPageRef = useRef(currentPage);
-    currentPageRef.current = currentPage;
+    const currentPageRef = useLatest(currentPage);
 
     useEffect(() => {
       if (!numPages) return;

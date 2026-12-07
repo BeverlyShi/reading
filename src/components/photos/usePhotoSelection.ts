@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 
 export const videoKey = (bookId: string) => `video:${bookId}`;
 export const isVideoKey = (key: string) => key.startsWith('video:');
@@ -23,8 +24,7 @@ const EMPTY: ReadonlySet<string> = new Set();
 export function usePhotoSelection(order: string[], allKeys: ReadonlySet<string>) {
   const [selected, setSelected] = useState<ReadonlySet<string>>(EMPTY);
   const anchor = useRef<string | null>(null);
-  const orderRef = useRef(order);
-  orderRef.current = order;
+  const orderRef = useLatest(order);
 
   // 照片被删 / 视频被移除：选择里只留还在的
   useEffect(() => {

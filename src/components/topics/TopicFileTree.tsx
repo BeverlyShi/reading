@@ -585,19 +585,6 @@ export function TopicFileTree({
     }
   }, [importItems, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // 导入完的文件记进落点文件夹的最后（和占位行排的位置一样），不按名字排到别处
-  const placedImports = useRef(new Set<string>());
-  useEffect(() => {
-    if (!onOrderChange) return;
-    for (const item of importItems) {
-      if (item.status !== 'done' || !item.rel || placedImports.current.has(item.id)) continue;
-      if (item.dir !== topicDir && !item.dir.startsWith(`${topicDir}/`)) continue;
-      placedImports.current.add(item.id);
-      if (treeParentOf(item.rel) !== item.dir) continue;
-      placeNew(item.dir, treeBaseName(item.rel));
-    }
-  }, [importItems, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
-
   // 拖进来的文件本主题已有：那一行所在的文件夹打开，滚到那一行
   useEffect(() => {
     if (!flashBookId) return;
@@ -690,6 +677,20 @@ export function TopicFileTree({
   const placeNew = (dir: string, name: string, before: string | null = null) => {
     onOrderChange?.(dir, reorderTreeLevel(levelNodes(dir).filter(node => treeBaseName(node.rel) !== name), [{ rel: `${dir}/${name}`, name }], before));
   };
+
+  // （放在 placeNew 之后：React Compiler 不认「先用后声明」的写法）
+  // 导入完的文件记进落点文件夹的最后（和占位行排的位置一样），不按名字排到别处
+  const placedImports = useRef(new Set<string>());
+  useEffect(() => {
+    if (!onOrderChange) return;
+    for (const item of importItems) {
+      if (item.status !== 'done' || !item.rel || placedImports.current.has(item.id)) continue;
+      if (item.dir !== topicDir && !item.dir.startsWith(`${topicDir}/`)) continue;
+      placedImports.current.add(item.id);
+      if (treeParentOf(item.rel) !== item.dir) continue;
+      placeNew(item.dir, treeBaseName(item.rel));
+    }
+  }, [importItems, topicDir]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** 默认名：「新建文件夹」被占了就往后数「新建文件夹 2」，回车就能直接建 */
   const freeFolderName = (dir: string) => {

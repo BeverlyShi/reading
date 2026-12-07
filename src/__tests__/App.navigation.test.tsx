@@ -297,7 +297,7 @@ describe('左侧主导航', () => {
     state.dirty = true;
     fireEvent.click(feeds());
     await waitFor(() => expect(state.confirm).toHaveBeenCalledOnce());
-    expect(screen.getByText(page === 'wiki' ? /学习主题详情/ : '输出编辑器')).toBeInTheDocument();
+    expect(await screen.findByText(page === 'wiki' ? /学习主题详情/ : '输出编辑器')).toBeInTheDocument();
     expect(topicsHome()).toHaveAttribute('aria-current', 'page');
     state.confirm.mockResolvedValue(true);
     fireEvent.click(feeds());
@@ -416,7 +416,7 @@ describe('左侧主导航', () => {
     fireEvent.click(within(readerTopBar()).getByRole('button', { name: '返回' }));
     expect(await screen.findByText(/学习主题详情/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '设置' }));
-    expect(screen.getByText('API 密钥')).toBeInTheDocument();
+    expect(await screen.findByText('API 密钥')).toBeInTheDocument();
   });
 
   it('进阅读壳、进专注态侧栏都不自动折起；只有用户手动折，折了之后换页也保持', async () => {
