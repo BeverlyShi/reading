@@ -11,7 +11,7 @@ import type { Origin } from '@reading/core/api';
 import path from 'node:path';
 import { getAppDataDir } from '@reading/core/paths';
 import { setHandedKeys } from '@reading/core/keychain';
-import { DiagLog, startKnowledgeService } from '@reading/core/service/node';
+import { DiagLog, MigrationBackupError, startBlockedService, startKnowledgeService } from '@reading/core/service/node';
 import { fromPortMain } from './portMain';
 
 const ORIGINS: readonly Origin[] = ['ui', 'agent', 'mcp', 'relay', 'watcher', 'service'];
@@ -28,19 +28,23 @@ function errFields(e: unknown): { message: string; stack?: string } {
 setHandedKeys({});
 
 const parentPort = process.parentPort;
-const service = startKnowledgeService({
-  appVersion: process.env.WENJI_APP_VERSION ?? '0.0.0',
-  diag,
-});
+const appVersion = process.env.WENJI_APP_VERSION ?? '0.0.0';
+const started = startKnowledgeService({ appVersion, diag });
 
-service.then(
+/**
+ * 接客户端的那个服务。迁移前备份失败（任务 A2）时换成停住的服务：不退出（退出会被主进程反复拉起、界面只看到
+ * 一直在启动），界面的请求回备份失败的原因，也就不会绕过备份自己去迁库
+ */
+const service: Promise<Pick<Awaited<typeof started>, 'server' | 'close'>> = started.then(
   s => {
     console.log(`[service] 知识库服务就绪（${s.bus.instance}）`);
     parentPort.postMessage({ type: 'ready' });
+    return s;
   },
   e => {
     console.error('[service] 知识库服务起不来', e);
     diag.writeSync({ src: 'service', kind: 'error', phase: 'start', ...errFields(e) });
+    if (e instanceof MigrationBackupError) return startBlockedService({ appVersion, reason: e.message });
     // 起不来：退出，由主进程按退避重启
     process.exit(1);
   },

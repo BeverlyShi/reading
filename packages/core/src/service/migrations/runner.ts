@@ -8,7 +8,9 @@
  *   · 迁移按版本顺序跑，全部页面迁成功才把版本推到这一版；有页失败或前提不满足就停在它之前，后面的迁移照跑
  *     （都幂等），下次启动从停下的那一版接着；
  *   · 改页面走意图日志（pageRewrite.ts），每个迁移有改动时提交一次 git；有改动就推 resync(wiki)，界面整体重拉；
- *   · 结局写诊断日志（content-migrated / content-migration-failed）。
+ *   · 结局写诊断日志（content-migrated / content-migration-failed）；
+ *   · 回滚点（任务 A2）：每轮第一个真要跑的迁移之前，把 wiki 根现状提交一次 git 并打标签
+ *     `pre-content-migration-v<版本>`（见 wikiSnapshotTag）；打不上就整轮不跑、版本不动，下次启动再试。
  *
  * 内容总结迁移（sources/）与学习计划迁移（.data/plan.json）要挪文件、改反链、状态改键，等任务 14 把挪文件
  * 做进服务后作为后续版本接上；在那之前仍由界面的 hook 负责。
@@ -17,7 +19,7 @@ import fs from 'node:fs/promises';
 
 import type { ChangeBus } from '../../api/client.js';
 import type { SqlExecutor } from '../../db/types.js';
-import { wikiCommit, wikiListTree, wikiReadFile, wikiWriteFile } from '../../wiki/index.js';
+import { wikiCommit, wikiListTree, wikiReadFile, wikiSnapshotTag, wikiWriteFile } from '../../wiki/index.js';
 import type { DiagRecord } from '../node/diagLog.js';
 import type { IntentLog } from '../node/intentLog.js';
 import { rewritePage } from './pageRewrite.js';
@@ -55,6 +57,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface MigrationRunResult {
   root: string;
+  /** 这一轮开始前打的 git 回滚点标签（没有迁移真跑就是 null） */
+  snapshotTag: string | null;
   from: number;
   to: number;
   /** 改动过的文件 */
@@ -119,7 +123,7 @@ export class ContentMigrator {
   async runFor(root: string): Promise<MigrationRunResult> {
     const { db } = this.opts;
     const from = await readContentVersion(db, root);
-    const result: MigrationRunResult = { root, from, to: from, changed: [], failures: [], deferred: [] };
+    const result: MigrationRunResult = { root, snapshotTag: null, from, to: from, changed: [], failures: [], deferred: [] };
     const pending = this.migrations.filter((m) => m.version > from);
     if (pending.length === 0) return result;
     // 根目录不在（外接盘没插、被删了）：什么都不动，下次再看
@@ -137,6 +141,15 @@ export class ContentMigrator {
         result.deferred.push(migration.id);
         advancing = false;
         continue;
+      }
+      if (!result.snapshotTag) {
+        try {
+          result.snapshotTag = await this.snapshot(root, migration.version);
+        } catch (e) {
+          // 没有回滚点不改写用户文件：整轮停下，版本不动
+          result.failures.push({ migration: migration.id, rel: null, error: `迁移前打回滚点失败：${errText(e)}` });
+          break;
+        }
       }
       try {
         await migration.run(ctx);
@@ -162,11 +175,18 @@ export class ContentMigrator {
       failed: result.failures.length,
       deferred: result.deferred,
       ms: Math.round(performance.now() - t0),
+      ...(result.snapshotTag ? { snapshotTag: result.snapshotTag } : {}),
     });
     for (const f of result.failures.slice(0, 20)) {
       this.opts.note?.({ kind: 'content-migration-failed', migration: f.migration, rel: f.rel, error: f.error });
     }
     return result;
+  }
+
+  /** 迁移前回滚点：提交现状、打 `pre-content-migration-v<版本>` 标签（版本 = 这一轮第一个要跑的迁移） */
+  private snapshot(root: string, version: number): Promise<string> {
+    // i18n-exception: git 提交信息与标签名是数据
+    return wikiSnapshotTag(root, `pre-content-migration-v${version}`, `wiki: 内容迁移 v${version} 之前的回滚点`);
   }
 
   private contextFor(
