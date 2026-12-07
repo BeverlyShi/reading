@@ -7,6 +7,7 @@
  * 一条连接的生命周期：
  *   1. 客户端发 Hello（带编译时的 API_VERSION 与客户端角色）；服务回 HelloAck 或 version_mismatch 错误后断开。
  *   2. 客户端发 Request，服务回同 id 的 Reply；客户端可发 Cancel 取消进行中的请求（服务尽力而为，回 cancelled）。
+ *      流式操作（OpSpec.chunk，1.1.0 起）在 Reply 之前先推若干同 id 的 Chunk。
  *   3. 服务随时推 Changes（变更批次，见 changes.ts）。
  *   4. 服务可以反向发 Request 给「界面」角色的客户端，只限 ops/ui.ts 里的操作（界面才有的能力）。
  *
@@ -118,3 +119,7 @@ export type Reply = Static<typeof Reply>;
 
 export const Cancel = Type.Object({ type: Type.Literal('cancel'), id: Type.Integer() });
 export type Cancel = Static<typeof Cancel>;
+
+/** 流式操作的一片（1.1.0 起）：同一请求 id，在最终 Reply 之前推；data 的形状见该操作的 OpSpec.chunk */
+export const Chunk = Type.Object({ type: Type.Literal('chunk'), id: Type.Integer(), data: Type.Unknown() });
+export type Chunk = Static<typeof Chunk>;
