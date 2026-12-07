@@ -38,6 +38,39 @@ const FIRST_LINE_GATES: Record<string, RegExp> = {
 /** 段落在空行或只含空格的行处结束（marked 段落规则里的 `| +\n`）；start 只需看到这里 */
 const PARAGRAPH_END = /\n *\n/;
 
+/**
+ * 列表窗口：有序列表和任务列表的原分词器认领后还会把剩下的整篇 split('\n')，
+ * 一篇有 n 个列表就切 n 遍整篇。它们都在「顶格、非空、又不像列表项」的一行处停下
+ * （有序列表还要求这行前面是空行，否则会被当成上一项的懒续行），所以把原文截到这一行为止
+ * （含这一行，好让原分词器照旧在这里停）不改变结果。找不到这样的行就给整篇。
+ */
+const LOOSE_ITEM = /^(?:[-+*]\s|[0-9A-Za-z]+[.)]\s)/;
+const BLANK = /^\s*$/;
+
+function listWindow(src: string, needsBlankBefore: boolean): string {
+  let pos = 0;
+  let seenItem = false;
+  let prevBlank = false;
+  while (pos < src.length) {
+    const nl = src.indexOf('\n', pos);
+    const end = nl === -1 ? src.length : nl;
+    const line = src.slice(pos, end);
+    const blank = BLANK.test(line);
+    if (!seenItem) {
+      if (!blank) seenItem = true;
+    } else if (!blank && !/^\s/.test(line) && !LOOSE_ITEM.test(line) && (!needsBlankBefore || prevBlank)) {
+      return src.slice(0, end);
+    }
+    prevBlank = blank;
+    if (nl === -1) break;
+    pos = nl + 1;
+  }
+  return src;
+}
+
+/** 认领后要整篇切行的分词器：名字 → 是否要求停止行前面有空行 */
+const LIST_WINDOWS: Record<string, boolean> = { orderedList: true, taskList: false };
+
 function paragraphWindow(src: string): string {
   const m = PARAGRAPH_END.exec(src);
   return m ? src.slice(0, m.index + 1) : src;
@@ -47,6 +80,9 @@ export function boundTokenizer<T extends TokenizerSpec>(spec: T): T {
   if (spec.level !== 'block') return spec;
   const { start, tokenize } = spec;
   const gate = FIRST_LINE_GATES[spec.name];
+  const windowed = spec.name in LIST_WINDOWS
+    ? (src: string, tokens: unknown[], helper: unknown) => tokenize(listWindow(src, LIST_WINDOWS[spec.name]), tokens, helper)
+    : tokenize;
   return {
     ...spec,
     // 没有 start 时 @tiptap/markdown 会拿 tokenize 去整篇试，那种情况保持原样
@@ -54,7 +90,7 @@ export function boundTokenizer<T extends TokenizerSpec>(spec: T): T {
       ? (src: string) => start(paragraphWindow(src))
       : typeof start === 'string' ? (src: string) => paragraphWindow(src).indexOf(start) : start,
     tokenize: gate
-      ? (src: string, tokens: unknown[], helper: unknown) => (gate.test(src) ? tokenize(src, tokens, helper) : undefined)
-      : tokenize,
+      ? (src: string, tokens: unknown[], helper: unknown) => (gate.test(src) ? windowed(src, tokens, helper) : undefined)
+      : windowed,
   };
 }
