@@ -55,6 +55,7 @@
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/libraryHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
 | `transcribe.start / state` | 正式实现（任务 15，见第 10 节） |
 | `models.*` | 正式实现（`core/service/models.ts`，任务 11b）：模型网关在服务里跑，Key 由主进程交来（父进程消息 `{ type: 'keys' }`）。界面与助手都经它；助手经主进程给的另一条端口（origin = agent）连服务 |
+| `books.list / get / findBySourceUrl / cover / toc / patch`、`progress.get / list / save` | 正式实现（`core/service/library.ts`，任务 16b），写入发 `book` / `progress` 批次。`progress.save` 按资料合并排队中的写入、值没变不写；`BookMeta.version` 是服务实例内计数（表里没有版本列）；`firstOpenedAt` 只记第一次。`books.delete / moveToTopic` 要连 wiki 文件一起动，归任务 14；正文、逐页、转写等读取归任务 15。删书时全文检索行与订阅条目的「已收录」指向在 `delete_book_with_degrade` 的同一事务里清 |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |

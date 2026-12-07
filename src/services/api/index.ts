@@ -18,17 +18,18 @@ import {
   type PartialHandlers,
 } from '@reading/core/api';
 import type { SqlExecutor } from '@reading/core/db';
-import { createBridgeApiClient, createModelService, createSettingsHandlers } from '@reading/core/service';
+import { createBridgeApiClient, createLibraryHandlers, createModelService, createSettingsHandlers } from '@reading/core/service';
 import { getDb } from '@/services/db';
 import i18n from '@/i18n';
 import { getKeychainKey } from '../apiKeyStore';
 import { appFetch } from '../httpClient';
 import { createFeedHandlers } from './feedHandlers';
 import { installLegacyBridges } from './legacyBridges';
-import { applyChangeMessage, type LocalChangeMessage } from '@/stores/entityCache';
+import { applyChangeMessage } from '@/stores/entityCache';
+import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system', 'models'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress'] as const;
 
 /**
  * 任务 15 搬进服务的导入侧操作：检索、段落块、转写整个领域，加 books 的原文 / 转写 / 章节 / 逐页 / 索引进度
@@ -62,6 +63,7 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
           lang: async () => (i18n.language?.startsWith('en') ? 'en' : 'zh'),
         }).handlers
       : {}),
+    ...(withServiceDomains ? createLibraryHandlers(uiDb, bus) : {}),
     // 订阅与速递（任务 13）
     ...createFeedHandlers(bus),
   };
@@ -94,7 +96,8 @@ export function getApi(): ApiClient {
     client = build();
     installLegacyBridges(client);
     // 变更推送进界面的实体缓存（窄订阅 hook 的数据源，见 src/stores/entityCache）
-    client.onChange(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
+    // 服务推来的资料是契约 BookMeta，先合进缓存里那本的界面形状（封面、目录沿用），见 libraryChanges
+    client.onChange(msg => applyChangeMessage(adaptLibraryChanges(msg)));
   }
   return client;
 }
