@@ -25,19 +25,11 @@ import { clearBookLocations, rekeyBookLocations } from '@/services/bookLocationS
 import { forgetTreeOrder, rekeyTreeOrder } from '@/services/topics/topicTreeOrder';
 import { isTauri } from '@/services/env';
 import { rewriteRecentRels } from '@/services/recent/recentStore';
-import { normalizeLinkRel } from '@/services/wiki/links';
-import { parseNativeTopic, serializeNativeTopic } from '@/services/wiki/nativeTopic';
 import { remapKnowledgeMapIds } from '@/services/wiki/knowledgeMapStorage';
 import { moveRelStates, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
 import { applyRelMoves, excerptRelForSource } from '@/services/wiki/wikiLayout';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { commitWiki, moveEntry, readFile, writeFile } from '@/services/wiki/wikiService';
-import {
-  rewriteMarkdownExcerpts,
-  rewriteMarkdownLinks,
-  rewriteNativeExcerpts,
-  rewriteNativeLinks,
-} from '@/services/topics/renameTopic';
 import { useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -137,27 +129,8 @@ export async function relocateRemoved(root: string, rels: readonly string[]): Pr
   await step('refresh', () => refreshAfterChange());
 }
 
-/** 正文里一条引用的目标是不是写死了这个 rel（带目录才算；只写名字的按标题解析，挪动不影响它） */
-function pathMatcher(oldRel: string): (target: string) => boolean {
-  return target => {
-    const rel = normalizeLinkRel(target);
-    return rel !== null && (rel === oldRel || `${rel}.md` === oldRel);
-  };
-}
-
-/**
- * 一页全文里写死 oldRel 的引用换成 newRel：`[[目录/名字]]`、`[文字](目录/名字.md)`、引用块 `src=`。
- * 原生主题走节点，其余按 markdown；只写名字的链接、代码里的字面量都不动。复用 renameTopic 的改写函数。
- */
-export function rewritePathRefsInText(text: string, oldRel: string, newRel: string): string {
-  const matches = pathMatcher(oldRel);
-  const native = parseNativeTopic(text);
-  if (native) {
-    const doc = rewriteNativeExcerpts(rewriteNativeLinks(native.doc, matches, newRel, oldRel), matches, newRel);
-    return doc === native.doc ? text : serializeNativeTopic({ ...native, doc });
-  }
-  return rewriteMarkdownExcerpts(rewriteMarkdownLinks(text, matches, newRel, oldRel), matches, newRel);
-}
+export { rewritePathRefsInText } from '@reading/core/wikiWrite/linkRewrite';
+import { rewritePathRefsInText } from '@reading/core/wikiWrite/linkRewrite';
 
 /**
  * 挪动之后改正文里写死路径的引用。谁引了被挪的页，按挪动前的索引反链找；引用方自己也被挪了的，读写落在新位置。

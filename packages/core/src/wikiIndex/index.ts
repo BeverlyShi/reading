@@ -6,6 +6,7 @@ export * from './build.js';
 export * from './frontmatter.js';
 export * from './layout.js';
 export * from './links.js';
+export * from './names.js';
 export * from './nativeDoc.js';
 export * from './refs.js';
 export * from './topicIntro.js';
