@@ -17,7 +17,9 @@ import { AlarmClock, ChevronLeft, ChevronRight } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
 import { currentUiLanguage } from '@/i18n';
 import { publishDigestDate } from '@/services/appContextService';
-import { DIGEST_WRITTEN_EVENT, dateStart, listDigestDates, localDate, monthDayLabel } from '@/services/digest/digestFile';
+import { dateStart, listDigestDates, localDate, monthDayLabel } from '@/services/digest/digestFile';
+import { getApi } from '@/services/api';
+import { onEntityChanges } from '@/services/api/onChanges';
 import { outputTopicRels } from '@/services/topics/topicStats';
 import { buildNameIndex } from '@/services/wiki/pageView';
 import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
@@ -59,10 +61,10 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
   }, [root]);
   useEffect(() => {
     loadDates();
-    window.addEventListener(DIGEST_WRITTEN_EVENT, loadDates);
+    const offChanges = onEntityChanges(getApi(), ['digest'], loadDates);
     window.addEventListener('focus', loadDates);
     return () => {
-      window.removeEventListener(DIGEST_WRITTEN_EVENT, loadDates);
+      offChanges();
       window.removeEventListener('focus', loadDates);
     };
   }, [loadDates]);

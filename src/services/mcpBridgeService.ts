@@ -74,7 +74,6 @@ import { feedMcpToolDeps } from './mcpBridge/feedDeps';
 import { importMcpToolDeps } from './mcpBridge/importDeps';
 import { topicMcpToolDeps } from './mcpBridge/topicDeps';
 
-export { writeDigestFile } from './mcpBridge/feedDeps';
 export { McpToolError };
 export type { McpToolReply } from '@reading/core/tools';
 

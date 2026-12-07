@@ -9,8 +9,8 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { ToolCallAssembler } from '../toolCallAssembly';
-import type { ToolCallDelta } from '../types';
+import { ToolCallAssembler } from '../toolCallAssembly.js';
+import type { ToolCallDelta } from '../types.js';
 
 describe('ToolCallAssembler', () => {
   it('无分片时 finalize 返回空数组、hasAny 为 false', () => {

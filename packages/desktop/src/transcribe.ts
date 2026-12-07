@@ -32,7 +32,7 @@ import {
 } from '@reading/core/transcribe';
 import { isUiEn, tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
-import { enqueue, executor } from './db';
+import { dbExecute, executeBatch } from './db';
 import { emit } from './ipc';
 import { allowMediaFile } from './protocol';
 
@@ -156,23 +156,13 @@ function probeDurationMs(file: string): Promise<number | null> {
 }
 
 export async function writeSegments(bookId: string, segments: Segment[]): Promise<void> {
-  await enqueue(async () => {
-    const ex = executor();
-    await ex.execute('BEGIN IMMEDIATE');
-    try {
-      await ex.execute('DELETE FROM transcript_segments WHERE book_id = ?', [bookId]);
-      for (const s of segments) {
-        await ex.execute(
-          'INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text, speaker_id) VALUES (?, ?, ?, ?, ?, ?)',
-          [bookId, s.idx, s.beginMs, s.endMs, s.text, s.speakerId ?? null],
-        );
-      }
-      await ex.execute('COMMIT');
-    } catch (e) {
-      await ex.execute('ROLLBACK').catch(() => {});
-      throw e;
-    }
-  });
+  await executeBatch([
+    { sql: 'DELETE FROM transcript_segments WHERE book_id = ?', params: [bookId] },
+    ...segments.map(s => ({
+      sql: 'INSERT INTO transcript_segments (book_id, idx, start_ms, end_ms, text, speaker_id) VALUES (?, ?, ?, ?, ?, ?)',
+      params: [bookId, s.idx, s.beginMs, s.endMs, s.text, s.speakerId ?? null],
+    })),
+  ]);
 }
 
 async function loadCache(file: string): Promise<{ segments: Segment[]; usage?: unknown } | null> {
@@ -480,7 +470,7 @@ function downloadMedia(bookId: string, audioUrl: string): Promise<{ mediaPath: s
       await fs.rename(tmp, out);
     }
     if (bookId) {
-      await enqueue(() => executor().execute('UPDATE books SET media_path = ? WHERE id = ?', [out, bookId]));
+      await dbExecute('UPDATE books SET media_path = ? WHERE id = ?', [out, bookId]);
     }
     return { mediaPath: out, finalUrl };
   })();
@@ -524,24 +514,12 @@ registerCommand('transcribe_remote', async a => {
 registerCommand('write_transcript_cleanup', async a => {
   const updates: Array<{ idx: number; cleanText: string; paragraph: number }> = a.updates ?? [];
   if (updates.length === 0) return;
-  await enqueue(async () => {
-    const ex = executor();
-    await ex.execute('BEGIN IMMEDIATE');
-    try {
-      for (const u of updates) {
-        await ex.execute('UPDATE transcript_segments SET clean_text = ?, paragraph = ? WHERE book_id = ? AND idx = ?', [
-          u.cleanText,
-          u.paragraph,
-          a.bookId,
-          u.idx,
-        ]);
-      }
-      await ex.execute('COMMIT');
-    } catch (e) {
-      await ex.execute('ROLLBACK').catch(() => {});
-      throw e;
-    }
-  });
+  await executeBatch(
+    updates.map(u => ({
+      sql: 'UPDATE transcript_segments SET clean_text = ?, paragraph = ? WHERE book_id = ? AND idx = ?',
+      params: [u.cleanText, u.paragraph, a.bookId, u.idx],
+    })),
+  );
 });
 
 /** 转写阅读器播放前调：只放行这一个文件给 asset 协议；顺带回文件修改时间（页头「录制于」用） */

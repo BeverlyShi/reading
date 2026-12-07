@@ -1,30 +1,75 @@
 /**
- * 界面侧的 ApiClient 单例（过渡期，见 docs/architecture/backend-api.md §9）。
+ * 界面侧的 ApiClient 单例（见 docs/architecture/backend-api.md §9、knowledge-service.md）。
  *
  * 界面里的服务代码一律经 getApi().call('领域.动作', …) 读写后端数据，不再自己发 SQL。
- * 现在背后是 createInProcessApi：各领域的进程内 handler 在这里汇总（任务 16 的各批往 HANDLERS 里加自己的领域），
- * 参数校验、调用方权限、错误收口与将来走 MessagePort 的客户端一致。
- * 任务 6 的服务进程就绪后，只把这里换成 MessagePort 版 ApiClient，调用方不动。
+ *
+ * 背后分两路，调用方看不出区别：
+ * - 已经搬进知识库服务进程的领域（SERVICE_DOMAINS）：在 Electron 里经预加载脚本的端口直连服务
+ *   （createBridgeApiClient(window.wenji.api)），变更批次由服务推来。
+ * - 还没搬的领域：进程内适配器（createInProcessApi），各批任务把自己的进程内 handler 加进 inProcessHandlers；
+ *   搬进服务后从这里删掉、把领域名加进 SERVICE_DOMAINS。
+ * 不在 Electron 里（测试、浏览器预览）时一律进程内：settings 用 core 的同一份实现跑在界面的数据库连接上。
  */
-import { ChangeBus, createInProcessApi, type ApiClient } from '@reading/core/api';
-import { createSettingsHandlers } from './settingsHandlers';
+import {
+  ChangeBus,
+  createInProcessApi,
+  type ApiClient,
+  type ChangeMessage,
+  type PartialHandlers,
+} from '@reading/core/api';
+import type { SqlExecutor } from '@reading/core/db';
+import { createBridgeApiClient, createSettingsHandlers } from '@reading/core/service';
+import { getDb } from '@/services/db';
+import { createFeedHandlers } from './feedHandlers';
+import { installLegacyBridges } from './legacyBridges';
 import { applyChangeMessage, type LocalChangeMessage } from '@/stores/entityCache';
 
-let bus: ChangeBus | null = null;
+/** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
+const SERVICE_DOMAINS = ['settings', 'system'] as const;
+
+/** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
+const uiDb: SqlExecutor = {
+  execute: async (sql, params) => (await getDb()).execute(sql, params),
+  select: async <T>(sql: string, params?: unknown[]) => (await getDb()).select<T>(sql, params),
+};
+
+/** 还没搬进服务的领域的进程内 handler（任务 16 各批往这里加） */
+function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): PartialHandlers {
+  return {
+    // 没有服务进程时，搬进服务的领域也在进程内跑同一份实现
+    ...(withServiceDomains ? createSettingsHandlers(uiDb, bus) : {}),
+    // 订阅与速递（任务 13）
+    ...createFeedHandlers(bus),
+  };
+}
+
 let client: ApiClient | null = null;
+
+function isServiceOpName(op: string): boolean {
+  return SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
+}
+
+function build(): ApiClient {
+  const bridge = typeof window !== 'undefined' ? window.wenji?.api : undefined;
+  const bus = new ChangeBus(`ui-inprocess-${Date.now().toString(36)}`);
+  const local = createInProcessApi(inProcessHandlers(bus, !bridge), bus, 'ui');
+  if (!bridge) return local;
+  const remote = createBridgeApiClient(bridge);
+  return {
+    call: (op, args, opts) => (isServiceOpName(op) ? remote.call(op, args, opts) : local.call(op, args, opts)),
+    onChange(handler: (msg: ChangeMessage) => void) {
+      const offs = [remote.onChange(handler), local.onChange(handler)];
+      return () => offs.forEach(off => off());
+    },
+  };
+}
 
 export function getApi(): ApiClient {
   if (!client) {
-    bus = new ChangeBus(`ui-inprocess-${Date.now().toString(36)}`);
-    // 变更推送进界面的实体缓存（窄订阅 hook 的数据源，见 src/stores/entityCache）。换 MessagePort 版时照样接这一行
-    bus.subscribe(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
-    client = createInProcessApi(
-      {
-        ...createSettingsHandlers(bus),
-      },
-      bus,
-      'ui',
-    );
+    client = build();
+    installLegacyBridges(client);
+    // 变更推送进界面的实体缓存（窄订阅 hook 的数据源，见 src/stores/entityCache）
+    client.onChange(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
   }
   return client;
 }
@@ -32,5 +77,4 @@ export function getApi(): ApiClient {
 /** 仅测试用：换成桩（null = 下次 getApi 重新建真的） */
 export function __setApiForTests(next: ApiClient | null): void {
   client = next;
-  bus = null;
 }

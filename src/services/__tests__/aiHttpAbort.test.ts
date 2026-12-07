@@ -79,7 +79,7 @@ describe('aiFetch abort signal', () => {
 
 describe('readSseStream abort signal (BEV-343 流式中止)', () => {
   it('流式读取中途 abort 通过 reader.cancel() 掐断', async () => {
-    const { readSseStream } = await import('../llm/sse');
+    const { readSseStream } = await import('@reading/core/gateway');
 
     // 模拟分块吐 chunk 的 ReadableStream
     let cancelCalled = false;
@@ -116,7 +116,7 @@ describe('readSseStream abort signal (BEV-343 流式中止)', () => {
   });
 
   it('完流后才 abort 不影响已返回结果', async () => {
-    const { readSseStream } = await import('../llm/sse');
+    const { readSseStream } = await import('@reading/core/gateway');
 
     const receivedData: string[] = [];
     const mockStream = new ReadableStream<Uint8Array>({

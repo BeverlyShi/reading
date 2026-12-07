@@ -12,7 +12,7 @@
 
 | 服务商 | 用途 | Key provider | 入口 |
 |---|---|---|---|
-| DeepSeek | 翻译、主题归类、切块上下文标注、转写清洗 | `deepseek` | **`llm/llmClient`（唯一入口）**，Key 内部走 `apiKeyStore` |
+| DeepSeek | 翻译、主题归类、切块上下文标注、转写清洗；助手对话；联网搜索 / 读网页 / 识字 | `deepseek` | **模型网关 `@reading/core/gateway`**（界面经 `llm/llmClient` 接线，Key 走 `apiKeyStore`；助手经 `packages/agent/src/models.ts`，Key 走 `gateway/node`） |
 | SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService`（不走 llm 层：embedding 接口形态不同） |
 | Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService`（Rust invoke，不走 llm 层） |
 
@@ -27,26 +27,39 @@
 （Tavily Extract 主 + 原生 `appFetch` 抓取降级）。两家供应商的 Key 仍由设置页写入 Keychain
 （提供名 `tavily` / `bocha`）。要么将来接新消费方，要么连同 Key 入口一起清掉，别当成现行链路读。
 
-## LLM 统一适配层（`src/services/llm/`，业务调 LLM 的唯一入口）
+## 模型网关（`packages/core/src/gateway/`，2026-12 架构任务 11：三套接入合一）
+
+此前界面的 `llmClient`、`core/deepseek`、助手里的 pi-ai 各管各的 Key、重试、超时、用量，换服务商要改三处。
+现在三方都经同一个与进程无关的网关（`@reading/core/gateway`，不碰 `node:*`，界面可直接引）：
 
 ```
-业务服务（9 个非测试调用点）
-  → llmClient.chatComplete / chatStream（唯一入口；Key、报错口径、流式降级都在这层；BEV-343：signal 透传）
-  → dsmlGuard.ts（DSML 泄漏总闸门：模型把工具标记写进正文时——非流式抢救转正为
-    toolCalls / 流式逐 token 暂扣截留（24 字符窗），乱码绝不透出业务层；线上多次复现的根治点）
-  → models.ts（任务名 → 服务商+模型 单一来源；原 deepseekModels.ts 已删除并入此处；BEV-362 新增 summary 任务 = flash，供 Agent V2 滚动摘要）
-  → providers/*（每服务商一个适配器，现仅 deepseek.ts：拼请求体 / 解析响应 / 解析流增量 / 解析 usage——流式请求带 stream_options.include_usage，末帧 usage 映射为 ChatResult.usage，P0/T2）
-  → aiFetch（aiHttp.ts，BEV-298 P1：429/5xx/网络错指数退避重试 + AbortController 超时；BEV-343：外部 signal 联动、abort 立即停止不重试；`retryOnTimeout: false` 可让超时不重试，供大 prompt 的批量后台链路使用，见下）
-  → sse.ts（通用 SSE 逐行解析；readChunkIdleGuarded 空闲超时兜底，治「不回 [DONE] 死等」）
+界面业务服务（翻译 / 归类 / 转写清洗 / 切块上下文标注）
+  → src/services/llm/llmClient.ts（界面接线：appFetch、apiKeyStore 读 Key、i18n 报错文字）
+  → gateway.ts  createGateway(deps).chatComplete / chatStream（DSML 兜底、用量计量）
+  → models.ts   TASK_MODELS（任务 → 服务商 + 模型）· AGENT_MODELS（助手下拉 → 服务商 + Pi 模型 id）
+  → providers/  登记表（服务商名、地址、钥匙串条目、环境变量、历史 settings 键）+ 每家一个适配器（现仅 deepseek）
+  → http.ts     fetchWithRetry（429/5xx/网络错指数退避 + 超时）· readSseStream（空闲超时）
+  → usage.ts    UsageMeter（按任务 / 模型累计 token、花费、失败，留最近 200 条，可 subscribe 转存）
+
+助手（packages/agent）
+  → models.ts：模型列表、标签、Pi 模型 id 都取自 AGENT_MODELS；Key 用 gateway/node 的 readProviderKey
+    （环境变量优先，其次钥匙串 / 主进程交来的 Key）；每轮用量记进 agentUsage（UsageMeter）
+  → Pi 的 ModelRuntime 仍负责对话的 HTTP（流式、思考、图片、工具调用由 Pi 处理），网关只定「哪家、哪个模型、哪把 Key」
+
+core/deepseek（搜索 / 读网页 / 识字）：地址取自网关的 DEEPSEEK_TOOLS_BASE_URL，Key 仍由调用方传
 ```
+
+- **换服务商 / 换模型只改网关**：`providers/` 加一个适配器并登记一行，`models.ts` 改映射；界面业务、助手代码都不动。
+- Node 侧（助手、命令行、评测、将来的服务进程）用 `@reading/core/gateway/node` 的 `createNodeGateway()` / `readProviderKey()`。
+- 用量计量器目前按进程各一份（界面一份、助手一份）；服务进程托管网关后并到服务里落盘。
 
 **AbortSignal 透传**：`chatComplete/chatStream` 的 opts 收 signal，`aiFetch` 与 `readSseStream`
-（`sse.ts`）都认它——内部超时抛「超时」错误（默认继续重试，`retryOnTimeout: false` 可让超时即
+（网关 `http.ts`）都认它——内部超时抛「超时」错误（默认继续重试，`retryOnTimeout: false` 可让超时即
 放弃），外部 abort 抛 `DOMException('Aborted','AbortError')` 且**不重试**，两者由 `isAbortError(e)`
-（`llm/types.ts`）区分。流式正文期靠 `readSseStream` 的 `reader.cancel()` 物理掐断——`aiFetch` 的
+（网关 `errors.ts`，`llm/types.ts` 转出）区分。流式正文期靠 `readSseStream` 的 `reader.cancel()` 物理掐断——`aiFetch` 的
 signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感知 signal，这层兜住。
 
-- **接新服务商 = 写 1 个 `providers/xxx.ts` 适配器 + 改 `models.ts` 映射，业务服务零改动**；按功能混搭服务商（如对话 A 家、提炼 B 家）也只改 models.ts。
+- 按功能混搭服务商（如对话 A 家、提炼 B 家）也只改网关的 `models.ts`。
 - 任务→模型现状见 `models.ts`（单一来源）：翻译 / 切块上下文标注 / 转写清洗走 v4-flash，主题归类走 v4-pro；对话与 agent 那一族档位（`chat` / `research` / `researcher` / `agentResearch` / `evidenceSufficiencyJudge` / `answerComposer` / `summary` / `evalJudge`）随 agent 退役删除。**2026-08-23 随老画布删除的档位**：`cardExtract` / `cardExtractLead` / `frameworkDims` / `materialMerge` / `articleDraft` / `dedup` / `clusterDedup` / `relation` / `placement` / `island` / `agentLab`（连同各自的 max_tokens 常量）。
 - DeepSeek 适配器兜住的坑：thinking 开启时不传 temperature；`errorLabel` 保持既有报错口径（`DeepSeek <status>: …`）；thinking 模式下 tool 回路必须把 `reasoning_content` 原样传回（parseResponse 已捕获、ChatResult.reasoningContent 透出，assistant 回灌消息带 `reasoning_content` 字段，否则 DeepSeek 400）。**对话（chat）恒传 `thinking:false`**——v4-flash 服务端默认开思考，漏传曾致线上 400（2026-07-05）。
 - 本轮重构收口的历史欠账：2 份手写 SSE 解析（aiChat / canvasExtract）删除；6 处 `appFetch` 裸调（relation / placement / dedup / clusterDedup / island / translation）自动获得超时+重试；`deepseek-chat`（2026-07-24 弃用）两处残留（转写清洗 / 翻译）已换 v4-flash。
@@ -63,7 +76,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 
 | 组 | 文件 | 一行职责 |
 |---|---|---|
-| LLM 适配层 | `llm/llmClient.ts`（唯一入口）、`llm/dsmlGuard.ts`（DSML 泄漏拦截/抢救/流式过滤）、`llm/models.ts`（任务→模型）、`llm/providers/deepseek.ts`、`llm/sse.ts`、`llm/types.ts` | 见上节 |
+| LLM 接线 | `llm/llmClient.ts`（网关在界面的接线，业务唯一入口）、`llm/types.ts`（转出网关类型）；实现在 `packages/core/src/gateway/` | 见上节 |
 | Prompt | `prompts/`（3 个文件，一服务一文件） | 见上节 |
 | 画布 AI | **整组已删除（2026-08-23）**：`cardExtractService`（提炼落卡）、`canvasExtractService`（回复→节点图）、`canvasRelationService`（跨簇关系）、`canvasPlacementService`（落位）、`canvasDedupService` + `canvasClusterDedupService`（去重）、`islandGroupingService`（分岛）。删除后画布再无任何 AI 链路，画布线本身也已于 2026-08-30 整体退役 |
 | 画布落库（**残余，画布线 2026-08-30 退役**） | `canvasService.ts`（barrel，再导出 `canvas/*`：只剩 `types` / `cardDocs`，另有内部 `dbUtil`；组件库、区域、卡内媒体等实现均已删除）——`canvas_cards` 在 `read_excerpts` 删除后已无生产读写方；`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）仍在用。详见 [canvas.md](canvas.md) 的退役记录 |
@@ -74,7 +87,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts`、`articleImageService.ts`（正文外链图片本地化，下载走 Rust） |
 | 对外接入 | `mcpBridgeService.ts`（MCP 工具在 app 侧的执行端，语义层在 `@reading/core/tools`）、`search/`（`searchBooks` / `coverageBooks` / `resultRef`，agent 退役时抢救出来的检索取数口）、`chatImportService.ts`（导入编排，MCP `manage_topics(move)` 的底层）、`extensionImportService.ts`（浏览器扩展导入） |
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
-| 工具 | `httpClient.ts`、`aiHttp.ts`（AI 请求重试/超时，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri：是否在桌面壳里）、`readingStatsService.ts`、`lightweightAiService.ts` |
+| 工具 | `httpClient.ts`、`aiHttp.ts`（网关 fetchWithRetry 的界面薄封装，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri：是否在桌面壳里）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
 ## MCP 对外工具（工具面 V3，共 6 件）
 
@@ -193,4 +206,4 @@ app 内置助手（`packages/agent`，基于 Pi coding agent）的文字类配�
 - ASR 句子边界绝不能改动（`boundariesPreserved()` 校验）。
 - `sentenceExtractor` 必须主线程（依赖 epubjs Section DOM），但不依赖 rendition、不打扰阅读。
 - 凡桌面壳才有的能力（fs/Keychain/主进程 HTTP）必须 `isTauri()` 分支（名字是历史沿用，判的是 Electron 桥 `window.wenji`）。
-- **新增 AI 调用一律走 `llm/llmClient`，prompt 一律放 `prompts/`；禁止再在业务服务里硬编码 endpoint / 模型名 / 手拼请求体。**
+- **新增 AI 调用一律走模型网关（界面经 `llm/llmClient`），prompt 一律放 `prompts/`；禁止再在业务服务里硬编码 endpoint / 模型名 / 手拼请求体。**

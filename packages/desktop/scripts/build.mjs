@@ -1,5 +1,5 @@
 /**
- * 打主进程和预加载脚本：esbuild 把 src/*.ts（连同 @reading/core 的源码）打成 dist/*.cjs。
+ * 打主进程、预加载脚本和知识库服务进程：esbuild 把 src/*.ts（连同 @reading/core 的源码）打成 dist/*.cjs。
  * 原生模块（钥匙串、分词）、electron-updater 和 electron 本身不打进去，运行时从 node_modules 加载。
  * 另打一份助手子进程（packages/agent 的 host）成 dist/agent-host.mjs，给打包后的 app 用；
  * 开发时子进程仍经 tsx 跑源码（见 agentHost.ts）。Pi 要读自己包目录里的文件，不打进去。
@@ -31,6 +31,14 @@ export const builds = [
     entryPoints: { main: path.join(root, 'src/main.ts') },
     external: ['electron', 'electron-updater', '@napi-rs/keyring', '@node-rs/jieba', '@node-rs/jieba/dict'],
     // core 里用 createRequire(import.meta.url) 加载原生模块；打成 CJS 后 import.meta 是空的，换成本文件地址
+    define: { 'import.meta.url': '__importMetaUrl' },
+    banner: { js: "const __importMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
+  },
+  {
+    // 知识库服务进程（utilityProcess）：数据库连接、仓储、意图日志都在这里，主进程不再碰 SQL
+    ...common,
+    entryPoints: { service: path.join(root, 'src/service/entry.ts') },
+    external: ['electron', '@napi-rs/keyring', '@node-rs/jieba', '@node-rs/jieba/dict'],
     define: { 'import.meta.url': '__importMetaUrl' },
     banner: { js: "const __importMetaUrl = require('node:url').pathToFileURL(__filename).href;" },
   },
