@@ -26,12 +26,14 @@ export interface ExtensionOp {
 }
 export type ExtensionOps = Record<string, ExtensionOp>;
 
-/** 每次调用结束报一声（诊断日志记慢调用、错误用）；不带参数内容 */
+/** 每次调用结束报一声（诊断日志记慢调用、错误、写入流水用） */
 export interface CallRecord {
   op: string;
   origin: Origin;
   ms: number;
   error?: string;
+  /** 原样的参数：接收方只许挑路径这类元信息记，不许把参数整个落盘（会带正文） */
+  args?: unknown;
 }
 
 export interface ServiceServerOptions {
@@ -184,7 +186,7 @@ export class ServerConnection {
       this.post({ type: 'reply', id, ok: false, error: err.toShape() });
     } finally {
       this.inflight.delete(id);
-      this.server.options.onCall?.({ op, origin: this.origin, ms: Date.now() - started, ...(error ? { error } : {}) });
+      this.server.options.onCall?.({ op, origin: this.origin, ms: Date.now() - started, args, ...(error ? { error } : {}) });
     }
   }
 }

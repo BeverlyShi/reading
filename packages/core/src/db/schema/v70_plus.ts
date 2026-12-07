@@ -1030,4 +1030,24 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v115: 模型用量按天累加（架构 v2 任务 B6）：一天 × 任务 × 服务商 × 模型一行，models.usage 读它，重启不清零。
+    //  day 是本地日期 YYYY-MM-DD；只有计数，没有正文。纯 CREATE TABLE IF NOT EXISTS，重放无害。
+    version: 115,
+    sql: `
+      CREATE TABLE IF NOT EXISTS model_usage_daily (
+        day               TEXT NOT NULL,
+        task              TEXT NOT NULL,
+        provider          TEXT NOT NULL,
+        model             TEXT NOT NULL,
+        calls             INTEGER NOT NULL DEFAULT 0,
+        failures          INTEGER NOT NULL DEFAULT 0,
+        prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens      INTEGER NOT NULL DEFAULT 0,
+        cost_usd          REAL NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, task, provider, model)
+      );
+    `,
+  },
 ];
