@@ -12,7 +12,7 @@
 
 | 服务商 | 用途 | Key provider | 入口 |
 |---|---|---|---|
-| DeepSeek | 翻译、主题归类、切块上下文标注、转写清洗；助手对话；联网搜索 / 读网页 / 识字 | `deepseek` | **模型网关 `@reading/core/gateway`**（界面经 `llm/llmClient` 接线，Key 走 `apiKeyStore`；助手经 `packages/agent/src/models.ts`，Key 走 `gateway/node`） |
+| DeepSeek | 翻译、主题归类、切块上下文标注、转写清洗；助手对话；联网搜索 / 读网页 / 识字 | `deepseek` | **模型网关 `@reading/core/gateway`，跑在知识库服务里**（界面经 `llm/llmClient` → `models.*`，Key 不进界面；助手经 `models.agentModel` 向服务取服务商、模型与 Key） |
 | SiliconFlow | 向量化 BAAI/bge-m3（1024 维，经 `VITE_EMBEDDING_PROXY_URL` 代理） | `siliconflow-proxy` | `embeddingService`（不走 llm 层：embedding 接口形态不同） |
 | Dashscope（阿里百炼） | 音视频转写 ASR + 说话人分离 | `dashscope` | `transcriptionService`（Rust invoke，不走 llm 层） |
 
@@ -34,24 +34,34 @@
 
 ```
 界面业务服务（翻译 / 归类 / 转写清洗 / 切块上下文标注）
-  → src/services/llm/llmClient.ts（界面接线：appFetch、apiKeyStore 读 Key、i18n 报错文字）
+  → src/services/llm/llmClient.ts：getApi().call('models.complete' | 'models.stream')（流式按网络批次推片，可取消）
+  ⇢ 知识库服务进程（core/service/models.ts 的 createModelService，任务 11b）
   → gateway.ts  createGateway(deps).chatComplete / chatStream（DSML 兜底、用量计量）
-  → models.ts   TASK_MODELS（任务 → 服务商 + 模型）· AGENT_MODELS（助手下拉 → 服务商 + Pi 模型 id）
-  → providers/  登记表（服务商名、地址、钥匙串条目、环境变量、历史 settings 键）+ 每家一个适配器（现仅 deepseek）
+  → models.ts   TASK_MODELS（任务 → 服务商 + 模型）· AGENT_MODELS（助手下拉）· EVAL_MODELS（评测台 --model）
+  → providers/  登记表（服务商名、地址、钥匙串条目、环境变量、历史 settings 键）+ 对话适配器（现仅 deepseek；
+                anthropic 只登记给评测台，经 Pi 发请求，没有适配器）
   → http.ts     fetchWithRetry（429/5xx/网络错指数退避 + 超时）· readSseStream（空闲超时）
-  → usage.ts    UsageMeter（按任务 / 模型累计 token、花费、失败，留最近 200 条，可 subscribe 转存）
+  → usage.ts    UsageMeter：服务里一份，models.usage 查；每次调用另记一笔 model-call 进诊断日志（不记正文）
 
-助手（packages/agent）
-  → models.ts：模型列表、标签、Pi 模型 id 都取自 AGENT_MODELS；Key 用 gateway/node 的 readProviderKey
-    （环境变量优先，其次钥匙串 / 主进程交来的 Key）；每轮用量记进 agentUsage（UsageMeter）
+Key：主进程读钥匙串交给服务（{ type: 'keys' }，服务起来时、设置里改 Key 后各交一次），服务进程不碰钥匙串；
+     都没有时服务再看 settings 里早年的明文行（只读，迁进钥匙串仍由设置页做）。界面只问 models.hasKey。
+
+助手（packages/agent，独立 utilityProcess）
+  → 主进程给它一个知识库服务端口（serviceHost.subscribeServicePort，服务重启后再给）
+  → models.ts 的 AgentModelSource：开会话时经 models.agentModel 取各下拉模型的服务商、Pi 模型 id 与 Key；
+    每轮用量经 models.recordUsage 报回服务。命令行、评测台没有服务端口，本进程直接查网关的表 + readProviderKey
   → Pi 的 ModelRuntime 仍负责对话的 HTTP（流式、思考、图片、工具调用由 Pi 处理），网关只定「哪家、哪个模型、哪把 Key」
 
-core/deepseek（搜索 / 读网页 / 识字）：地址取自网关的 DEEPSEEK_TOOLS_BASE_URL，Key 仍由调用方传
+评测台（packages/mcp/src/eval/models.ts）：--model 落到哪家哪个模型取 EVAL_MODELS，Key 经 readProviderKey
+
+core/deepseek（搜索 / 读网页 / 识字）：地址取自网关的 DEEPSEEK_TOOLS_BASE_URL，Key 仍由调用方传（助手里是服务给的 DeepSeek Key）
 ```
 
 - **换服务商 / 换模型只改网关**：`providers/` 加一个适配器并登记一行，`models.ts` 改映射；界面业务、助手代码都不动。
-- Node 侧（助手、命令行、评测、将来的服务进程）用 `@reading/core/gateway/node` 的 `createNodeGateway()` / `readProviderKey()`。
-- 用量计量器目前按进程各一份（界面一份、助手一份）；服务进程托管网关后并到服务里落盘。
+- Node 侧（服务进程、助手、命令行、评测）用 `@reading/core/gateway/node` 的 `createNodeGateway()` / `readProviderKey()`。
+- 没有服务进程时（测试、浏览器预览），界面的 `getApi()` 在进程内跑同一份 `createModelService`。
+- 遗留：翻译 store（`src/stores/translationStore.ts`）和阅读页 / 转写页仍读一次 Key 只为判断「有没有」，
+  `translate()` 已不用它；改成 `models.hasKey` 后界面就完全不碰 Key（等 stores 那条线放开）。
 
 **AbortSignal 透传**：`chatComplete/chatStream` 的 opts 收 signal，`aiFetch` 与 `readSseStream`
 （网关 `http.ts`）都认它——内部超时抛「超时」错误（默认继续重试，`retryOnTimeout: false` 可让超时即
@@ -76,7 +86,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 
 | 组 | 文件 | 一行职责 |
 |---|---|---|
-| LLM 接线 | `llm/llmClient.ts`（网关在界面的接线，业务唯一入口）、`llm/types.ts`（转出网关类型）；实现在 `packages/core/src/gateway/` | 见上节 |
+| LLM 接线 | `llm/llmClient.ts`（经服务调模型网关，业务唯一入口）、`llm/types.ts`（转出网关类型）；实现在 `packages/core/src/gateway/` | 见上节 |
 | Prompt | `prompts/`（3 个文件，一服务一文件） | 见上节 |
 | 画布 AI | **整组已删除（2026-08-23）**：`cardExtractService`（提炼落卡）、`canvasExtractService`（回复→节点图）、`canvasRelationService`（跨簇关系）、`canvasPlacementService`（落位）、`canvasDedupService` + `canvasClusterDedupService`（去重）、`islandGroupingService`（分岛）。删除后画布再无任何 AI 链路，画布线本身也已于 2026-08-30 整体退役 |
 | 画布落库（**残余，画布线 2026-08-30 退役**） | `canvasService.ts`（barrel，再导出 `canvas/*`：只剩 `types` / `cardDocs`，另有内部 `dbUtil`；组件库、区域、卡内媒体等实现均已删除）——`canvas_cards` 在 `read_excerpts` 删除后已无生产读写方；`projectService.ts`（项目 CRUD + `ensureBookProject` / `promoteTopicToProject`）仍在用。详见 [canvas.md](canvas.md) 的退役记录 |

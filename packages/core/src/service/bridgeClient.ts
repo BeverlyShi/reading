@@ -13,7 +13,8 @@ import type { Envelope } from './envelope.js';
 
 /** 预加载脚本经 contextBridge 暴露的形状 */
 export interface ServiceBridge {
-  call(op: string, args: unknown, callId: number): Promise<Envelope>;
+  /** onChunk：流式操作的片（函数可以过 contextBridge，由预加载脚本那侧回调） */
+  call(op: string, args: unknown, callId: number, onChunk?: (chunk: unknown) => void): Promise<Envelope>;
   cancel(callId: number): void;
   onChange(handler: (msg: ChangeMessage) => void): () => void;
 }
@@ -30,7 +31,7 @@ export function createBridgeApiClient(bridge: ServiceBridge): ApiClient {
       const onAbort = () => bridge.cancel(callId);
       signal?.addEventListener('abort', onAbort, { once: true });
       try {
-        const env = await bridge.call(op, args, callId);
+        const env = opts?.onChunk ? await bridge.call(op, args, callId, opts.onChunk) : await bridge.call(op, args, callId);
         if (!env.ok) throw ApiError.from(env.error);
         return env.result as ResultOf<ServiceOps, typeof op & ServiceOpName>;
       } finally {

@@ -9,4 +9,5 @@ export * from './bridgeClient.js';
 export * from './envelope.js';
 export * from './settings.js';
 export * from './system.js';
+export * from './models.js';
 export * from './legacy.js';

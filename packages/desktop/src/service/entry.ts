@@ -5,11 +5,12 @@
  * 慢查询只占这个进程，不再卡主进程的窗口与 IPC。主进程只做撮合：每来一个客户端（界面窗口、主进程外壳），
  * 主进程建一对 MessagePort，一端连同客户端角色（origin）发到这里，另一端交给客户端，之后两边直连。
  *
- * 父进程消息：{ type: 'connect', origin } + ports[0]。
+ * 父进程消息：{ type: 'connect', origin } + ports[0]；{ type: 'keys', keys }（模型 Key，主进程读钥匙串交来，见 serviceHost.ts）。
  */
 import type { Origin } from '@reading/core/api';
 import path from 'node:path';
 import { getAppDataDir } from '@reading/core/paths';
+import { setHandedKeys } from '@reading/core/keychain';
 import { DiagLog, startKnowledgeService } from '@reading/core/service/node';
 import { fromPortMain } from './portMain';
 
@@ -22,6 +23,9 @@ void diag.prune();
 function errFields(e: unknown): { message: string; stack?: string } {
   return e instanceof Error ? { message: e.message, stack: e.stack } : { message: String(e) };
 }
+
+// 模型 Key 只用主进程交来的（父进程消息 { type: 'keys' }），本进程不读钥匙串：读了会在 app 之外再弹一次授权框
+setHandedKeys({});
 
 const parentPort = process.parentPort;
 const service = startKnowledgeService({
@@ -43,7 +47,11 @@ service.then(
 );
 
 parentPort.on('message', e => {
-  const msg = e.data as { type?: string; origin?: string } | null;
+  const msg = e.data as { type?: string; origin?: string; keys?: Record<string, string> } | null;
+  if (msg?.type === 'keys') {
+    setHandedKeys(msg.keys ?? {});
+    return;
+  }
   if (msg?.type !== 'connect') return;
   const port = e.ports[0];
   if (!port) return;
