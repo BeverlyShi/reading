@@ -36,6 +36,8 @@
     "./service": "./src/service/index.ts",
     "./service/node": "./src/service/node/index.ts",
     "./service/client": "./src/service/clientEntry.ts",
+    "./service/migrations": "./src/service/migrations/index.ts",
+    "./service/migrations/*": "./src/service/migrations/*.ts",
     "./tools": "./src/tools/index.ts",
     "./tools/*": "./src/tools/*.ts",
     "./photos/*": "./src/photos/*.ts",
