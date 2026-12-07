@@ -38,8 +38,6 @@ export default [
       'src/services/api/index.ts',
       'src/services/api/legacySettingsRows.ts',
       'src/devtools/rechunk.ts',
-      // 订阅（B2）
-      'src/services/feed/feedRepo.ts',
       // 后台流水线（B3）
       'src/services/indexingService.ts',
       'src/services/embeddingService.ts',

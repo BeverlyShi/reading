@@ -6,7 +6,7 @@
  * fetch 全靠注入，不打网络。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fetchFavicon } from '../../src/services/feed/fetchFavicon';
+import { fetchFavicon } from '@reading/core/feeds/fetchFavicon';
 
 function iconResponse(bytes: number[], contentType = 'image/png'): Response {
   return {

@@ -31,6 +31,8 @@ export const FEEDS = {
       /** 按到达时间（fetched_at）而不是发布时间筛 since / until（速递窗口用） */
       byFetchedAt: Type.Optional(Type.Boolean()),
       limit: Type.Optional(Type.Integer({ minimum: 1 })),
+      /** 1.5.0：排序。缺省 fetched = 按到达时间倒序（check_feeds 的口径）；published = 按发布时间（没有用到达时间）倒序（订阅页条目流） */
+      orderBy: Type.Optional(Type.Union([Type.Literal('fetched'), Type.Literal('published')])),
     }),
     Opaque<McpFeedItem[]>('McpFeedItem[]'),
   ),
@@ -41,6 +43,7 @@ export const FEEDS = {
     Opaque<McpFeedUpdateCount[]>('McpFeedUpdateCount[]'),
   ),
   'feeds.countItems': query('一个源下的条目数与已收录数', Type.Object({ feedId: Id }), Type.Object({ total: Type.Integer(), saved: Type.Integer() })),
+  'feeds.unseenCount': query('某时刻之后到达、还没看的条数（订阅页红点）', Type.Object({ since: Millis }), Type.Integer()),
   'feeds.latestFetchedAt': query('未删除条目里最晚的到达时间', Type.Object({}), Nullable(Millis)),
   'feeds.directory': query('内置精选目录', Type.Object({}), Opaque<McpDirectoryFeed[]>('McpDirectoryFeed[]')),
   'feeds.discover': query(
@@ -56,6 +59,23 @@ export const FEEDS = {
     Opaque<McpFollowResult>('McpFollowResult'),
     { emits: ['feed', 'feedItems'] },
   ),
+  'feeds.add': command(
+    '登记一个源（OPML 导入、目录关注）：不做发现、不抓图标，等定时拉取或 feeds.refresh 去拉；url 已存在报 conflict',
+    Type.Object({
+      title: Type.String({ minLength: 1 }),
+      url: Type.String({ minLength: 1 }),
+      siteUrl: Type.Optional(Nullable(Type.String())),
+      folderId: Type.Optional(Nullable(Id)),
+    }),
+    Opaque<McpFeed>('McpFeed'),
+    { emits: ['feed'] },
+  ),
+  'feeds.refresh': command(
+    '现在就拉这几个源（不看到期没有；重试、刚登记的源）；拉完才返回',
+    Type.Object({ feedIds: Type.Array(Id, { minItems: 1 }) }),
+    Type.Null(),
+    { emits: ['feed', 'feedItems'] },
+  ),
   'feeds.unfollow': command('取关：删源与它的条目（已收录的资料不动）', Type.Object({ feedId: Id }), Type.Null(), { emits: ['feed', 'feedItems'] }),
   'feeds.update': command(
     '改一个或几个源的设置',
@@ -66,6 +86,8 @@ export const FEEDS = {
         intervalMin: Type.Optional(Type.Integer({ minimum: 1 })),
         folderId: Type.Optional(Nullable(Id)),
         title: Type.Optional(Type.String({ minLength: 1 })),
+        /** 1.5.0：换订阅地址（如 X 账号切换是否显示转推）；换了就清掉条件请求的 ETag / Last-Modified */
+        url: Type.Optional(Type.String({ minLength: 1 })),
       }),
     }),
     Type.Null(),
@@ -77,6 +99,12 @@ export const FEEDS = {
   'feeds.setItemsStatus': command(
     '批量改条目状态',
     Type.Object({ itemIds: Type.Array(Id, { minItems: 1 }), status: FeedItemStatus }),
+    Type.Null(),
+    { emits: ['feedItems'] },
+  ),
+  'feeds.setItemSaved': command(
+    '记下条目收录到了哪份资料（bookId，状态随之为 saved）；bookId 为 null = 撤销收录，状态退回 status（缺省 seen）',
+    Type.Object({ itemId: Id, bookId: Nullable(Id), status: Type.Optional(FeedItemStatus) }),
     Type.Null(),
     { emits: ['feedItems'] },
   ),

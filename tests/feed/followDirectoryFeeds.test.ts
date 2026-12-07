@@ -10,6 +10,10 @@ import type { Feed } from '@/services/feed/types';
 const insertFeed = vi.fn(async (input: { url: string }) => ({ id: `id:${input.url}` }));
 const listFeeds = vi.fn(async (): Promise<Feed[]> => []);
 vi.mock('@/services/feed/feedRepo', () => ({
+  // 界面 feedRepo 壳的几样（架构 v2 任务 B2：拉取在服务里，壳只转一句）
+  refreshFeeds: async () => undefined,
+  refreshDueFeeds: async () => undefined,
+  ownFeedWritesInFlight: () => 0,
   listFeeds: (...args: unknown[]) => listFeeds(...(args as [])),
   insertFeed: (...args: unknown[]) => insertFeed(...(args as [{ url: string }])),
   listItems: async () => [],

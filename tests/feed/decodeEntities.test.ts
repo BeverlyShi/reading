@@ -5,7 +5,7 @@
  * 覆盖：数字/命名实体、多重转义逐轮解开、表外/无分号/非法码点原样保留。
  */
 import { describe, it, expect } from 'vitest';
-import { decodeEntities } from '../../src/services/feed/decodeEntities';
+import { decodeEntities } from '@reading/core/feeds/decodeEntities';
 
 describe('decodeEntities', () => {
   it('十进制与十六进制数字实体', () => {

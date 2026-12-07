@@ -316,7 +316,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           </div>
 
           {/* 数据：体检结果、模型用量、从备份恢复（只在桌面版），不参与本弹窗的保存/取消 */}
-          {isTauri() && (
+          {isDesktop() && (
             <div className="pt-4 border-t">
               <DataSection />
             </div>

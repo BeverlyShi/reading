@@ -1,55 +1,68 @@
 /**
- * feed/rsshub.ts — `rsshub://` 订阅地址的存与解。
+ * feed/rsshub.ts — RSSHub 实例地址的读写（界面这边）。`rsshub://` 地址的解析搬进了 core（@reading/core/feeds/rsshub）。
  *
- * Folo 一类阅读器把 RSSHub 路由写成 `rsshub://twitter/user/xxx`，导出的 OPML 里也是这种
- * 地址。库里**存原始 rsshub:// 地址**（它才是规范形式，换实例不用动数据），只在真正发请求
- * 那一刻临时映射成 `https://<实例>/<路由>`。
- *
- * 实例地址是单机偏好，落 localStorage——settings 表没有通用 kv，而这只是一个地址串，
- * 丢了退回公共实例即可（与 OnboardingKeyDialog 的「简单状态走 localStorage」同一口径）。
+ * 实例地址存在设置 rsshub_instance：定时拉取在知识库服务里跑，服务要读（架构 v2 任务 B2）。
+ * 界面同步读的地方（面板输入框初值、预览请求）照旧读 localStorage 里的一份，写的时候两边一起写；
+ * 以前只存在 localStorage 的值第一次读时搬进设置（设置里已有值就以设置为准，并回填本机）。
  */
+import { configureFeeds } from '@reading/core/feeds/config';
+import { DEFAULT_RSSHUB_INSTANCE, normalizeInstance } from '@reading/core/feeds/rsshub';
+import { getApi } from '@/services/api';
 
-/** 官方公共实例；限流较严，重度使用建议自建。 */
-export const DEFAULT_RSSHUB_INSTANCE = 'https://rsshub.app';
+export { DEFAULT_RSSHUB_INSTANCE, isRssHubUrl, normalizeInstance, resolveFeedUrl } from '@reading/core/feeds/rsshub';
 
 const STORAGE_KEY = 'inbox.rsshubInstance';
-const SCHEME = 'rsshub://';
+const SETTING_KEY = 'rsshub_instance';
 
-export function isRssHubUrl(url: string): boolean {
-  return url.trim().toLowerCase().startsWith(SCHEME);
+function readLocal(): string | null {
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch {
+    // 无痕模式/禁用存储时读不到
+    return null;
+  }
 }
 
-/** 用户手打的实例地址收拾干净：去空白、补 https://、削掉末尾斜杠；空串退回默认。 */
-export function normalizeInstance(input: string): string {
-  const trimmed = input.trim();
-  if (!trimmed) return DEFAULT_RSSHUB_INSTANCE;
-  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-  return withScheme.replace(/\/+$/, '');
+function writeLocal(value: string): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, value);
+  } catch {
+    /* 存不下就只在本次会话内生效，不值得为它报错 */
+  }
 }
 
-/** rsshub:// 换成实例地址；不是 rsshub 地址就原样还回去（调用方可以无脑套一层）。 */
-export function resolveFeedUrl(url: string, instance?: string): string {
-  if (!isRssHubUrl(url)) return url;
-  const route = url.trim().slice(SCHEME.length).replace(/^\/+/, '');
-  return `${normalizeInstance(instance ?? getRssHubInstance())}/${route}`;
+// 界面里解析 rsshub:// 地址（添加订阅面板的预览）用本机这一份
+configureFeeds({ rssHubInstance: () => getRssHubInstance() });
+
+let synced: Promise<void> | null = null;
+
+/** 本机的值与设置对齐一次：设置里有就以设置为准，没有就把本机的搬进去（失败下次再试） */
+export function syncRssHubInstance(): Promise<void> {
+  synced ??= (async () => {
+    const current = await getApi().call('settings.get', { key: SETTING_KEY });
+    if (typeof current === 'string' && current) {
+      writeLocal(current);
+      return;
+    }
+    const local = readLocal();
+    if (local && local !== DEFAULT_RSSHUB_INSTANCE) await getApi().call('settings.set', { key: SETTING_KEY, value: local });
+  })().catch(err => {
+    synced = null;
+    console.warn('[rsshub] sync instance setting failed', err);
+  });
+  return synced;
 }
 
 export function getRssHubInstance(): string {
-  try {
-    return localStorage.getItem(STORAGE_KEY) || DEFAULT_RSSHUB_INSTANCE;
-  } catch {
-    // 无痕模式/禁用存储时读不到，用默认实例照样能拉
-    return DEFAULT_RSSHUB_INSTANCE;
-  }
+  return readLocal() || DEFAULT_RSSHUB_INSTANCE;
 }
 
 /** 写入并返回规范化后的值——UI 拿它回填输入框，用户就能看见自己那串被收拾成了什么样。 */
 export function setRssHubInstance(value: string): string {
   const normalized = normalizeInstance(value);
-  try {
-    localStorage.setItem(STORAGE_KEY, normalized);
-  } catch {
-    /* 存不下就只在本次会话内生效，不值得为它报错 */
-  }
+  writeLocal(normalized);
+  void getApi().call('settings.set', { key: SETTING_KEY, value: normalized }).catch(err => {
+    console.warn('[rsshub] save instance setting failed', err);
+  });
   return normalized;
 }

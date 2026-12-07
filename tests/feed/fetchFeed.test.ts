@@ -6,7 +6,7 @@
  * fetch 与 repo 全走 deps 注入，不打网络也不碰库。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { fetchFeed } from '../../src/services/feed/fetchFeed';
+import { fetchFeed } from '@reading/core/feeds/fetchFeed';
 import { DEFAULT_RSSHUB_INSTANCE } from '../../src/services/feed/rsshub';
 import type { FeedPatch } from '../../src/services/feed/feedRepo';
 import { unseenFeedIds } from '../../src/stores/inboxStore';

@@ -6,13 +6,12 @@
  *
  * 抓不到不是错——UI 早有首字母头像兜底，所以全程吞异常，只返回 null。
  */
-import { appFetch } from '../httpClient';
+import { feedFetch, type FetchImpl } from './config.js';
 
 /** 超过这个大小的不要：favicon 正常几 KB，几百 KB 的多半是被当成整张首图返回了。 */
 const MAX_BYTES = 64 * 1024;
 const TIMEOUT_MS = 8000;
 
-type FetchImpl = typeof appFetch;
 
 function isImage(contentType: string): boolean {
   return /^image\//i.test(contentType) || /icon/i.test(contentType);
@@ -32,7 +31,7 @@ function toDataUrl(bytes: Uint8Array, contentType: string): string {
 export async function fetchFavicon(
   iconUrl: string | null | undefined,
   siteUrl?: string | null,
-  fetchImpl: FetchImpl = appFetch,
+  fetchImpl: FetchImpl = feedFetch,
 ): Promise<string | null> {
   const candidates: string[] = [];
   if (iconUrl) candidates.push(iconUrl);

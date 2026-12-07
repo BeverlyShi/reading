@@ -26,6 +26,10 @@ const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success:
 
 vi.mock('sonner', () => ({ toast }));
 vi.mock('@/services/feed/feedRepo', () => ({
+  // 界面 feedRepo 壳的几样（架构 v2 任务 B2：拉取在服务里，壳只转一句）
+  refreshFeeds: async () => undefined,
+  refreshDueFeeds: async () => undefined,
+  ownFeedWritesInFlight: () => 0,
   ...repo,
   listFolders: async () => [],
   listDueFeeds: async () => [],
@@ -34,11 +38,10 @@ vi.mock('@/services/feed/feedRepo', () => ({
   markSaved: async () => undefined,
   archiveOlderThan: async () => 0,
 }));
-const discover = vi.hoisted(() => vi.fn(async (url: string) => ({ feedUrl: url, iconUrl: undefined })));
-vi.mock('@/services/feed/discoverFeed', () => ({ discoverFeed: discover }));
-vi.mock('@/services/feed/fetchFeed', () => ({ fetchFeed: async () => ({ added: 0, outcome: 'ok' }) }));
-vi.mock('@/services/feed/fetchFavicon', () => ({ fetchFavicon: async () => null }));
 vi.mock('@/services/httpClient', () => ({ appFetch: async () => ({ text: async () => '' }) }));
+
+import type { ApiClient } from '@reading/core/api';
+import { __setApiForTests } from '@/services/api';
 
 import { UNSUBSCRIBE_UNDO_MS, useInboxStore } from '@/stores/inboxStore';
 import { defaultFilters, filterItems } from '@/services/feed/feedTable';
@@ -405,11 +408,18 @@ describe('从目录订阅进主题', () => {
 });
 
 describe('在主题页添加订阅源', () => {
-  it('addFeed 带 folderId 就直接放进那个主题；不带进未分类', async () => {
-    await s().addFeed('https://x.example.com/feed', 'd2');
-    expect(repo.insertFeed).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: 'd2' }));
-    await s().addFeed('https://y.example.com/feed');
-    expect(repo.insertFeed).toHaveBeenLastCalledWith(expect.objectContaining({ folderId: null }));
+  it('addFeed 带 folderId 就直接放进那个主题；不带进未分类（关注在服务里走，界面调 feeds.follow）', async () => {
+    const call = vi.fn(async () => ({ feedId: 'n1', title: 'n1', siteUrl: null, itemCount: 0 }));
+    __setApiForTests({ call, onChange: () => () => {} } as unknown as ApiClient);
+    repo.listFeeds.mockResolvedValue([{ id: 'n1', folderId: 'd2' }]);
+    try {
+      await expect(s().addFeed('https://x.example.com/feed', 'd2')).resolves.toMatchObject({ id: 'n1' });
+      expect(call).toHaveBeenLastCalledWith('feeds.follow', { url: 'https://x.example.com/feed', folderId: 'd2' });
+      await s().addFeed('https://y.example.com/feed');
+      expect(call).toHaveBeenLastCalledWith('feeds.follow', { url: 'https://y.example.com/feed', folderId: null });
+    } finally {
+      __setApiForTests(null);
+    }
   });
 
   it('importFeeds：没带分组的进给定主题，带分组的仍按分组名', async () => {

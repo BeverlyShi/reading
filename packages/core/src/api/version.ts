@@ -7,10 +7,12 @@
  *
  * 契约合入 main 后冻结：任何改动单独开 PR，只改 packages/core/src/api/ 与对应文档，并按上面的规则升版本。
  */
-export const API_VERSION = '1.4.1';
+export const API_VERSION = '1.5.0';
 
 /*
  * 版本记录
+ * - 1.5.0：订阅整体搬进服务（架构 v2 任务 B2）：feeds.add、feeds.refresh、feeds.setItemSaved、feeds.unseenCount；
+ *   feeds.items 加可选 orderBy；feeds.update 的 patch 加可选 url；设置登记 rsshub_instance。
  * - 1.4.1：只改说明——models.usage 的总计改为全部历史（任务 B6 按天落库）。
  * - 1.4.0：加反向调用 ui.imagePreview、ui.renderPdfPage、ui.importInto（任务 14b，主题工具在服务里执行，看图、画 PDF 页、导入仍由界面做）。
  * - 1.3.0：wiki 索引给界面（任务 9b）：pages.refresh；pages.snapshot 结果加 root / sources；变更实体加 source、wikiFs。
