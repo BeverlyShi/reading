@@ -49,6 +49,11 @@ export interface RekeyOptions {
   knownRels?: Iterable<string>;
   /** wiki_page_state 的读写口（测试注入内存库） */
   statePorts?: PageAttributionPorts;
+  /**
+   * 挪动是知识库服务的写入命令做的（任务 14b，助手经服务改的）：页面状态、地图坐标、原文位置、文件树顺序服务已经在
+   * 同一个事务里改好，这里只改界面自己记的（固定的主题、存下的标签、最近、开着的界面）
+   */
+  serviceApplied?: boolean;
 }
 
 /** 打开中编辑器的写入闸门：改写正文前作废欠着的保存，改完放开 */
@@ -94,13 +99,14 @@ export async function rekeyRelState(root: string, mapping: ReadonlyArray<RelMove
   if (moves.length === 0) return;
   const map = (rel: string) => applyRelMoves(rel, moves);
 
-  await step('wiki_page_state', () => moveRelStates(root, moves, opts.statePorts));
-  if (isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, map));
+  const local = !opts.serviceApplied;
+  if (local) await step('wiki_page_state', () => moveRelStates(root, moves, opts.statePorts));
+  if (local && isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, map));
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => map(rel) ?? rel));
   await step('saved tabs', () => remapAllSavedTabs(map));
   await step('recent', () => rewriteRecentRels(root, rel => map(rel) ?? rel));
-  await step('book locations', () => rekeyBookLocations(moves, root));
-  await step('tree order', () => rekeyTreeOrder(root, moves));
+  if (local) await step('book locations', () => rekeyBookLocations(moves, root));
+  if (local) await step('tree order', () => rekeyTreeOrder(root, moves));
 
   if (opts.notifyOpenViews !== false) {
     useWikiStore.getState().noteRelMoves(root, expandMoves(moves, opts.knownRels ?? currentKnownRels()));
@@ -116,17 +122,23 @@ function removedBy(rels: readonly string[]): (rel: string) => boolean {
  * 删掉之后的清理：固定的主题、存下的标签（以它为宿主的那一套）、「最近」、地图坐标与分组里摘掉；
  * 落在里面的原文 rel_path 置空（书留在库里）。wiki_page_state 的行留着不删（审查历史还要用，同 reconcile 的口径）。
  */
-export async function relocateRemoved(root: string, rels: readonly string[]): Promise<void> {
+export async function relocateRemoved(
+  root: string,
+  rels: readonly string[],
+  opts: { serviceApplied?: boolean; refresh?: boolean } = {},
+): Promise<void> {
   const gone = rels.filter(Boolean);
   if (gone.length === 0) return;
   const isGone = removedBy(gone);
-  if (isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, rel => (isGone(rel) ? false : null)));
+  // serviceApplied：服务的删除命令已经摘掉了地图坐标、原文位置、文件树顺序（同 RekeyOptions.serviceApplied）
+  const local = !opts.serviceApplied;
+  if (local && isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, rel => (isGone(rel) ? false : null)));
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => (isGone(rel) ? null : rel)));
   await step('saved tabs', () => remapAllSavedTabs(rel => (isGone(rel) ? false : null)));
   await step('recent', () => rewriteRecentRels(root, rel => (isGone(rel) ? null : rel)));
-  await step('book locations', () => clearBookLocations(gone));
-  await step('tree order', () => forgetTreeOrder(root, gone));
-  await step('refresh', () => refreshAfterChange());
+  if (local) await step('book locations', () => clearBookLocations(gone));
+  if (local) await step('tree order', () => forgetTreeOrder(root, gone));
+  if (opts.refresh !== false) await step('refresh', () => refreshAfterChange());
 }
 
 export { rewritePathRefsInText } from '@reading/core/wikiWrite/linkRewrite';

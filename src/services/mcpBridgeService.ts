@@ -45,9 +45,11 @@
  *
  * 只读工具不改书库；写工具复用 app 内既有的链路，本文件只做分发与依赖接线。
  *
- * 拆分（2026-12，架构评审任务 6b）：生产依赖按工具类拆到 mcpBridge/ 下三份——
- * feedDeps（订阅与速递）、topicDeps（主题与页面）、importDeps（资料库读取与导入），
- * 共用的 wiki 小工具在 mcpBridge/shared。本文件只剩依赖拼装、分发、tools/list 与回执回传。
+ * 拆分（2026-12，架构评审任务 6b）：生产依赖按工具类拆到 mcpBridge/ 下——
+ * feedDeps（订阅与速递）、importDeps（资料库读取与导入），共用的 wiki 小工具在 mcpBridge/shared。
+ * 本文件只剩依赖拼装、分发、tools/list 与回执回传。
+ * 任务 14b：主题与页面那四件（browse_topics / manage_topics / manage_files / edit_page，速递除外）搬进知识库服务执行，
+ * topicDeps 删了；看图、画 PDF 页、导入由服务反向问界面（services/api/uiHandlers）。
  */
 
 import { currentUiLanguage } from '@/i18n';
@@ -68,11 +70,12 @@ import {
   type McpToolDefOut,
   type McpToolDeps as CoreMcpToolDeps,
   type McpToolReply,
+  callServiceTool,
+  runsInService,
 } from '@reading/core/tools';
 import { isTauri } from './env';
 import { feedMcpToolDeps } from './mcpBridge/feedDeps';
 import { importMcpToolDeps } from './mcpBridge/importDeps';
-import { topicMcpToolDeps } from './mcpBridge/topicDeps';
 
 export { McpToolError };
 export type { McpToolReply } from '@reading/core/tools';
@@ -98,7 +101,6 @@ export const productionMcpToolDeps: McpToolDeps = {
   uiLanguage: async () => currentUiLanguage(),
   ...importMcpToolDeps,
   ...feedMcpToolDeps,
-  ...topicMcpToolDeps,
   reportResult: async reply => {
     await invoke('mcp_tool_result', {
       id: reply.id,
@@ -116,6 +118,11 @@ export async function executeMcpTool(
   args: Record<string, unknown>,
   deps: McpToolDeps = productionMcpToolDeps,
 ): Promise<unknown> {
+  // 主题与页面那四件在知识库服务里执行（任务 14b）：本地 MCP、中转、助手都直连服务，到不了这里；
+  // 万一到了（老版本的调用方）也交给服务，别在界面里另走一套写入。单测传自己的桩时照旧在这里跑
+  if (deps === productionMcpToolDeps && runsInService(tool, args)) {
+    return callServiceTool((await import('./api')).getApi(), tool, args);
+  }
   // 对外七件（批 5 起全部接上真实现）；写速递是 edit_page 的 create、kind=速递，同一份 deps 交给 core。
   // get_app_context 不走 deps：现场是界面状态，由 appContextService 现取（工具面 V3 批 2c）
   switch (tool) {
