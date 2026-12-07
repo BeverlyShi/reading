@@ -162,6 +162,11 @@ export class DataDoctor {
     this.weeklyTimer.unref?.();
   }
 
+  /** 等手上这次（和排着的那次）体检跑完 */
+  async idle(): Promise<void> {
+    while (this.running || this.queued) await (this.queued ?? this.running)!.catch(() => null);
+  }
+
   close(): void {
     this.closed = true;
     if (this.weeklyTimer) clearInterval(this.weeklyTimer);

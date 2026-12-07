@@ -47,8 +47,6 @@ async function start(opts: { contentMigrations?: boolean } = {}): Promise<Knowle
     appVersion: '9.9.9',
     dataDir,
     dbFile: path.join(dataDir, 'app.db'),
-    // 迁移后自动体检在后台跑 git，不在 migrator.idle() 里；关掉，免得清理临时目录时撞上（ENOTEMPTY）
-    doctor: false,
     wikiIndex: { watch: false },
     ...opts,
   });
@@ -76,11 +74,12 @@ beforeEach(async () => {
   await fs.mkdir(root);
 });
 afterEach(async () => {
+  // 迁移、体检、git 提交都在后台：先等它们停下再删目录，否则撞上还在写 .git 的提交（ENOTEMPTY）
   for (const s of services.splice(0)) {
-    await s.migrator.idle();
+    await s.settle();
     s.close();
   }
-  await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
+  await fs.rm(dataDir, { recursive: true, force: true });
 });
 
 // ── 版本 3：内容总结 ─────────────────────────────────────────────────────────

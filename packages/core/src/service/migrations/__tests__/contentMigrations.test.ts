@@ -62,7 +62,7 @@ async function writeTree(files: Record<string, string>): Promise<void> {
 const read = (rel: string) => fs.readFile(path.join(root, ...rel.split('/')), 'utf8');
 
 async function start(opts: { contentMigrations?: boolean } = {}): Promise<KnowledgeService> {
-  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: path.join(dataDir, 'app.db'), doctor: false, ...opts });
+  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: path.join(dataDir, 'app.db'), ...opts });
   services.push(s);
   return s;
 }
@@ -88,11 +88,12 @@ beforeEach(async () => {
   await fs.mkdir(root);
 });
 afterEach(async () => {
+  // 迁移、体检、git 提交都在后台：先等它们停下再删目录，否则撞上还在写 .git 的提交（ENOTEMPTY）
   for (const s of services.splice(0)) {
-    await s.migrator.idle();
+    await s.settle();
     s.close();
   }
-  await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
+  await fs.rm(dataDir, { recursive: true, force: true });
 });
 
 describe('新布局老库', () => {
