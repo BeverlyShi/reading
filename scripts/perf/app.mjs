@@ -166,3 +166,68 @@ export function longTasksSince(page, since) {
 }
 
 export const now = page => page.evaluate(() => performance.now());
+
+/**
+ * 用 Chrome tracing 量主线程忙碌：开始录 → 做操作 → 停下拿事件。
+ * 只开 toplevel（RunTask）和 devtools.timeline（EventDispatch 等），开销很小。
+ */
+export async function startTrace(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Tracing.start', {
+    transferMode: 'ReturnAsStream',
+    traceConfig: { includedCategories: ['toplevel', 'devtools.timeline'], recordMode: 'recordAsMuchAsPossible' },
+  });
+  return async () => {
+    const done = new Promise(r => cdp.once('Tracing.tracingComplete', r));
+    await cdp.send('Tracing.end');
+    const { stream } = /** @type {any} */ (await done);
+    let text = '';
+    for (;;) {
+      const chunk = await cdp.send('IO.read', { handle: stream });
+      text += chunk.base64Encoded ? Buffer.from(chunk.data, 'base64').toString('utf8') : chunk.data;
+      if (chunk.eof) break;
+    }
+    await cdp.send('IO.close', { handle: stream });
+    await cdp.detach().catch(() => {});
+    const parsed = JSON.parse(text);
+    return Array.isArray(parsed) ? parsed : parsed.traceEvents;
+  };
+}
+
+/**
+ * 每次按键界面主线程忙了多久（ms）：以 keydown 的 EventDispatch 为界，把相邻两次按键之间
+ * 界面主线程上所有顶层任务（RunTask）的耗时加起来。和「击键到下一帧」不同，它不受帧节拍影响
+ * （xvfb 软件光栅下下一帧几乎总要等满一帧），反映的是这次按键实际让主线程干了多少活。
+ */
+export function keyBusyFromTrace(events) {
+  const keys = events.filter(e => e.name === 'EventDispatch' && e.args?.data?.type === 'keydown');
+  if (!keys.length) return [];
+  const { pid, tid } = keys[0];
+  // 顶层任务的名字随 Chromium 版本变（RunTask / ThreadControllerImpl::RunTask），按后缀认；可能嵌套，先合并成不相交区间
+  const raw = events
+    .filter(e => e.ph === 'X' && e.pid === pid && e.tid === tid && /(^|::)RunTask$/.test(e.name))
+    .map(e => [e.ts, e.ts + e.dur])
+    .sort((a, b) => a[0] - b[0]);
+  const tasks = [];
+  for (const [s, e] of raw) {
+    const last = tasks[tasks.length - 1];
+    if (last && s <= last[1]) last[1] = Math.max(last[1], e);
+    else tasks.push([s, e]);
+  }
+  const ks = keys.filter(k => k.pid === pid && k.tid === tid).map(k => k.ts).sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < ks.length; i++) {
+    const start = ks[i];
+    // 最后一键：窗口长度取前一个间隔
+    const end = i + 1 < ks.length ? ks[i + 1] : start + (i > 0 ? start - ks[i - 1] : 100_000);
+    let busy = 0;
+    for (const [ts, te] of tasks) {
+      if (te <= start) continue;
+      if (ts >= end) break;
+      // 跨窗口边界的任务只算落在窗口内的部分（含按键本身那个任务）
+      busy += Math.min(te, end) - Math.max(ts, start);
+    }
+    out.push(busy / 1000);
+  }
+  return out;
+}

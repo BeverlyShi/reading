@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installMeters, launchFresh, longTasksSince, now, prepareGolden, REPO, dismissOnboarding, electronBinary } from './app.mjs';
+import { installMeters, launchFresh, longTasksSince, now, prepareGolden, REPO, dismissOnboarding, electronBinary, startTrace, keyBusyFromTrace } from './app.mjs';
 import { BIG_PAGE, BIG_SECTIONS, BIG_TOPIC, PDF_TITLE } from './fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -36,10 +36,13 @@ const ROUNDS = Number(opt('rounds', 3));
 const ONLY = opt('only', '')?.split(',').filter(Boolean);
 const WORK = opt('work', path.join(os.tmpdir(), 'reading-perf'));
 const want = name => !ONLY?.length || ONLY.includes(name);
+/** 在 xvfb（软件光栅、没有真显示器）下跑：击键到下一帧几乎总要等满一帧，按放宽的预算判 */
+const XVFB = process.platform === 'linux' && !!process.env.DISPLAY && (process.env.XAUTHORITY ?? '').includes('xvfb') || flag('xvfb');
 
 /** 预算（ms）。typing 取 p95；longtasks 是次数 */
 export const BUDGETS = {
-  typing: { label: '在 200 节页面里打字（击键到下一帧，p95）', budget: 16 },
+  typing: { label: '打字：击键到下一帧（p95）', budget: 16, xvfbBudget: 20 },
+  typingBusy: { label: '打字：每键主线程忙碌（p95）', budget: 8 },
   switchTab: { label: '切页面标签（点击到内容画完）', budget: 100 },
   openTopic: { label: '打开一个主题（点击到文件树与正文就绪）', budget: 300 },
   agentStream: { label: '助手流式输出，20 轮历史（每 token）', budget: 4 },
@@ -127,9 +130,13 @@ async function appRound(round, out) {
     await page.keyboard.press('End');
     await page.evaluate(() => /** @type {any} */ (window).__perf.recordKeys(true));
     since = await now(page);
+    const stopTrace = await startTrace(page);
     const text = 'typing perf 打字测试 abcdefghij'.padEnd(60, 'x');
     for (const ch of text) await page.keyboard.type(ch, { delay: 0 }).then(() => page.waitForTimeout(60));
     await page.waitForTimeout(1500); // 等自动保存
+    const traceEvents = await stopTrace();
+    if (process.env.PERF_DUMP_TRACE) await fs.writeFile(process.env.PERF_DUMP_TRACE, JSON.stringify(traceEvents));
+    out.typingBusy.push(...keyBusyFromTrace(traceEvents));
     out.longTasks.typing.push(...(await longTasksSince(page, since)));
     out.typing.push(...(await page.evaluate(() => {
       const p = /** @type {any} */ (window).__perf;
@@ -223,6 +230,7 @@ function summarize(out) {
   const agent20 = out.agent.filter(a => a.turns === 20 && a.kind === 'text');
   const res = {
     typing: out.typing.length ? { ...stats(out.typing), value: r1(pct(out.typing, 0.95)) } : null,
+    typingBusy: out.typingBusy.length ? { ...stats(out.typingBusy), value: r1(pct(out.typingBusy, 0.95)) } : null,
     switchTab: out.switchTab.length ? { ...stats(out.switchTab), value: r1(median(out.switchTab)) } : null,
     openTopic: out.openTopic.length ? { ...stats(out.openTopic), value: r1(median(out.openTopic)) } : null,
     agentStream: agent20.length ? { value: r1(median(agent20.map(a => a.avg))), p95: r1(median(agent20.map(a => a.p95))), detail: out.agent } : null,
@@ -238,11 +246,11 @@ async function main() {
   if (!flag('skip-build')) build();
   const out = {
     rounds: 0,
-    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], agent: [],
+    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], agent: [],
     longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [] },
     notes: new Set(),
   };
-  const appScenarios = ['typing', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
+  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
   if (appScenarios.some(want)) {
     log('生成固定测试库…');
     await prepareGolden(WORK);
@@ -263,9 +271,12 @@ async function main() {
     cpus: os.cpus().length,
     memGB: r1(os.totalmem() / 2 ** 30),
     rounds: ROUNDS,
+    xvfb: XVFB,
   };
   console.log('\n场景                                          实测       预算    结论');
-  for (const [k, { label, budget }] of Object.entries(BUDGETS)) {
+  for (const [k, b] of Object.entries(BUDGETS)) {
+    const { label } = b;
+    const budget = XVFB && b.xvfbBudget != null ? b.xvfbBudget : b.budget;
     const v = res[k]?.value;
     const verdict = v == null || Number.isNaN(v) ? '未测' : budget == null ? '记录' : v <= budget ? '达标' : '超出';
     console.log(`${label.padEnd(36, '　')} ${String(v ?? '—').padStart(8)} ${String(budget ?? '—').padStart(8)}    ${verdict}`);
