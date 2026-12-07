@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.5.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.1 只改 models.usage 的说明：总计改为全部历史；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.6.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.1 只改 models.usage 的说明：总计改为全部历史；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance；1.6.0 加了照片集 photos.* 与阅读计时 progress.saveChapterRead）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -196,6 +196,13 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `progress.get` | 查 | 全部 | 一份资料的阅读进度；没读过为 null |
 | `progress.list` | 查 | 全部 | 全部阅读进度（书库排序、继续阅读用） |
 | `progress.save` | 改 | ui | 保存阅读进度。可以高频调（服务合并写入）；只产生 progress 变更，不动 book |
+| `progress.saveChapterRead` | 改 | ui | 1.6：记一章的有效阅读秒数与是否算读过（阅读计时，按书 + 章覆盖写） |
+| `photos.list` | 查 | 全部 | 照片集里的照片，按拍摄时间升序 |
+| `photos.albumVideos` | 查 | 全部 | 照片集登记的视频，按拍摄时间升序 |
+| `photos.albumSummary` | 查 | 全部 | 一批照片集的张数、日期范围与封面；没有照片的也有一条（count 0） |
+| `photos.createAlbum` | 改 | ui/agent/service | 建一个照片集（books 一行）；放进 wiki 文件夹由调用方随后做 |
+| `photos.addVideos` | 改 | ui/agent/service | 登记随照片导进来的视频；已登记过的忽略 |
+| `photos.removeVideos` | 改 | ui/agent/service | 视频不再出现在这个照片集（只删登记，音视频资料还在） |
 | `search.library` | 查 | 全部 | 在资料原文里检索（词法 + 语义融合）。bookIds 不给 = 全库可检索的 |
 | `chunks.get` | 查 | 全部 | 按 id 取一个段落块 |
 | `chunks.ofChapter` | 查 | 全部 | 同一章的全部段落块（原文顺序） |

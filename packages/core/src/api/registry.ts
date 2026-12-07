@@ -1,6 +1,6 @@
 /**
  * 全部操作的总表。名字 = `领域.动作`；领域即后端模块边界：
- *   pages（页面与索引）· topics（主题）· files（wiki 目录）· books / progress / search / chunks / transcribe（资料）·
+ *   pages（页面与索引）· topics（主题）· files（wiki 目录）· books / progress / search / chunks / transcribe（资料）· photos（照片集）·
  *   feeds / digests（订阅）· settings · system / jobs · models（模型网关）· tools（外部入口）· ui（反向调用）
  * 学习计划在今天的形态里就是主题里的页面与交互模块，没有单独的数据面，不单列领域；
  * 助手会话（agent_start 等）沿用 core/agent.ts 的 AgentHostRequest / WenjiEvent，不在本契约里重复。
@@ -13,6 +13,7 @@ import { FILES } from './ops/files.js';
 import { LIBRARY } from './ops/library.js';
 import { MODELS } from './ops/models.js';
 import { PAGES } from './ops/pages.js';
+import { PHOTOS } from './ops/photos.js';
 import { SETTINGS_OPS } from './ops/settings.js';
 import { SYSTEM } from './ops/system.js';
 import { TOOLS_OPS } from './ops/tools.js';
@@ -25,6 +26,7 @@ export const SERVICE_OPS = {
   ...TOPICS,
   ...FILES,
   ...LIBRARY,
+  ...PHOTOS,
   ...FEEDS,
   ...SETTINGS_OPS,
   ...SYSTEM,

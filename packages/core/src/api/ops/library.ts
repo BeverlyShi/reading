@@ -78,6 +78,18 @@ export const LIBRARY = {
     Type.Null(),
     { callers: ['ui'], emits: ['progress'] },
   ),
+  'progress.saveChapterRead': command(
+    '1.6：记一章的有效阅读秒数与是否算读过（阅读计时，按书 + 章覆盖写）',
+    Type.Object({
+      bookId: Id,
+      chapterHref: Type.String({ minLength: 1 }),
+      readSeconds: Type.Integer({ minimum: 0 }),
+      isRead: Type.Boolean(),
+      lastActiveAt: Millis,
+    }),
+    Type.Null(),
+    { callers: ['ui'] },
+  ),
 
   'search.library': query(
     '在资料原文里检索（词法 + 语义融合）。bookIds 不给 = 全库可检索的',
