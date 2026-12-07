@@ -29,6 +29,8 @@
     "./planUnitPage": "./src/planUnitPage.ts",
     "./wiki": "./src/wiki/index.ts",
     "./refs": "./src/refs.ts",
+    "./rules": "./src/rules/index.ts",
+    "./rules/*": "./src/rules/*.ts",
     "./transcribe": "./src/transcribe/index.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",
     "./wikiIndex": "./src/wikiIndex/index.ts",
