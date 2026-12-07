@@ -1,5 +1,7 @@
 # 服务层与 AI 链路
 
+> **部分过时（2026-12-07）**：知识库服务进程、接口契约、模型网关上线后，本文不少内容已不准，以 [backend-api.md](backend-api.md)、[knowledge-service.md](knowledge-service.md) 为准；重写排在架构方案 v2 收尾（C2）。
+
 > 最后核实：2026-10-16（MCP 写入口跟上概念 / 实体属于主题的口径，见「主题的真源」下一段）· 更早核实 2026-09-06（app 内置 agent 整体退役后）· 应用内不再有对话 / agent 链路：
 > `agentV2/`（单 Agent tool loop、上下文与持久化）、`aiChat*`（V1 对话层、证据账本、守门、
 > trace 落盘）连同评测配套（投资覆盖评测、RAG 评测、指标脚本）已整体删除，`agent_*` 系列表
