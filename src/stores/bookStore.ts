@@ -24,6 +24,10 @@ import { useWikiStore } from '@/stores/wikiStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 import { publishProgress, publishProgressList } from '@/stores/localChanges';
+import { getEntitySnapshot } from '@/stores/entityCache';
+import { getApi } from '@/services/api';
+import { mergeBookMeta, sameBookMeta } from '@/services/library/bookMeta';
+import type { BookMeta } from '@reading/core/api';
 import { connectBookBridge } from '@/stores/entityBridge';
 
 /** 转写完成 / 失败提示里的标题：太长截断，提示一行放得下 */
@@ -48,18 +52,35 @@ export function getBookSource(book: Book): ParseSource | null {
   return file ? { type: 'file', file, path: book.filePath } : null;
 }
 
-/** 两本书的元数据相同（进度以外的字段逐个比；数组按内容比） */
-function sameBookMeta(a: Book, b: Book): boolean {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) {
-    if (key === 'progress') continue;
-    const x = (a as unknown as Record<string, unknown>)[key];
-    const y = (b as unknown as Record<string, unknown>)[key];
-    if (x === y) continue;
-    if (Array.isArray(x) && Array.isArray(y) && JSON.stringify(x) === JSON.stringify(y)) continue;
-    return false;
-  }
-  return true;
+/**
+ * 服务推来的资料变更（别的窗口、助手改了书名等）合进书库：用实体缓存里已经合好的那个对象
+ * （getApi 的 onChange 先喂缓存，见 services/api/libraryChanges），书库与缓存是同一个引用，变更桥不再重发。
+ * 只在 Electron 里接（服务进程推批次）；第一次整份加载时接上。
+ */
+let serviceChangesHooked = false;
+function hookServiceChanges(): void {
+  if (serviceChangesHooked || !isTauri()) return;
+  serviceChangesHooked = true;
+  getApi().onChange(msg => {
+    if (msg.type !== 'changes') return;
+    for (const c of msg.changes) {
+      if (c.entity !== 'book') continue;
+      if (c.op === 'remove') {
+        useBookStore.setState(s => (s.books.some(b => b.id === c.key) ? { books: s.books.filter(b => b.id !== c.key) } : s));
+        continue;
+      }
+      useBookStore.setState(s => {
+        const i = s.books.findIndex(b => b.id === c.key);
+        if (i < 0) return s;
+        const cached = getEntitySnapshot().books.get(c.key) as Book | undefined;
+        const next = cached ?? mergeBookMeta(s.books[i], c.data as BookMeta);
+        if (next === s.books[i] || sameBookMeta(next, s.books[i])) return s;
+        const books = s.books.slice();
+        books[i] = next;
+        return { books };
+      });
+    }
+  });
 }
 
 // ── Store ──────────────────────────────────────────────────────────────────
@@ -149,7 +170,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   loadBooks: async () => {
     set({ loading: true, error: null });
-    // 写失败也不挡读：失败照旧由 saveProgress 抛给它的调用方
+    hookServiceChanges();
+    // 防抖中的进度先写出去，再等它们落定；写失败也不挡读：失败照旧由 saveProgress 抛给它的调用方
+    await svc.flushProgress();
     if (pendingProgressWrites.size > 0) await Promise.allSettled([...pendingProgressWrites]);
     try {
       const fresh = await svc.getAllBooks();
@@ -249,12 +272,14 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   updateBookMeta: async (id, data) => {
     await svc.updateBookMeta(id, data);
-    set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
+    // 服务的变更批次可能已经先到、把这本换好了：内容一样就不再换对象
+    set(s => ({ books: s.books.map(b => (b.id === id && !sameBookMeta(b, { ...b, ...data }) ? { ...b, ...data } : b)) }));
   },
 
   // 先改内存再落库：阅读器卸载时补写的那一笔，紧接着挂上的另一个阅读器（整屏返回主题标签）
   // 在同一次提交里就要读到，等落库回来再改就晚了
   // 进度只进 progress 实体（entityCache），不替换 books：存一次进度只牵动订阅这本书进度的组件
+  // 落库走 progress.save，按资料防抖（bookService.saveProgress），返回的 Promise 在那一笔落定时才结束
   saveProgress: async (bookId, progress) => {
     publishProgress(bookId, progress);
     const write = svc.saveProgress(bookId, progress);
@@ -297,8 +322,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
   markOpened: id => {
     const book = get().books.find(b => b.id === id);
     if (!book || book.firstOpenedAt != null) return;
-    get().patchBook(id, { firstOpenedAt: Date.now() });
-    void svc.markBookOpened(id).catch(() => {});
+    // 内存与库用同一个时间戳：服务的变更批次回来和内存一致，不再换一次对象
+    const now = Date.now();
+    get().patchBook(id, { firstOpenedAt: now });
+    void svc.markBookOpened(id, now).catch(() => {});
   },
 
   // BEV-216：AI 分类结果落地（清极光呼吸 + patch 主题/摘要 + slot-in / 新分组动效）

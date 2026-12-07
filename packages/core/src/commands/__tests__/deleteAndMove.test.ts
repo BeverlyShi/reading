@@ -80,6 +80,27 @@ describe('deleteBookWithDegrade', () => {
     expect(await count(db, "SELECT COUNT(*) AS n FROM content_raw WHERE book_id='A'")).toBe(0);
     db.close();
   });
+
+  it('同一事务里清掉全文检索行，订阅条目的「已收录」指向置空', async () => {
+    const db = await makeMigratedDb();
+    await seedBook(db, 'A');
+    await seedBook(db, 'B');
+    await db.execute("INSERT INTO chunk_fts (tokens, chunk_id, book_id) VALUES ('x', 'c1', 'A'), ('y', 'c2', 'B')");
+    await db.execute(
+      "INSERT INTO feeds (id, url, title, created_at) VALUES ('F', 'https://f.example/rss', 'F', 0)"
+    );
+    await db.execute(
+      "INSERT INTO feed_items (id, feed_id, guid, title, fetched_at, saved_book_id) VALUES ('i1', 'F', 'g1', 'i1', 0, 'A'), ('i2', 'F', 'g2', 'i2', 0, 'B')"
+    );
+
+    await deleteBookWithDegrade(db, 'A');
+
+    expect(await count(db, "SELECT COUNT(*) AS n FROM chunk_fts WHERE book_id='A'")).toBe(0);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM chunk_fts WHERE book_id='B'")).toBe(1);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM feed_items WHERE saved_book_id IS NULL")).toBe(1);
+    expect(await count(db, "SELECT COUNT(*) AS n FROM feed_items WHERE saved_book_id='B'")).toBe(1);
+    db.close();
+  });
 });
 
 describe('deleteTopicWithDegrade', () => {
