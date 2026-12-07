@@ -25,7 +25,9 @@ import { installLegacyBridges } from './legacyBridges';
 import { applyChangeMessage, type LocalChangeMessage } from '@/stores/entityCache';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'pages', 'topics'] as const;
+/** 领域还没整个搬过去、但这几个操作已经由服务实现的（任务 9a 的 wiki 索引查询） */
+const SERVICE_OPS: readonly string[] = ['files.aliases'];
 
 /** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
 const uiDb: SqlExecutor = {
@@ -44,9 +46,16 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
 }
 
 let client: ApiClient | null = null;
+/** 测试换上的桩（__setApiForTests）：当它就是服务 */
+let stubbed = false;
+
+/** 有没有知识库服务可连：Electron 里有预加载桥；测试换了桩也算。浏览器预览、普通测试没有 */
+export function hasServiceApi(): boolean {
+  return stubbed || (typeof window !== 'undefined' && !!window.wenji?.api);
+}
 
 function isServiceOpName(op: string): boolean {
-  return SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
+  return SERVICE_OPS.includes(op) || SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
 }
 
 function build(): ApiClient {
@@ -77,4 +86,7 @@ export function getApi(): ApiClient {
 /** 仅测试用：换成桩（null = 下次 getApi 重新建真的） */
 export function __setApiForTests(next: ApiClient | null): void {
   client = next;
+  stubbed = next !== null;
+  // 桩推的变更同样进实体缓存（同 getApi 里真客户端的接法）
+  next?.onChange(msg => applyChangeMessage(msg as unknown as LocalChangeMessage));
 }

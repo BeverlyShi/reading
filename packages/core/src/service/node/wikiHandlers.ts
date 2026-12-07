@@ -40,6 +40,7 @@ export function createWikiHandlers(deps: { wiki: WikiIndexService; db: SqlExecut
 
   return {
     'pages.snapshot': async () => wiki.snapshot(),
+    'pages.refresh': async ({ rels }) => ({ seq: await wiki.refresh(rels) }),
     'pages.get': async ({ rel }) => wiki.page(rel),
     'pages.getMany': async ({ rels }) => {
       const out: PageMeta[] = [];

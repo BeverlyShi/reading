@@ -13,7 +13,7 @@
 import { Type, type Static, type TSchema } from 'typebox';
 
 import { Origin } from './protocol.js';
-import { BookMeta, Id, JobState, Nullable, PageMeta, ReadingProgress, Rel, TopicMeta, WikiEntry } from './schema.js';
+import { BookMeta, Id, JobState, Nullable, PageMeta, ReadingProgress, Rel, SourceFile, TopicMeta, WikiEntry } from './schema.js';
 
 const upsert = <E extends string, K extends TSchema, D extends TSchema>(entity: E, key: K, data: D) =>
   Type.Object({ entity: Type.Literal(entity), op: Type.Literal('upsert'), key, data });
@@ -34,6 +34,22 @@ export const Change = Type.Union([
   upsert('entry', Rel, WikiEntry),
   remove('entry', Rel),
   move('entry', Rel, WikiEntry),
+  /** 替身 / 原文快照（1.2.0）：不成页、不进 page，单独一类 */
+  upsert('source', Rel, SourceFile),
+  remove('source', Rel),
+  /**
+   * 文件监听报上来的一批原始路径（1.2.0）：界面据此跑外部改动的收尾（认挪动、导入放进来的原文、主题改名收尾……）。
+   * key 是服务当时的 wiki 根（settings 里的原样字符串）；paths 没去掉 app 自己的写（自写登记在主进程，界面自己滤）；
+   * resync 为真表示监听断过又接上，paths 是根下现有的一级文件夹。总在这批路径引起的 page 变更之前发，
+   * 界面收到时手上的索引就是「改动之前」的那一份。
+   */
+  Type.Object({
+    entity: Type.Literal('wikiFs'),
+    op: Type.Literal('upsert'),
+    key: Type.String(),
+    paths: Type.Array(Type.String()),
+    resync: Type.Boolean(),
+  }),
   // 主题
   upsert('topic', Rel, TopicMeta),
   remove('topic', Rel),

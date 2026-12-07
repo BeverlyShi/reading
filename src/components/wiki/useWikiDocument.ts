@@ -148,7 +148,6 @@ export function useWikiDocument(rel: string): WikiDocument {
   const lastExternalWrite = useWikiStore(s => s.lastExternalWrite);
   // 只要这一页的类型：保存后摘要、修改时间变了不牵动编辑器所在的整页
   const pageType = usePageSelect(rel, page => page?.type);
-  const updatePageSoon = useWikiIndexStore(s => s.updatePageSoon);
   const applyDraft = useWikiIndexStore(s => s.applyDraft);
   const isTopic = isTopicRel(rel);
 
@@ -324,9 +323,9 @@ export function useWikiDocument(rel: string): WikiDocument {
         && serializeNativeTopic(migrateTopicMarkdown(content)) === text;
       // 待审查时用户接着写并保存 = 全部保留
       if (!migrationOnly) review.noteUserSave(text);
-      // 正文里新写的 `[[链接]]` 得让全库索引看见，关系图才跟得上；攒一下只重读这一页，不为每次落盘扫全库
-      updatePageSoon(rel);
-    }, [review, updatePageSoon, rel, isTopic, content]),
+      // 落盘的这一版先并进缓存（链接变了才真的发批次），不等文件监听的防抖；服务读到盘后以盘为准盖回
+      applyDraft(rel, text);
+    }, [review, applyDraft, rel, isTopic, content]),
   });
 
   // 还没落盘的全文先并进索引：链接一变地图就跟上，不等自动保存与落盘后的单页重读。

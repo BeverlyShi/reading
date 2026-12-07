@@ -1,10 +1,10 @@
 /**
  * wikiIndex — 全库内存索引（问题导向知识库 · 批 2a）。
  *
- * 实现在 @reading/core/wikiIndex（2026-12 搬进 core，知识库服务进程建索引用同一份）。界面这一侧只做两件事：
- *   · 绑定界面的解析口径：原生主题文档的正文用编辑器那套 docToMarkdown（逐字节保真）、信封按界面口径校验
- *     （含资料夹）、模块在摘要里的名字跟界面语言；
- *   · 读盘的 ports（走桌面命令）。
+ * 实现在 @reading/core/wikiIndex（2026-12 搬进 core，知识库服务进程建索引用同一份）。界面这一侧只绑定界面的解析口径：
+ * 原生主题文档的正文用编辑器那套 docToMarkdown（逐字节保真）、信封按界面口径校验（含资料夹）、模块在摘要里的名字跟界面语言。
+ * 任务 9b 起界面不再建全库索引、不再读盘（索引由服务推来，见 stores/wikiIndexStore）；这里剩下的是草稿重算一页
+ * （updateWikiIndexPage）、链接签名这类单页工具，以及给测试造数据的 buildWikiIndex。
  * 调用方的 import 一律不变。
  */
 
@@ -25,7 +25,6 @@ import {
 } from '@reading/core/wikiIndex/build';
 import { parseNativeTopic } from './nativeTopic';
 import { docToMarkdown } from './markdownRoundtrip';
-import { listTree, readFile } from './wikiService';
 import i18n from '@/i18n';
 
 export * from '@reading/core/wikiIndex/build';
@@ -49,14 +48,6 @@ const uiParser: IndexParser = {
   labels: uiLabels,
 };
 
-/** 产品侧 ports：磁盘操作全走桌面命令（非桌面环境下 listTree 返回空，索引即空） */
-export function createWikiIndexPorts(root: string): WikiIndexPorts {
-  return {
-    listTree: () => listTree(root),
-    readFile: (rel: string) => readFile(root, rel),
-  };
-}
-
 export function labelModules(body: string): string {
   return coreLabelModules(body, uiLabels);
 }
@@ -73,6 +64,11 @@ export function withLegacySourcePages(index: WikiIndex, legacy: Array<{ rel: str
   return coreWithLegacySourcePages(index, legacy, uiParser);
 }
 
+/**
+ * 仅测试 / 对拍用：从内存盘按界面口径建一份索引（组件与派生函数的测试拿它造数据）。
+ * 产品运行时界面不再自己建索引（任务 9b）——索引由知识库服务建、按批次推来，见 stores/wikiIndexStore。
+ * src 里非测试代码不许调它（src/stores/__tests__/wikiIndexMirror.test.ts 守着）。
+ */
 export function buildWikiIndex(
   ports: WikiIndexPorts,
   opts: { bookLocations?: ReadonlyMap<string, string> } = {},
