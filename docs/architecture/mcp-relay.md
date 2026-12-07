@@ -20,7 +20,7 @@ Worker（relay/src/index.ts，mcp.readingwiki.com）
                                   DeviceRelay DO（一台 app 一个，deviceRelay.ts + mcp.ts）
                                       │  Hibernation WebSocket
                                       ▼
-深读 app：packages/desktop/src/relay.ts ─→ toolBridge.ts（交给界面执行）
+深读 app：packages/desktop/src/relay.ts ─→ toolBridge.ts（主题与页面四件交给知识库服务执行，见 knowledge-service.md 第 12 节；其余交给界面）
           ─→ emit `mcp-tool-call` ─→ mcpBridgeService.handleMcpToolCall（执行）─→ mcp_tool_result 回执
 ```
 
