@@ -227,11 +227,25 @@
 .ProseMirror {
   min-height: 240px;
 }
+/* 大页面打开与排版：正文顶层的叶子块（段落、标题、代码、分隔线、表格）在视野外跳过排版与绘制，
+   滚到附近才排（200 节页面打开时整页排版 ~580ms → 几十 ms）。只挑没有块级子元素的块：列表、引用块
+   里子元素的外边距要和它折叠，一加 content-visibility 就不折叠了，间距会变。
+   有左右浮动的模块时整页不加：被包含的段落成了独立格式化上下文，文字不再绕着浮动排。
+   data-floats 由 editorRootFlags 按文档打上；别改回 :has()——每插一个节点都会让整排子块重算样式。 */
+.ProseMirror:not([data-floats]) > :is(p, h1, h2, h3, h4, h5, h6, pre, hr, .tableWrapper) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 2em;
+}
 /* 浮动放在 React NodeView 的真实外层；容器查询按正文可用宽度退化。 */
 [data-slot='wiki-editor'] {
   container-type: inline-size;
 }
-.ProseMirror:has(.node-interactiveModule, .node-photoModule)::after {
+/* 长正文还在后台解析：编辑器先挂着，占位的空段落（和它的「输入…」提示）不显示 */
+[data-slot='wiki-editor'][aria-busy='true'] .ProseMirror {
+  visibility: hidden;
+}
+/* 清浮动：只在有靠左/靠右的模块时（data-floats 见 editorRootFlags） */
+.ProseMirror[data-floats]::after {
   content: '';
   display: block;
   clear: both;
@@ -334,8 +348,8 @@
 .ProseMirror th.selectedCell {
   background: color-mix(in srgb, var(--primary) 16%, var(--muted));
 }
-/* 拖选格子时浏览器自己的文字选区高亮会和格子底色叠成一团，藏掉 */
-.ProseMirror:has(.selectedCell) ::selection {
+/* 拖选格子时浏览器自己的文字选区高亮会和格子底色叠成一团，藏掉（data-cell-selection 见 editorRootFlags） */
+.ProseMirror[data-cell-selection] ::selection {
   background: transparent;
 }
 /* 页内查找（FindInPage）的命中高亮：其余命中淡黄，当前这处实心琥珀底、白字 */
@@ -463,15 +477,10 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* 下拉 / 菜单 / 弹出框开着时，整个窗口的拖窗区域临时让出来。拖窗区域里的点击被 Electron 直接拿去拖窗口，
-   页面收不到 pointerdown，弹出层就不知道「点了外面」，点顶栏 / 工具条旁的空白关不掉（2026-11-21）。
-   面板关掉（[data-closed] 退场动画结束、节点卸载）后恢复可拖。只列点外面就该关的轻量弹出层：
-   对话框、抽屉、提示不在内——地图抽屉、助手面板这类常驻的，列进来会让窗口一直拖不动。 */
-.shell-electron:has(:is(
-  [data-slot='popover-content'], [data-slot='select-content'],
-  [data-slot='dropdown-menu-content'], [data-slot='dropdown-menu-sub-content'],
-  [data-slot='context-menu-content'], [data-slot='context-menu-sub-content']
-):not([data-closed])) [data-tauri-drag-region] {
+/* 下拉 / 菜单 / 弹出框开着时，整个窗口的拖窗区域临时让出来：拖窗区域里的点击被 Electron 直接拿去拖窗口，
+   页面收不到 pointerdown，弹出层就不知道「点了外面」（2026-11-21）。标记由弹出层挂载时打在根元素上
+   （lib/dragRegionYield）。不要改回根元素上的 :has()——那会让页面每插一个节点都整页重算样式。 */
+.shell-electron[data-popup-open] [data-tauri-drag-region] {
   -webkit-app-region: no-drag;
 }
 
@@ -486,7 +495,7 @@ body {
 }
 
 /* 拖正文图片时落点只在段落之间，由 imageBlock 自己画蓝线；Dropcursor 那根插在字里的竖线藏掉 */
-body:has(.ProseMirror[data-image-dragging]) :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) {
+[data-image-dragging] :is(.prosemirror-dropcursor-block, .prosemirror-dropcursor-inline) {
   display: none;
 }
 
