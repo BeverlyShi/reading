@@ -214,7 +214,8 @@ async function openDefaultPorts(dataDir?: string): Promise<DefaultPorts> {
   const { callApp, isAppRunning } = await import('@reading/mcp/appBridge');
   const db = await openAppDb(dataDir, { migrate: false });
   return {
-    ports: { deps: createNodeToolDeps(db), isAppRunning, callApp },
+    // 主题工具：接上了服务端口就交给服务执行（toolService.ts），其余经本地端口交给 app
+    ports: { deps: createNodeToolDeps(db), isAppRunning, callApp: (await import('./toolService.js')).routeToolCalls(callApp) },
     close: () => db.close(),
     wikiRoot: () => readWikiRootFromDb(db),
   };

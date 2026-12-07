@@ -33,6 +33,23 @@ export function serviceClient(): PortApiClient {
   return shellClient;
 }
 
+/**
+ * 外部工具调用方的连接（任务 14b）：本地 MCP（/mcp/call）与云端中转转来的主题工具交给服务执行，
+ * 各用自己角色的连接，服务据此把写入记成 AI 改的、批次标上发起方。懒建，服务重启后换新端口。
+ */
+const toolClients = new Map<'mcp' | 'relay', PortApiClient>();
+
+export function toolClient(origin: 'mcp' | 'relay'): PortApiClient {
+  let c = toolClients.get(origin);
+  if (!c) {
+    c = createPortApiClient({ origin, connectTimeoutMs: CONNECT_TIMEOUT_MS });
+    toolClients.set(origin, c);
+    const port = pair(origin);
+    if (port) c.attach(fromPortMain(port));
+  }
+  return c;
+}
+
 /** 建一对端口：一端连同角色发给服务，另一端返回给调用方 */
 function pair(origin: Origin): Electron.MessagePortMain | null {
   if (!child) return null;
@@ -119,6 +136,10 @@ function spawn(): void {
     const port = pair(c.origin);
     if (port) c.deliver(port);
   }
+  for (const [origin, c] of toolClients) {
+    const port = pair(origin);
+    if (port) c.attach(fromPortMain(port));
+  }
 }
 
 function start(): void {
@@ -136,6 +157,8 @@ export function stopService(): void {
   stopping = true;
   if (restartTimer) clearTimeout(restartTimer);
   shellClient.close();
+  for (const c of toolClients.values()) c.close();
+  toolClients.clear();
   child?.kill();
   child = null;
 }

@@ -43,6 +43,7 @@ import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
 import { registerWikiTxn } from './wikiTxn.js';
+import { createToolHandlers } from './toolHandlers.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
 
 /** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
@@ -356,6 +357,8 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     ...opts.transcribe,
   });
   Object.assign(handlers, createTranscribeHandlers(transcribe));
+  // 任务 14b：主题与页面那四件工具在服务里执行（写入带着发起方走上面的写入命令）
+  Object.assign(handlers, createToolHandlers({ db: repo.db, wiki: wikiIndex, handlers, callUi: (op, args, timeoutMs) => server.callUi(op, args, timeoutMs) }));
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
 

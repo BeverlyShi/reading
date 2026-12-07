@@ -8,4 +8,5 @@ export * from './diagLog.js';
 export * from './wikiIndex.js';
 export * from './wikiHandlers.js';
 export * from './sourceHandlers.js';
+export * from './toolHandlers.js';
 export * from './transcribe/service.js';

@@ -55,6 +55,11 @@ const SERVICE_OPS: ReadonlySet<string> = new Set([
   'files.delete',
   'files.addAliases',
   'files.removeAliases',
+  // 任务 14b：订阅工具要的主题介绍、研究主题、主题总结取服务里的索引；tools.call 只是界面执行工具时的兜底（正常由调用方直连服务）
+  'topics.list',
+  'topics.intro',
+  'topics.summaries',
+  'tools.call',
 ]);
 
 /** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
@@ -99,7 +104,11 @@ function build(): ApiClient {
   const bus = new ChangeBus(`ui-inprocess-${Date.now().toString(36)}`);
   const local = createInProcessApi(inProcessHandlers(bus, !bridge), bus, 'ui');
   if (!bridge) return local;
+  // 服务反向问界面的事（看图、画 PDF 页、导入；任务 14b）
+  void import('./uiHandlers').then(m => m.serveUiHandlers(bridge)).catch(e => console.warn('[api] ui handlers failed to register', e));
   const remote = createBridgeApiClient(bridge);
+  // 助手经服务写的 wiki：界面跟上（文件树、索引、界面自己记的 rel、开着的编辑器）
+  void import('../wiki/toolWriteFollower').then(m => m.followToolWrites(remote)).catch(e => console.warn('[api] tool write follower failed', e));
   return {
     call: (op, args, opts) => (isServiceOpName(op) ? remote.call(op, args, opts) : local.call(op, args, opts)),
     onChange(handler: (msg: ChangeMessage) => void) {
