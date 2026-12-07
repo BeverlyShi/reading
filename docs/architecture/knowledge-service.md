@@ -104,9 +104,9 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 | 1 | `page-relations` | 页头去掉老 `relations`：总结的 parent 换成 `topic`，其余关系搬进正文末尾「相关：」一行（英文界面 `Related:`） |
 | 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
 
-还在界面里的：内容总结迁移（`sources/` → 总结）与学习计划迁移（`.data/plan.json` → 计划文件夹）要挪文件、改反链、
-状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上。界面那 4 个 hook 与 `src/services/api/legacySettingsRows.ts`
-（一次性标记）在任务 7 合入后删除。
+还在界面里的：内容总结迁移（`sources/` → 总结，`hooks/useSourcePageMigration.ts`）与学习计划迁移（`.data/plan.json` → 计划文件夹，
+`hooks/useLearningPlanMigration.ts`）要挪文件、改反链、状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上再删。
+一次性标记（`src/services/api/legacySettingsRows.ts`）还有布局整理、原文补存、主题介绍升级等界面里的修复在用，随它们搬进服务再收。
 
 新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
 测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。
