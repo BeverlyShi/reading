@@ -62,21 +62,27 @@ describe('块级分词器包一层后分词结果不变', () => {
 });
 
 describe('整篇解析是线性的', () => {
-  // 200 节、每节有列表、任务、表格、引用、容器：原先每个块起点都要整篇切行，页面翻倍耗时翻四倍
+  // 每节有列表、任务、表格、引用、容器：原先每个块起点都要整篇切行，页面翻倍耗时翻四倍
   const page = (n: number) =>
     Array.from({ length: n }, (_, i) =>
       `## 第 ${i} 节\n\n正文${'文字'.repeat(40)}\n\n1. 一\n2. 二\n\n- [ ] 任务\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n> 引用\n\n:::card\n卡片\n:::\n`,
     ).join('\n');
+  // 取几趟里最快的一趟：全量测试并行跑时机器忙，单趟计时抖得厉害
   const time = (md: string) => {
     markdownToDoc(md);
-    const t = performance.now();
-    for (let i = 0; i < 3; i++) markdownToDoc(md);
-    return (performance.now() - t) / 3;
+    let best = Infinity;
+    for (let i = 0; i < 4; i++) {
+      const t = performance.now();
+      markdownToDoc(md);
+      best = Math.min(best, performance.now() - t);
+    }
+    return best;
   };
 
-  it('页面翻 4 倍，解析耗时远不到 16 倍', () => {
-    const small = time(page(100));
-    const big = time(page(400));
-    expect(big / small).toBeLessThan(8);
-  });
+  it('页面翻 16 倍，解析耗时远不到 256 倍', () => {
+    const small = time(page(60));
+    const big = time(page(960));
+    // 线性约 16 倍，平方级约 256 倍（修之前实测 4 倍页面就是 13 倍耗时）；全量测试并行跑时机器很忙，留足余量
+    expect(big / small).toBeLessThan(64);
+  }, 30_000);
 });

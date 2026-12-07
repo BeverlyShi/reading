@@ -74,7 +74,7 @@ import type { OpenBook, OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
 import { useInitialEditorDoc } from './initialEditorDoc';
 import { EditorRootFlags } from './editorRootFlags';
-import { completeInitialLoad, loadInitialDoc, PLACEHOLDER_DOC } from './loadInitialDoc';
+import { completeInitialLoad, isInitialDocLoaded, loadInitialDoc, PLACEHOLDER_DOC } from './loadInitialDoc';
 
 /**
  * 书库 store 连着解析器与 pdfjs，静态引进来会让每个挂编辑器的地方都背上它（测试环境更是直接加载失败）。
@@ -341,20 +341,17 @@ export interface WikiEditorProps {
  * 初始文档只在挂载时定一次：body 会随着编辑回流（外壳拿它当草稿），不冻住就是每次按键白转一遍。
  * 页面名在页头当大标题：开头那行 `# ` 与页面名同名就去掉，免得显示两遍。只改装进编辑器的这一份，
  * 不触发保存——用户之后动了正文，处理过的样子才随自动保存写回去；不动就一个字节不碰盘。
- * 长正文的解析拆到下一个任务（见 initialEditorDoc）：这一帧只占个位，外壳先画出来。
+ * 长正文交给后台线程解析（见 initialEditorDoc），编辑器同时先挂起来，解析好再装进去。
  */
 export function WikiEditor(props: WikiEditorProps) {
-  const { body = '', document, fragment = false, rel, readOnly = false } = props;
+  const { body = '', document, fragment = false, rel } = props;
   const initialDoc = useInitialEditorDoc({ document, body, pageTitle: fragment ? null : pageTitleFromRel(rel) });
-  if (!initialDoc) {
-    return <div data-slot="wiki-editor" aria-busy="true" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'} />;
-  }
   return <WikiEditorBody {...props} initialDoc={initialDoc} />;
 }
 
 function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEdit, readOnly = false, citable = true, names, rel, fromType, onOpenPage, onOpenBook, library, getTopicRel, onSuggestingChange, kind = 'wiki', locate, onLocated, editorRef, focusEnd = false, onFocusedEnd, fragment = false, reviewMark, liveReview }: WikiEditorProps & {
-  /** 已解析好的初始文档（见 useInitialEditorDoc） */
-  initialDoc: JSONContent;
+  /** 初始文档（见 useInitialEditorDoc）；null = 长正文还在后台解析，编辑器先挂着、不可写、不显示 */
+  initialDoc: JSONContent | null;
 }) {
   const context = useMemo(
     () => ({ names, rel, fromType, onOpenPage, onOpenBook, books: library?.books }),
@@ -428,7 +425,8 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
     ],
     // 先挂一篇空文档，挂好 NodeView 之后再一次装进正文（见 loadInitialDoc）：整篇 DOM 只建一遍
     content: PLACEHOLDER_DOC,
-    editable: !readOnly,
+    // 正文还在后台解析时先锁着：这时只有占位空段落，谁也不能往里写（解析好装进去前开锁，见下方 loadInitialDoc）
+    editable: !readOnly && initialDoc !== null,
     editorProps: {
       attributes: {
         // 版面与 WikiMarkdown 同源；outline-none 去掉 contenteditable 的聚焦框
@@ -440,7 +438,7 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
       handlePaste: (view, event, slice) => handleRefPaste(view, event, slice, relRef.current),
     },
     onUpdate: ({ editor: instance }) => {
-      if (readOnly) return;
+      if (readOnly || !isInitialDocLoaded(instance)) return;
       // 大页面还在分帧装正文时用户就动了手：先把剩下的装完，之后读到的永远是整篇
       completeInitialLoad(instance);
       // 每键只递读函数：编辑器销毁后 state 仍在，卸载时 flush 照样取得到最后一版
@@ -452,8 +450,11 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
   instanceRef.current = editor;
   // EditorContent（子组件）在自己的 componentDidMount 里挂好 NodeView，子先于父，这里正好排在它之后
   useLayoutEffect(() => {
-    if (editor) loadInitialDoc(editor, initialDoc);
-  }, [editor, initialDoc]);
+    if (!editor || !initialDoc) return;
+    // 解析好之前编辑器是锁着的（见 useEditor 的 editable）：此刻只有一个空段落，开锁几乎不花样式重算
+    if (!readOnly && !editor.isEditable) editor.setEditable(true, false);
+    loadInitialDoc(editor, initialDoc);
+  }, [editor, initialDoc, readOnly]);
   // 正文那一栏：表格浮层的定位容器，挂好了才量得出位置，所以用 state 不用 ref
   const [columnEl, setColumnEl] = useState<HTMLDivElement | null>(null);
 
@@ -610,7 +611,7 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
   const reviewSide = !!liveReview && wideEnough;
 
   return (
-    <div ref={setWrapEl} data-slot="wiki-editor" className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
+    <div ref={setWrapEl} data-slot="wiki-editor" aria-busy={initialDoc ? undefined : true} className={readOnly ? '' : 'h-full overflow-y-auto px-6 py-5'}>
       {/* relative：表格的工具条与行列抓手按这一层定位，随正文一起滚（见 TableControls）。
           批注态宽屏时这一栏伸到右边，右侧留出批注列 */}
       <div

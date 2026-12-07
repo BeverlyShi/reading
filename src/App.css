@@ -240,6 +240,10 @@
 [data-slot='wiki-editor'] {
   container-type: inline-size;
 }
+/* 长正文还在后台解析：编辑器先挂着，占位的空段落（和它的「输入…」提示）不显示 */
+[data-slot='wiki-editor'][aria-busy='true'] .ProseMirror {
+  visibility: hidden;
+}
 /* 清浮动：只在有靠左/靠右的模块时（data-floats 见 editorRootFlags） */
 .ProseMirror[data-floats]::after {
   content: '';

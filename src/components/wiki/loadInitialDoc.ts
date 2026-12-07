@@ -144,6 +144,11 @@ export function completeInitialLoad(editor: Editor): void {
   settle(editor);
 }
 
+/** 初始正文装进去了没有（装了首段就算；还在后台解析时编辑器里只有占位段落，改动一律不认） */
+export function isInitialDocLoaded(editor: Editor): boolean {
+  return loaded.has(editor);
+}
+
 /** 这只编辑器的正文是不是还在分帧装（测试与排查用） */
 export function isLoadingInitialDoc(editor: Editor): boolean {
   return pending.has(editor);
@@ -158,7 +163,7 @@ export function loadInitialDoc(editor: Editor, content: JSONContent): void {
   try {
     doc = createDocument(content, schema, editor.options.parseOptions, { errorOnInvalidContent: false });
   } catch (error) {
-    console.error('[wiki-editor] 初始文档装不进编辑器', error);
+    console.error('[wiki-editor] initial document could not be loaded', error);
     return;
   }
   const blocks: PMNode[] = [];
