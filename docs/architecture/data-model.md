@@ -391,7 +391,7 @@ agent 与老对话层那一族（14 张 `agent_*` + `ai_conversations` / `chat_e
 | 级联删除 | `delete_book_with_degrade`（书锚软删、project 锚产出存活）、`delete_topic_with_degrade`（硬删研究层，书回未分类）——**老画布表的行也只在这两条里被清理**（见上「已退役表的口径」） |
 | 原子移动 | `move_book_to_topic`（BEV-298：books 更新 + 新旧项目成员同步，单事务；前端 `bookService.moveBookToTopic` 仅 invoke） |
 | 抓取/转写 | `zhihu_fetch_run` / `zhihu_fetch_close`、`transcribe_media` / `transcribe_remote` / `write_transcript_cleanup` / `allow_media_file` |
-| 对外端口 | `get_extension_import_token`（浏览器扩展导入 token）、`mcp_tool_result`（MCP 薄桥：前端把工具执行结果回交主进程写回应答，`toolBridge.ts`） |
+| 对外端口 | `get_extension_import_token`（浏览器扩展导入 token）（MCP 工具调用不再经界面：主进程 `toolDispatch.ts` 交给知识库服务） |
 | 其他 | `download_article_image`（图片本地化，须自定义 Referer 故走主进程）、`preview_git_state` / `preview_switch`（预览 app 切码，DEV） |
 
 **随老画布一并删除**（2026-08-23，不要再引用）：`fork_canvas_node` / `unfork_canvas_node` /

@@ -274,7 +274,7 @@ shadcn 底座里的 `shadow-sm / md / lg` 保留。不写 `shadow-[…]` 任意�
   不在桌面壳里跳过、失败只 `console.warn`。主进程返回给前端显示的报错 / 提示一律写
   `tr('中文', 'English')`：按 `isUiEn()` 二选一。（换壳前 Rust 侧是 `ui_lang.rs` 的 `tr!` 宏，口径相同。）
   - 不翻（保留中文并在行尾写 `// i18n-exception: 原因`）：写进文件 / 数据库 / git 历史的字符串（wiki 的 git 提交信息、
-    `SEED_CLAUDE` 规范文件正文——英文界面下新建的 wiki 写英文版 `SEED_CLAUDE_EN`，由 `wiki_seed` 的 `lang` 参数选择，只在缺失时补写，已有的不动）、返回给 MCP 客户端的结果（`toolBridge.ts`）、给 LLM 的提示词、
+    `SEED_CLAUDE` 规范文件正文——英文界面下新建的 wiki 写英文版 `SEED_CLAUDE_EN`，由 `wiki_seed` 的 `lang` 参数选择，只在缺失时补写，已有的不动）、返回给 MCP 客户端的结果（`toolDispatch.ts`）、给 LLM 的提示词、
     匹配中文内容的规则（如 `packages/core/src/fts` 的「本段出自《」前缀、知乎抓取脚本里的风控文案正则）。
   - 日志（`console.log` / `console.error`）、只进日志不上屏的错误直接写英文，不走 `tr()`。
   - 前端不按主进程报错的文字分支；以后真要分支，用稳定的英文前缀码（如 `transcribe.ts` 的 `[AUTH]`），别匹配译文。

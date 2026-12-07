@@ -127,7 +127,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 |---|---|
 | `window.wenji.db.select / execute`（界面 52 个文件约 240 处裸 SQL） | 各领域的查询与命令；任务 16 删掉预加载里的 `db.*` |
 | `wenji:cmd` 里的 `wiki_*`、`db_*`、`book_text_*` 等约 150 个命令 | 按领域归入 pages / files / books / system |
-| `mcp-tool-call` → 界面 `mcpBridgeService` 执行 → `mcp_tool_result` | `tools.call` 在服务里执行；界面只答 `ui.appContext` |
+| `mcp-tool-call` → 界面 `mcpBridgeService` 执行 → `mcp_tool_result` | `tools.call` 在服务里执行（B5 起全部工具）；界面只答 `ui.*` 反向调用 |
 | `wiki:changed`（文件监听）、`noteExternalWrite`、`refreshWiki`、`reading:digest-written` | 变更批次（origin = watcher / agent / …）与 `resync` |
 | `transcribe-progress`、`photo-import-progress`、`remote-ebook-progress` 等进度事件 | `job` 变更 |
 | `McpToolDeps`（约 60 个成员，半数只在界面实现） | 全部有对应操作，工具改调 `ApiClient` |

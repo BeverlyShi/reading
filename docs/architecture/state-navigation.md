@@ -38,7 +38,7 @@
 | `bookStore.ts` | **全局中枢**：书籍库存、导入、AI 分类动效、转写全流程（BEV-189/216；applyClassifyResult 合并多 set 调用 + patch 前实时判钉住、动效 timer 模块级管理；runTranscription 带 15 分钟无进度看门狗，BEV-298；转写成功/失败均**单次 set 原子清理** transcribingIds+transcribeProgress，无中间态；transcribeProgress 细粒度订阅于 ContentCard 内部） | 所有页面 |
 | `appTopBarStore.ts` | App 级常驻顶栏与页面之间的细通道：右侧动作区挂载点（页面 createPortal 投按钮进来）+ `readerFocus`（原文阅读壳的专注与否；顶栏据此画面包屑，不折侧栏） | AppTopBar、ReaderFocusPage |
 | `wikiStore.ts` | wiki 区域的根目录与扁平文件树（层级由 relPath 表达）+ 当前页 dirty 标记 | App、QuestionsPage、wiki/输出各页与其 hooks |
-| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查态（clean / dirty）；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败。`useWikiIndex` 挂载时只在该根还没建过索引（且没在建）时全量重建，切页不再整库重读；之后的新鲜度靠自己保存走单页增量、MCP / 助手写盘后 `mcpBridgeService` 通知重建、窗口聚焦重建（2 秒节流）。重建期间沿用上一版索引，不清空 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
+| `wikiIndexStore.ts` | 全库索引的内存态（不落库）：全量重建 + 单页增量、编辑者归属对账与审查态（clean / dirty）；`indexedRoot` / `error` 区分当前根的可靠索引与读盘失败。`useWikiIndex` 挂载时只在该根还没建过索引（且没在建）时全量重建，切页不再整库重读；之后的新鲜度靠自己保存走单页增量、MCP / 助手经服务写盘后服务推批次、窗口聚焦重建（2 秒节流）。重建期间沿用上一版索引，不清空 | AppSidebar、QuestionsPage、MaterialsPage、CollectControls、WikiReadingView、usePageReview、useRelationMap |
 | `translationStore.ts` | **单源化改造**：allTranslations 唯一数据源（去双数组同步）；bookTranslations 改为使用侧派生。只留阅读器一口加载：`loadBookTranslations(bookId)`（按书查询后**合并**进单源，不做全表 IO；全表口 `loadAllTranslations` 随词库页删除后已一并摘除） | ReaderPage、TranscriptReaderPage |
 | `todoStore.ts` | 工作台首页待办：wiki 根 `待办.md` 的内存态，按根加载、写操作串行排队、写前重读盘、返回撤销快照；见下「工作台首页」 | TodoSection、useTodoAutoComplete、renameTopic |
 | `topicPinsStore.ts` | 侧栏「置顶主题」里手动固定的主题（按 wiki 根分开）；见下「侧栏固定主题」 | AppSidebar、QuestionsPage、TopicWorkspaceHeader、WikiPage |

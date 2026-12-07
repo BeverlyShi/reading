@@ -97,7 +97,7 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | 导入流水线 | `indexingService.ts`（编排）、`sentenceExtractor.ts`、`chunkingService.ts`、`embeddingService.ts`、`bookAnalysisService.ts`、`deepParse/chapterExtractor.ts` |
 | 转写 | `transcriptionService.ts`（编排）、`transcriptIndexService.ts`（并入 RAG）、`transcriptReadService.ts`（读侧分块）；`transcriptExtractService.ts`（提炼上画布）**已随老画布删除** |
 | 内容获取 | `bookService.ts`、`parsers/`、`fileService.ts`、`zhihuFetch.ts`、`podcast/`、`contentRawService.ts`、`articleImageService.ts`（正文外链图片本地化，下载走 Rust） |
-| 对外接入 | `mcpBridgeService.ts`（MCP 工具在 app 侧的执行端，语义层在 `@reading/core/tools`）、`search/`（`searchBooks` / `coverageBooks` / `resultRef`，agent 退役时抢救出来的检索取数口）、`chatImportService.ts`（导入编排，MCP `manage_topics(move)` 的底层）、`extensionImportService.ts`（浏览器扩展导入） |
+| 对外接入 | `api/uiHandlers.ts`（工具在服务里执行时界面才做得了的几步，语义层在 `@reading/core/tools`）、`search/`（`searchBooks` / `coverageBooks` / `resultRef`，agent 退役时抢救出来的检索取数口）、`chatImportService.ts`（导入编排，MCP `manage_topics(move)` 的底层）、`extensionImportService.ts`（浏览器扩展导入） |
 | 翻译/定位 | `translationService.ts`（翻译 + Key 兼容封装，**仍存活**）、`citationLocator.ts`（引用→句级 CFI，BEV-155；逐字校验门 BEV-304：验真 + 信任分档） |
 | 工具 | `httpClient.ts`、`aiHttp.ts`（网关 fetchWithRetry 的界面薄封装，BEV-298）、`apiKeyStore.ts`（Key 统一存取，BEV-298）、`jsonParse.ts`（LLM JSON 容错）、`env.ts`（isTauri：是否在桌面壳里）、`readingStatsService.ts`、`lightweightAiService.ts` |
 
@@ -123,8 +123,8 @@ signal 监听器在返回 Response 时就移除了，此后的 SSE 读取不感�
 | `get_app_context` | 只读 | 用户此刻在 app 里看着什么（哪一屏 / 主题 / 原文 / 页面 / 正在看哪天的速递 / 选中文字 / 标签 / 界面语言 / 采集时间），无参；速递日期由 `DigestWorkspace` 经 `publishDigestDate` 发布；类型在 core `tools/appContext.ts`，app 侧由 `appContextService.ts` 从 App / WikiPageShell 发布的导航与标签状态组装，app 没开在无头侧回 `app_running: false`（评测台里恒走这一档） |
 
 **分层**：工具的语义层全在 `packages/core/src/tools/`（一件一文件），**纯函数、取数与写入一律走
-`McpToolDeps` 注入**，两个宿主共用同一份实现。app 侧 `mcpBridgeService.ts` 只做三件事：生产 app
-链路的依赖、实现写入动作、把结果 invoke 回主进程（`mcp_tool_result`）写回应答；无头侧
+`McpToolDeps` 注入**，两个宿主共用同一份实现。app 侧在知识库服务里执行（`core/service/node/toolHandlers.ts` 接服务的依赖与
+写入命令，界面才做得了的几步反向问界面，架构 v2 任务 B5）；无头侧
 `packages/mcp/src/server.ts` 用 `createNodeToolDeps` 直开用户的 SQLite（WAL，与 app 同开也安全）。
 两条纪律不变：**取数复用既有链路**（不为 MCP 另写一套查询）、**出参是给 Claude 看的纯数据**
 （字段名语义化、正文截断、条数有上限，不返回 app 内部对象）。
