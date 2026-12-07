@@ -14,6 +14,7 @@ import {
   UI_OPS,
   createInProcessApi,
   isApiCompatible,
+  isStreamOp,
   settingSchema,
   validateArgs,
   type ChangeMessage,
@@ -116,6 +117,28 @@ describe('参数校验', () => {
   });
 });
 
+describe('模型领域（1.1.0）', () => {
+  it('流式操作只有 models.stream；参数里不收 Key', () => {
+    expect(Object.entries(ops).filter(([, s]) => s.chunk).map(([n]) => n)).toEqual(['models.stream']);
+    expect(isStreamOp('models.stream')).toBe(true);
+    expect(isStreamOp('models.complete')).toBe(false);
+    expect(isStreamOp('nope.op')).toBe(false);
+    const msgs = [{ role: 'user', content: 'hi' }];
+    expect(() => validateArgs('models.stream', { task: 'translate', messages: msgs, options: { thinking: false } })).not.toThrow();
+    expect(() => validateArgs('models.complete', { task: 'translate', messages: [] })).toThrow(ApiError);
+    expect(() => validateArgs('models.complete', { task: 'translate', messages: msgs, options: { apiKey: 'sk' } })).toThrow(ApiError);
+  });
+
+  it('外部客户端调不了模型；助手的 Key 只给 agent', () => {
+    for (const name of ['models.complete', 'models.stream', 'models.hasKey', 'models.usage']) {
+      expect(ops[name].callers, name).not.toContain('mcp');
+      expect(ops[name].callers, name).not.toContain('relay');
+    }
+    expect(ops['models.agentModel'].callers).toEqual(['agent']);
+    expect(ops['models.recordUsage'].callers).toEqual(['agent']);
+  });
+});
+
 describe('版本', () => {
   it('major 相同且服务 minor 不低于客户端才兼容', () => {
     expect(isApiCompatible(API_VERSION, API_VERSION)).toBe(true);
@@ -152,6 +175,33 @@ describe('进程内适配器与变更总线', () => {
 
     const mcp = createInProcessApi({}, bus, 'mcp');
     await expect(mcp.call('pages.write', { rel: 'a.md', content: '', baseHash: null })).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('流式操作：处理函数的 emit 推到调用方的 onChunk；非流式操作没有 emit', async () => {
+    let sawEmit: boolean | null = null;
+    const api = createInProcessApi(
+      {
+        'models.stream': async (_a, ctx) => {
+          ctx.emit?.({ delta: '你' });
+          ctx.emit?.({ delta: '好' });
+          return { content: '你好', finishReason: 'stop' };
+        },
+        'models.complete': async (_a, ctx) => {
+          sawEmit = ctx.emit !== undefined;
+          return { content: 'x', finishReason: 'stop' };
+        },
+      },
+      new ChangeBus('t'),
+      'ui',
+    );
+    const chunks: unknown[] = [];
+    const args = { task: 'translate', messages: [{ role: 'user' as const, content: 'hi' }] };
+    expect(await api.call('models.stream', args, { onChunk: (c) => chunks.push(c) })).toMatchObject({ content: '你好' });
+    expect(chunks).toEqual([{ delta: '你' }, { delta: '好' }]);
+    // 不给 onChunk 也照样拿到最终结果
+    expect(await api.call('models.stream', args)).toMatchObject({ content: '你好' });
+    await api.call('models.complete', args, { onChunk: (c) => chunks.push(c) });
+    expect(sawEmit).toBe(false);
   });
 
   it('处理函数抛普通错误收成 internal', async () => {

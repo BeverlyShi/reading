@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.0.0`。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.1.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -15,7 +15,7 @@
                                │
                   知识库服务（utilityProcess，任务 6 起）
         领域模块：pages · topics · files · books/progress/search/chunks/transcribe ·
-                  feeds/digests · settings · system/jobs · tools
+                  feeds/digests · settings · system/jobs · models · tools
                                │
                  仓储层（SQLite、wiki 文件 + git、钥匙串）
 ```
@@ -30,7 +30,12 @@
 ## 2. 协议（`protocol.ts`）
 
 传输无关的五种消息：`hello` / `hello-ack`（握手）、`request` / `reply`、`cancel`，外加服务推送的
-`changes` / `resync`。
+`changes` / `resync`；1.1.0 起加 `chunk`（流式操作的一片）。
+
+- 流式操作（`OpSpec.chunk` 不为空，目前只有 `models.stream`）：服务在最终 `reply` 之前推若干
+  `{ type: 'chunk', id, data }`，`id` 是请求 id，`data` 的形状见该操作的 `chunk` schema。客户端经
+  `call(op, args, { onChunk })` 收，不给 `onChunk` 就只拿最终结果；处理函数经 `ctx.emit(chunk)` 推。
+  取消照常发 `cancel`，服务中止后回 `cancelled`。
 
 - 握手：客户端带编译时的 `API_VERSION`。major 不同拒绝；服务 minor 须 ≥ 客户端 minor。`hello-ack` 带当前
   变更序号 `seq` 与服务实例号 `instance`。
@@ -87,6 +92,8 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 - 写命令：默认 ui / agent / service。**外部客户端（mcp / relay）只能经 `tools.*` 写**：工具带着给模型的规则
   与确认流程，裸命令没有。
 - 个别命令更窄：`progress.save`、`pages.markReviewed`、`system.setWikiRoot` 只给界面。
+- `models.*` 不对外部客户端开放（会花用户的模型额度）；`models.agentModel`（会带出 Key）与 `models.recordUsage`
+  只给内置助手。
 
 ## 8. 设置（`settings.ts`）
 
@@ -128,7 +135,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
   任务 16 去裸 SQL 时补的细粒度查询，多半走这条路。
 - 改名、删除、改已有形状：升 major，要用户点头。
 
-## 12. 全部操作（86 + 1 个反向）
+## 12. 全部操作（92 + 1 个反向）
 
 「查」= 查询，「改」= 命令。调用方「全部」= ui / agent / mcp / relay / service / watcher。
 
@@ -218,6 +225,21 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `system.backup` | 改 | ui/service | 把数据库备份到备份目录（VACUUM INTO） |
 | `jobs.list` | 查 | 全部 | 进行中与最近结束的后台任务 |
 | `jobs.cancel` | 改 | ui/agent/service | 取消一个后台任务（尽力而为） |
+| `models.complete` | 改 | ui/agent/service | 按任务调一次模型，整段返回。没填 Key 回 precondition_failed（details.reason = no_api_key、details.provider） |
+| `models.stream` | 改·流式 | ui/agent/service | 按任务流式调模型：边生成边推 chunk，最后回整段结果；取消即中止请求 |
+| `models.hasKey` | 查 | ui/agent/service | 某服务商的 Key 是否已配置（不返回 Key 本身） |
+| `models.agentModel` | 查 | agent | 助手下拉模型落到哪家服务商、Pi 模型 id、显示名，以及那家的 Key |
+| `models.recordUsage` | 改 | agent | 记一条模型用量（助手每轮对话后报一次） |
+| `models.usage` | 查 | ui/agent/service | 本次启动以来的模型用量：总计、按任务、按模型，加最近明细 |
 | `tools.list` | 查 | ui/agent/mcp/relay/service | 某个客户端可见的工具清单（名字、说明、参数 schema），说明按语言出 |
 | `tools.call` | 改 | ui/agent/mcp/relay/service | 调一个工具。工具的参数校验与错误文字由工具自己负责（结果里给模型看），所以工具层面的失败也是正常返回；只有工具不存在（unknown_op）、超时、取消才走错误 |
 | `ui.appContext` | 查 | service | 用户此刻在 app 里看什么（当前页面、选区、打开的资料）——get_app_context 工具的数据源 |
+
+## 13. 模型（`ops/models.ts`，1.1.0）
+
+- 模型网关（`@reading/core/gateway`）跑在知识库服务里：Key 只在服务里（桌面 app 里由主进程从钥匙串读好交给服务），
+  客户端只说「任务名 + messages + 选项」。选项里没有 Key，多给字段一律 `invalid_args`。
+- 任务名不在契约里枚举：加任务只改网关的 `models.ts`，不升契约；服务不认识的任务回 `invalid_args`。
+- 没填 Key：`precondition_failed`，`details = { reason: 'no_api_key', provider }`。
+- 内置助手的对话由 Pi 自己发 HTTP，开会话 / 换模型时经 `models.agentModel` 取服务商、模型与 Key，每轮用量经
+  `models.recordUsage` 记回服务，用量统一看 `models.usage`。
