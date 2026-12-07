@@ -2,7 +2,7 @@
  * system 领域：system.info / system.backup。
  *
  * system.setWikiRoot（换根要重建索引、重启文件监听）跟 wiki 索引在一起（service/node/wikiHandlers.ts，任务 9a）；
- * jobs.*（后台任务登记）等长任务搬进服务再做，在那之前回 unavailable。
+ * jobs.*（后台任务登记，任务 B3）在 service/node/jobs.ts。
  */
 import type { PartialHandlers } from '../api/client.js';
 import { API_VERSION } from '../api/version.js';

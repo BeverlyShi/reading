@@ -9,14 +9,13 @@
  * 留在主进程 / 界面的：YouTube 取字幕与下音频（要 yt-dlp 与 Chrome 登录，下好了再调这里转写）、
  * 播客页面解析出音频直链（要 DOMParser，界面解析后作为 audioUrl 传进来）、播放器的媒体放行（allow_media_file）。
  */
-import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { ChangeBus, PartialHandlers } from '../../../api/client.js';
 import { ApiError } from '../../../api/protocol.js';
-import type { JobState } from '../../../api/schema.js';
+import { JobRegistry, type JobHandle } from '../jobs.js';
 import type { SqlExecutor } from '../../../db/types.js';
 import { createNodeGateway } from '../../../gateway/node.js';
 import { PROVIDERS } from '../../../gateway/providers/index.js';
@@ -65,6 +64,8 @@ export interface TranscribeServiceDeps {
   pollIntervalMs?: number;
   /** 诊断日志 */
   note?: (r: { kind: string; [k: string]: unknown }) => void;
+  /** 后台任务登记（任务 B3）；不给就自建一个不落盘的（单测直接构造时） */
+  jobs?: JobRegistry;
 }
 
 type ViewLang = 'zh' | 'en';
@@ -93,10 +94,10 @@ function usageText(usage: unknown, lang: ViewLang): string | null {
 }
 
 interface RunningJob {
-  state: JobState;
+  /** 登记处给的句柄：进度、结局、取消信号都经它（jobs.cancel 中止 signal） */
+  handle: JobHandle;
   lang: ViewLang;
   note: string | null;
-  ctrl: AbortController;
 }
 
 interface StartArgs {
@@ -132,12 +133,15 @@ export class TranscribeService {
 
   constructor(private readonly deps: TranscribeServiceDeps) {
     this.readKey = deps.readKey ?? defaultReadKey;
+    this.jobs = deps.jobs ?? new JobRegistry({ bus: deps.bus, file: null });
   }
+
+  private readonly jobs: JobRegistry;
 
   /** transcribe.state */
   state(bookId: string): { state: 'idle' | 'transcribing' | 'failed'; label: string | null } {
     const job = this.running.get(bookId);
-    if (job) return { state: 'transcribing', label: job.state.label };
+    if (job) return { state: 'transcribing', label: job.handle.state.label };
     return this.failures.has(bookId) ? { state: 'failed', label: null } : { state: 'idle', label: null };
   }
 
@@ -175,27 +179,14 @@ export class TranscribeService {
     const fp = local ? mediaFingerprint(local) : sha1Short(fingerprintSource(String(args.audioUrl)));
     if (this.inflight.has(fp)) return { started: false, reason: 'already_running' };
 
-    const now = Date.now();
     const job: RunningJob = {
-      state: {
-        jobId: randomUUID(),
-        kind: 'transcribe',
-        phase: 'running',
-        subject: book.id,
-        progress: PHASES.preparing.percent / 100,
-        label: PHASES.preparing[lang],
-        error: null,
-        startedAt: now,
-        updatedAt: now,
-      },
+      handle: this.jobs.start('transcribe', book.id, { progress: PHASES.preparing.percent / 100, label: PHASES.preparing[lang] }),
       lang,
       note: null,
-      ctrl: new AbortController(),
     };
     this.running.set(book.id, job);
     this.failures.delete(book.id);
     this.inflight.add(fp);
-    this.emit(job);
 
     const run = this.run(book.id, key, job, args, local, fp).finally(() => {
       this.inflight.delete(fp);
@@ -205,18 +196,14 @@ export class TranscribeService {
 
     return {
       started: true,
-      jobId: job.state.jobId,
+      jobId: job.handle.jobId,
       ...(truncation ? { durationMs: truncation.actualMs, truncation } : {}),
     };
   }
 
-  /** 服务关闭：停掉轮询 */
+  /** 服务关闭：停掉轮询（登记处关闭也会中止，这里自建登记处时兜一下） */
   close(): void {
-    for (const job of this.running.values()) job.ctrl.abort();
-  }
-
-  private emit(job: RunningJob): void {
-    this.deps.bus.publish('service', null, [{ entity: 'job', op: 'upsert', key: job.state.jobId, data: { ...job.state } }]);
+    for (const job of this.running.values()) this.jobs.cancel(job.handle.jobId);
   }
 
   private progressOf(job: RunningJob): ProgressFn {
@@ -225,9 +212,7 @@ export class TranscribeService {
       const view = PHASES[phase];
       if (!view) return;
       const label = !job.note ? view[job.lang] : job.lang === 'en' ? `${view.en} (${job.note})` : `${view.zh}（${job.note}）`;
-      if (label === job.state.label && view.percent / 100 === job.state.progress) return;
-      job.state = { ...job.state, label, progress: view.percent / 100, updatedAt: Date.now() };
-      this.emit(job);
+      job.handle.update({ label, progress: view.percent / 100 });
     };
   }
 
@@ -238,7 +223,7 @@ export class TranscribeService {
       bookId,
       progress,
       writeBatch: this.deps.writeBatch,
-      signal: job.ctrl.signal,
+      signal: job.handle.signal,
       ...(this.deps.fetch ? { fetch: this.deps.fetch } : {}),
       ...(this.deps.pollIntervalMs !== undefined ? { pollIntervalMs: this.deps.pollIntervalMs } : {}),
     };
@@ -252,23 +237,22 @@ export class TranscribeService {
         await this.cleanup(bookId, out).catch(err => console.warn('[transcribe] cleanup skipped, keeping raw transcript:', err));
       }
       const usage = usageText(out.usage, job.lang);
-      job.state = {
-        ...job.state,
-        phase: 'done',
-        progress: 1,
-        label: usage ? `${PHASES.done[job.lang]} · ${usage}` : PHASES.done[job.lang],
-        updatedAt: Date.now(),
-      };
       this.running.delete(bookId);
-      this.emit(job);
+      job.handle.done(usage ? `${PHASES.done[job.lang]} · ${usage}` : PHASES.done[job.lang]);
       this.deps.note?.({ kind: 'transcribe-done', cached: out.cached, sentences: out.segments.length });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.failures.set(bookId, msg);
-      job.state = { ...job.state, phase: 'failed', error: msg, updatedAt: Date.now() };
       this.running.delete(bookId);
-      this.emit(job);
-      this.deps.note?.({ kind: 'transcribe-failed' });
+      // jobs.cancel 中止的：记成已取消（transcribe.state 仍按失败报，界面重点一次即可）
+      if (job.handle.signal.aborted) {
+        this.failures.set(bookId, job.lang === 'en' ? 'Cancelled' : '已取消');
+        job.handle.cancelled();
+        this.deps.note?.({ kind: 'transcribe-cancelled' });
+      } else {
+        this.failures.set(bookId, msg);
+        job.handle.fail(msg);
+        this.deps.note?.({ kind: 'transcribe-failed' });
+      }
     }
   }
 

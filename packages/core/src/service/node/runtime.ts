@@ -51,6 +51,7 @@ import { createWikiHandlers } from './wikiHandlers.js';
 import { startServiceFeeds } from './feedService.js';
 import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
+import { JobRegistry, createJobHandlers } from './jobs.js';
 import { WikiIndexService } from './wikiIndex.js';
 import { interactiveCall, runBackground, runInCall } from './callContext.js';
 import { ServiceProbe, type ServiceProbeOptions } from './probe.js';
@@ -202,6 +203,8 @@ export interface KnowledgeService {
   transcribe: TranscribeService;
   /** 每日备份（测试里 runOnce / idle） */
   dailyBackup: DailyBackup;
+  /** 后台任务登记（任务 B3）：jobs.list / jobs.cancel */
+  jobs: JobRegistry;
   /** 数据体检（任务 A3） */
   doctor: DataDoctor;
   /** 服务探针（任务 B1）；probe: false 时为 null */
@@ -405,6 +408,11 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   /** 最近一次有请求的时间（每日备份挑空闲时跑） */
   let lastActivity = Date.now();
   let doctor: DataDoctor | null = null;
+  // 后台任务登记（任务 B3）：jobs.list / jobs.cancel；清单落在 service/jobs.json，上次没跑完的读回来记成失败
+  const jobs = new JobRegistry({ bus, file: opts.dbFile === ':memory:' ? null : path.join(dataDir, 'service', 'jobs.json'), note });
+  await jobs.load();
+  /** 整库备份（VACUUM INTO 一条语句，停不下）登记成不可取消的 backup 任务 */
+  const backupJob = <T>(fn: () => Promise<T>) => jobs.run('backup', null, () => fn(), { cancellable: false });
 
   const settings = settingsRepo(repo.db);
   const readKey = opts.models?.readKey ?? (async (provider: ProviderInfo) => {
@@ -440,7 +448,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   const handlers: PartialHandlers = {
     ...createSettingsHandlers(repo.db, bus),
     ...models.handlers,
-    ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => repo.backup() }),
+    ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => backupJob(() => repo.backup()) }),
+    ...createJobHandlers(jobs),
     // 书库元数据与阅读进度（任务 16b）
     ...createLibraryHandlers(repo.db, bus),
   };
@@ -539,6 +548,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     // 转写由请求发起、在后台跑完：写库按后台排队
     writeBatch: statements => runBackground('transcribe.write', () => repo.executeBatch(statements)),
     note,
+    jobs,
     ...opts.transcribe,
   });
   Object.assign(handlers, createTranscribeHandlers(transcribe));
@@ -612,6 +622,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     exclusive: (fn) => repo.exclusive(fn),
     lastActivity: () => lastActivity,
     note,
+    asJob: backupJob,
     ...(opts.backups?.firstDelayMs !== undefined ? { firstDelayMs: opts.backups.firstDelayMs } : {}),
     ...(opts.backups?.idleMs !== undefined ? { idleMs: opts.backups.idleMs } : {}),
     ...(opts.backups?.intervalMs !== undefined ? { intervalMs: opts.backups.intervalMs } : {}),
@@ -662,6 +673,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     migrator,
     transcribe,
     dailyBackup: daily,
+    jobs,
     doctor: dataDoctor,
     probe,
     isReady: () => ready,
@@ -683,6 +695,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
       // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去
       wikiWrites.close();
       transcribe.close();
+      void jobs.close();
       feeds.close();
       wikiIndex.close();
       unsubscribeRoot();
