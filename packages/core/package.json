@@ -30,6 +30,8 @@
     "./refs": "./src/refs.ts",
     "./transcribe": "./src/transcribe/index.ts",
     "./wikiMarkup": "./src/wikiMarkup.ts",
+    "./wikiIndex": "./src/wikiIndex/index.ts",
+    "./wikiIndex/*": "./src/wikiIndex/*.ts",
     "./wikiModuleFence": "./src/wikiModuleFence.ts",
     "./wikiPhotoFence": "./src/wikiPhotoFence.ts",
     "./api": "./src/api/index.ts",

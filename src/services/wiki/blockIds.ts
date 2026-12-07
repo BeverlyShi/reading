@@ -13,6 +13,7 @@ import { splitFrontmatter } from './frontmatter';
 import { parseNativeTopic, serializeNativeTopic } from './nativeTopic';
 import type { JSONContent } from '@tiptap/react';
 import { MarkdownManager } from '@tiptap/markdown';
+import { BLOCK_ID_RE, BLOCK_ID_TAIL, stripBlockId } from '@reading/core/wikiIndex/refs';
 
 /** 复制与定位只沿列表结构深入，避免给引用块、表格内的段落叠加出处。 */
 export function isListBlock(name: string): boolean {
@@ -64,11 +65,7 @@ function isNativeCitable(node: JSONContent): boolean {
   return node.type === 'paragraph' || node.type === 'heading';
 }
 
-/** 合法的块 id：6 位小写字母数字（认的时候放宽到 4-12 位，手写的短 id 也认） */
-export const BLOCK_ID_RE = /^[a-z0-9]{4,12}$/;
-
-/** 行尾的块 id：空格 + `^` + id，后面只许有空白 */
-export const BLOCK_ID_TAIL = /[ \t]\^([a-z0-9]{4,12})[ \t]*$/;
+export { BLOCK_ID_RE, BLOCK_ID_TAIL, stripBlockId } from '@reading/core/wikiIndex/refs';
 
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -77,12 +74,6 @@ export function newBlockId(): string {
   let out = '';
   for (let i = 0; i < 6; i += 1) out += ALPHABET[Math.floor(Math.random() * ALPHABET.length)];
   return out;
-}
-
-/** 剥掉行尾的 ` ^id`；没有就原样返回 */
-export function stripBlockId(text: string): string {
-  const m = BLOCK_ID_TAIL.exec(text);
-  return m ? text.slice(0, m.index) : text;
 }
 
 /** 这一行是不是能打块 id 的顶层块：列表项、引用块、缩进代码都不是 */
