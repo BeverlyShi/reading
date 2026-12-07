@@ -10,6 +10,7 @@
  */
 
 import { wikiRules } from '@reading/core/rules';
+import { claudeMdUserArea } from '@reading/core/wiki/claudeMd';
 
 import type { WenjiApp } from './apps/registry.js';
 import { readSystemPromptBase } from './config.js';
@@ -89,6 +90,24 @@ export function rememberedSection(content: string): string | null {
   }
   const body = lines.slice(start + 1, end).join('\n').trim();
   return body ? `${lines[start].trim()}\n\n${body}` : null;
+}
+
+/**
+ * wiki 根的 CLAUDE.md → 内置助手每轮带上的部分（R2）：分过区的带整个用户区（维护区是规范全文，提示词里已经有了）；
+ * 还没分区的（迁移没跑过：命令行、老布局）照旧只带「记住的事」一节。用户区只剩空标题时返回 null（整个文件不带）。
+ */
+export function claudeMdForAgent(content: string): string | null {
+  const user = claudeMdUserArea(content);
+  if (user === null) return rememberedSection(content);
+  const meaningful = user
+    .split(/\r?\n/)
+    .filter(line => {
+      const m = /^##\s+(.+?)\s*#*\s*$/.exec(line);
+      return !(m && (REMEMBERED_HEADINGS as readonly string[]).includes(m[1]));
+    })
+    .join('\n')
+    .trim();
+  return meaningful ? user : null;
 }
 
 /** SYSTEM(.en).md 里换成 wiki 页面规范全文的占位行 */

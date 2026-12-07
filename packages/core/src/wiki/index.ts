@@ -14,7 +14,8 @@ import { constants as fsConstants, createReadStream } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { tr } from '../uiLang.js';
-import { SEED_CLAUDE, SEED_CLAUDE_EN, SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from './seed.js';
+import { freshClaudeMd } from './claudeMd.js';
+import { SEED_CLAUDE_LEGACY, SEED_CLAUDE_LEGACY_EN } from './seed.js';
 import { noteSelfWrite } from './watch.js';
 import { parseTopicDataRel } from '../wikiModuleSpec.js';
 import { isTreeOrderRel } from '../topicTreeOrder.js';
@@ -289,7 +290,8 @@ export async function wikiSeed(root: string, lang?: string | null, layout?: Wiki
   if (!(await present(claude))) {
     noteSelfWrite(claude);
     try {
-      const text = legacy ? (lang === 'en' ? SEED_CLAUDE_LEGACY_EN : SEED_CLAUDE_LEGACY) : lang === 'en' ? SEED_CLAUDE_EN : SEED_CLAUDE;
+      // 新布局：分区的新格式（维护区是规范真源，见 claudeMd.ts）；老布局照旧写老版（迁新布局时要逐字比对）
+      const text = legacy ? (lang === 'en' ? SEED_CLAUDE_LEGACY_EN : SEED_CLAUDE_LEGACY) : freshClaudeMd(lang === 'en' ? 'en' : 'zh');
       await fs.writeFile(claude, text);
     } catch (e) {
       throw new Error(tr(`写入 CLAUDE.md 失败: ${errText(e)}`, `Failed to write CLAUDE.md: ${errText(e)}`));

@@ -13,6 +13,7 @@ import { gitEnv } from '../../../wiki/index.js';
 import { startKnowledgeService, type KnowledgeService } from '../../node/runtime.js';
 import { IntentLog } from '../../node/intentLog.js';
 import { hashContent, registerRewritePage, rewritePage } from '../pageRewrite.js';
+import { claudeMdUserArea, managedBlock } from '../../../wiki/claudeMd.js';
 import { CONTENT_VERSION_KEY_PREFIX, latestContentVersion, readContentVersion } from '../runner.js';
 
 let dataDir: string;
@@ -108,6 +109,28 @@ describe('新布局老库', () => {
         { rel: '机器学习/梯度下降.md', content: 'stale', snapshot: null },
       ],
     );
+  });
+
+  it('CLAUDE.md 分区（版本 5）：先备份再拆；维护区被改过，下次服务起来挪进用户区再换新', async () => {
+    const svc = await start();
+    await svc.migrator.idle();
+    const text = await read('CLAUDE.md');
+    expect(text.startsWith(managedBlock('zh'))).toBe(true);
+    expect(claudeMdUserArea(text)).toContain('# 规范');
+    const backups = await fs.readdir(path.join(root, '.reading', 'backup'));
+    expect(backups).toHaveLength(1);
+    expect(await read(`.reading/backup/${backups[0]}`)).toContain('# 规范');
+    await svc.settle();
+    svc.close();
+
+    // 有人改了维护区：下次服务起来（onStart 重跑）挪进用户区，维护区换回原样
+    await fs.writeFile(path.join(root, 'CLAUDE.md'), text.replace('## 写入的分寸', '## 写入的分寸\n- 我加的'));
+    const again = await start();
+    await again.migrator.idle();
+    const fixed = await read('CLAUDE.md');
+    expect(fixed.startsWith(managedBlock('zh'))).toBe(true);
+    expect(claudeMdUserArea(fixed)).toContain('- 我加的');
+    expect(await fs.readdir(path.join(root, '.reading', 'backup'))).toHaveLength(2);
   });
 
   it('无头启动就迁移：两个迁移都跑完，版本到顶', async () => {
@@ -226,7 +249,7 @@ describe('老布局老库', () => {
     // 老布局的根：CLAUDE.md 不动（迁新布局时要逐字比对老规范）
     expect(await read('CLAUDE.md')).toContain(CONCEPT_RULE);
     expect(await readContentVersion(svc.repo.db, root)).toBe(1);
-    expect(svc.migrator.lastResult?.deferred).toEqual(['retire-knowledge-pages']);
+    expect(svc.migrator.lastResult?.deferred).toEqual(['retire-knowledge-pages', 'claude-md-sections']);
 
     // 用户整理完布局（界面写完成标记）→ 下次启动接着迁
     await svc.repo.db.execute('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [`wiki_layout_v2_done:${root}`, '1']);

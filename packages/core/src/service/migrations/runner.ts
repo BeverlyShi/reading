@@ -29,6 +29,7 @@ import { relationsMigration } from './relations.js';
 import { retireKnowledgeMigration } from './retireKnowledge.js';
 import { learningPlansMigration } from './learningPlans.js';
 import { candidatePageRels, classifyPage, type ScannedPage, type WikiScan } from './scan.js';
+import { claudeMdMigration } from './claudeMd.js';
 import { sourcePagesMigration } from './sourcePages.js';
 import type { ContentMigration, MigrationContext, PlanRunner, UiLanguage } from './types.js';
 
@@ -38,6 +39,7 @@ export const CONTENT_MIGRATIONS: readonly ContentMigration[] = [
   retireKnowledgeMigration,
   sourcePagesMigration,
   learningPlansMigration,
+  claudeMdMigration,
 ];
 
 export const CONTENT_VERSION_KEY_PREFIX = 'wiki_content_version:';
@@ -102,6 +104,8 @@ export class ContentMigrator {
   private sweepTimer: ReturnType<typeof setTimeout> | null = null;
   /** 重跑里失败过的（根 + 页）：本次会话不再重试，免得每次文件变动都报一遍 */
   private readonly sweepFailed = new Set<string>();
+  /** 这次服务起来后已经跑过 onStart 重跑的根 */
+  private readonly started = new Set<string>();
   /** 最近一次跑完的结局（测试与诊断用） */
   lastResult: MigrationRunResult | null = null;
 
@@ -128,8 +132,15 @@ export class ContentMigrator {
           try {
             const root = await readSetting(this.opts.db, 'wiki_root');
             if (root) {
+              const onStart = this.started.has(root) ? [] : this.migrations.filter((m) => m.watch?.onStart && !sweep.includes(m.id)).map((m) => m.id);
+              this.started.add(root);
               this.lastResult = await this.runFor(root);
               if (sweep.length > 0) this.lastResult = await this.sweepFor(root, sweep);
+              // 起来后的那次重跑：没改什么就不顶掉上面的结局
+              if (onStart.length > 0) {
+                const swept = await this.sweepFor(root, onStart);
+                if (swept.changed.length > 0 || swept.planned > 0 || swept.failures.length > 0) this.lastResult = swept;
+              }
             }
           } catch (e) {
             this.opts.note?.({ kind: 'content-migration-failed', error: errText(e) });

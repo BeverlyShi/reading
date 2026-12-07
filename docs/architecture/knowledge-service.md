@@ -244,6 +244,7 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 | 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
 | 3 | `legacy-source-pages` | `sources/X.md`（内容总结）迁成总结：新布局落进书所在的主题文件夹（不在主题里进 `待整理/`），老布局落 `输出/` 并写页头 topic；去 `book_id`、正文开头补书链接；反链、待办、主题介绍跟着改，状态行改键。盯着 `sources/*.md` |
 | 4 | `learning-plan-folders` | 老结构学习计划（`<主题>/.data/plan.json`）装进计划文件夹：指南与单元挪进去，写 `plan-<id>` / `progress-<id>` 与登记表 `plans`，老数据改名 `.bak`；每次跑顺带把改了名的计划文件夹对回登记表。盯着 `.data/plan(s).json` 与挪动 |
+| 5 | `claude-md-sections` | wiki 根 CLAUDE.md 分成 app 维护区（两个注释标记之间：规范全文 + 指纹 + 语言，`core/wiki/claudeMd.ts`）与用户区。逐字等于历史模板整份换新；改过的按二级标题切节，模板里有的节由维护区接替，不认识的节与「记住的事」原样进用户区；拆之前整份备份到 `.reading/backup/CLAUDE-<时间>.md`。版本过了也盯着 CLAUDE.md，且每次服务起来再跑一遍（`watch.onStart`）：规范更新只换维护区；维护区被改过（指纹不符）先把改过的那份降级标题挪进用户区再换新。要等布局整理完（老布局停在 4）。新根播种直接写新格式。内置助手每轮带整个用户区（`claudeMdForAgent`） |
 
 界面跟随这些批次（标签、最近、固定主题按 move 换键）随任务 14b 一起做；界面的树与索引照旧
 跟着服务批次更新。老数据改名 `.bak` 时，正开着那个计划模块的界面可能把它当外部删除出一张批注卡（启动时迁移先于打开页面，实际很少遇到）。
@@ -305,6 +306,7 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
   （`packages/agent/src/tools/bashReconcile.ts`）；界面监听收到 wikiFs 批次也调，再只做界面自己那份（界面状态改键、刷新树、
   通知开着的页、导入新放进来的原文、提示文件不见了）。同一批改动先后被两方对账只做一次（ReconciledMemory 记 60 秒）。
   编辑者归属仍由监听按指纹判（没人认领的改动算 AI），「没人认领的算用户」要等 W3 有了每轮边界再做。
+- **原文快照只读**（R2，规范 r:08）：页头 `type: source` 的网页正文 / 转写稿，AI（origin 不是 ui）经 `pages.write` 或规划型命令（Planner.write kind ai）改它一律拒绝（precondition_failed，文字让模型另写总结引用它）；用户在界面里改不拦。判定 `wikiWrite/messages.ts` 的 isSourceSnapshotText（老布局 `sources/` 下是内容总结，不算）。
 - **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
   动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。
 - **从界面搬来的纯规则**（界面原位置再导出，一份代码）：审查引擎 `core/review/`、名字解析 `wikiIndex/names.ts`、

@@ -161,7 +161,8 @@ describe('内容总结迁成总结（老布局）', () => {
     await svc.migrator.idle();
     expect(await read('输出/论文.md')).toBe('---\ntopic: 注意力\n---\n\n总结，见 [[book:b1]]。\n\n相关：[[别的页]]\n');
     expect(await exists('sources/论文.md')).toBe(false);
-    expect(await readContentVersion(svc.repo.db, root)).toBe(latestContentVersion());
+    // 版本 5（CLAUDE.md 分区）要等布局整理完，老布局停在 4
+    expect(await readContentVersion(svc.repo.db, root)).toBe(4);
   });
 
   it('标题已被别的页占了就叫「X 2」，按路径链着旧页的（含待办）改到新位置', async () => {
