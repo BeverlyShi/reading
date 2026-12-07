@@ -3,7 +3,7 @@
  *
  * 一个子进程只开一个聊天会话：换会话就把旧的关掉再开新的（Pi 一进程只加载一次，配置目录全程不变）。
  * 后台任务（模块请助手做事）另开只读会话，单独排队（见 taskRunner.ts），关掉、切换聊天不影响它们。
- * 写工具照旧经本机 17872 交给 app 执行，和命令行、Claude 桌面版走同一条路。
+ * 写工具照旧经本机 17872 交给 app 执行，和命令行、Claude 桌面版走同一条路；write / edit 改 wiki 页面经服务端口走 pages.write。
  * 消息约定见 @reading/core/agent。
  */
 
@@ -31,6 +31,7 @@ import { taskSessionsDir } from './paths.js';
 import { createRoundTracer, type RoundTracer } from './phoenixTrace.js';
 import { deleteSession, listSessions, renameSession } from './sessions.js';
 import { createTaskRunner } from './taskRunner.js';
+import { setWikiWriteClient } from './tools/wikiWriter.js';
 
 export interface HostPort {
   post(message: AgentHostMessage): void;
@@ -47,6 +48,8 @@ export function connectModelService(port: HostPort): PortApiClient | null {
   if (!port.onServicePort) return null;
   const client = createPortApiClient({ origin: 'agent' });
   port.onServicePort(p => client.attach(fromEmitterPort(p)));
+  // write / edit 改 wiki 页面也经这条连接交给服务（pages.write，记成 AI 编辑；见 tools/wikiWriter.ts）
+  setWikiWriteClient(client);
   setAgentModelSource({
     async resolve(id) {
       const r = await client.call('models.agentModel', { model: id });

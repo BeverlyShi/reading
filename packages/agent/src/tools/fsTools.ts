@@ -10,6 +10,9 @@
  *
  * read 碰到 wiki 里的 PDF / EPUB / 音视频，换成读它的文字版（给了 bookTexts 才换，见 bookTextRead.ts）：
  * 目标路径换成文字版文件再交给 Pi 原来的 read，offset / limit 照常生效，返回最前面加一行说明。
+ *
+ * read 读到 wiki 里的页面（页面、主题介绍、速递、组件页、CLAUDE.md）时把整份文件的指纹记进「读过的版本」
+ * （给了 versions 才记，见 wikiWriter.ts）：write 覆盖已有页面要凭它，读一部分也按整份文件算。
  */
 
 import { constants, existsSync } from 'node:fs';
@@ -26,6 +29,7 @@ import type {
 
 import { expandToAbsolute, isReadable } from '../extensions/guard.js';
 import type { BookTextReader } from './bookTextRead.js';
+import { wikiPageRel, type ReadVersions } from './wikiWriter.js';
 
 export interface FsToolFactories {
   createReadToolDefinition: typeof CreateRead;
@@ -106,6 +110,8 @@ export function createFsTools(
     bookTexts?: BookTextReader;
     /** 给不给 ls / find / grep；有 bash 的会话不给（默认给） */
     listing?: boolean;
+    /** 读过的版本（cwd 即 wiki 根）；不给不记 */
+    versions?: ReadVersions;
   },
 ): ToolDefinition[] {
   const { cwd, readRoots } = opts;
@@ -113,7 +119,10 @@ export function createFsTools(
     operations: {
       readFile: async p => {
         assertReadable(p, readRoots);
-        return readFile(p);
+        const buf = await readFile(p);
+        const rel = opts.versions ? wikiPageRel(p, cwd) : null;
+        if (rel) opts.versions!.note(rel, buf.toString('utf8'));
+        return buf;
       },
       access: async p => {
         assertReadable(p, readRoots);

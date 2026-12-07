@@ -2,9 +2,10 @@
  * codeTools.ts — 写文件与执行命令：write / edit / bash（Agent 系统重构第 1 批起 wiki 页面直接用它们写）。
  *
  *  - write / edit：能写 wiki 根目录（.git 除外）和工作区，相对路径按 wiki 根目录解析，底层操作再查一遍真实路径；
- *    写完 wiki 里的 .md 跑和 edit_page 同一套检查（core 的 checkWikiFile），文件照样写进去，问题与改法附在结果里；
- *    速递通过检查后写回规范化的全文（角标换成完整 ID、补页头）。页面的新建 / 修改认出来放进 details.pageChanges，
- *    界面据此出页面卡片。索引、审查批注靠 app 的 wiki 目录监听（助手子进程写盘 = 外部改动）。
+ *    wiki 里的页面、主题介绍、速递、组件页、CLAUDE.md 经 wikiWriter.ts 落盘（app 里 = 服务的 pages.write，带指纹防撞写）。
+ *    落盘前在内存里跑和 edit_page 同一套检查（core 的 checkWikiFile）：问题不拦写入，附在结果里；
+ *    速递写的是规范化后的全文（角标换成完整 ID、补页头），一次落盘。覆盖已有页面前必须 read 过（ReadVersions）。
+ *    页面的新建 / 修改认出来放进 details.pageChanges，界面据此出页面卡片。
  *    后台会话没有 edit，write 只能新建文件（guard.ts 先拦一道，这里再拦一道）；
  *  - bash：只在对话里给，工作目录是 wiki 根目录（Pi 默认用会话目录，这里在 spawnHook 里再钉一次）；
  *    macOS 上包进沙箱（见 sandbox.ts），缓存目录指进工作区，免得 npm / pip 往家目录写被拦。
@@ -15,7 +16,7 @@
 
 import { constants, existsSync } from 'node:fs';
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { delimiter, join, relative } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import type {
   createBashToolDefinition as CreateBash,
@@ -23,14 +24,15 @@ import type {
   createWriteToolDefinition as CreateWrite,
   ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
-import { wikiFileKind, type WikiFileCheck } from '@reading/core/tools';
+import type { WikiFileCheck } from '@reading/core/tools';
 
 import { collapseCarriageReturns } from '../events.js';
-import { expandToAbsolute, isInside, realPathLoose, writeTargetIssue } from '../extensions/guard.js';
+import { expandToAbsolute, realPathLoose, writeTargetIssue } from '../extensions/guard.js';
 import type { Lang } from '../prompt.js';
 import { wrapInSandbox } from '../sandbox.js';
 import { pageChangesOf, topicChange, type ToolOverride, type WenjiToolDetails } from './tools.js';
 import { bashTopicNote, isNewTopic, topicFolders, topicWriteNote } from './topicNote.js';
+import { createWikiWriter, ReadVersions, textHash, unreadText, wikiPageRel, type WikiWriter } from './wikiWriter.js';
 
 export interface CodeToolFactories {
   createBashToolDefinition: typeof CreateBash;
@@ -46,8 +48,12 @@ export interface CodeToolOptions {
   sandboxProfile: string | null;
   /** 后台会话：不给 edit，write 只能新建 */
   createOnly?: boolean;
-  /** 写完 wiki 里一个 .md 之后的检查（agent.ts 接 core 的 checkWikiFile）；不给就不查 */
+  /** wiki 里一个 .md 落盘前的检查（agent.ts 接 core 的 checkWikiFile）；不给就不查 */
   checkWikiFile?: (rel: string, content: string, before: string | null) => Promise<WikiFileCheck>;
+  /** 这个会话读过的版本（read 工具记、这里查）；不给 = 自己建一张（只认本组工具里 edit 读过、写过的） */
+  versions?: ReadVersions;
+  /** wiki 页面的落盘口；不给 = createWikiWriter（有服务端口走服务，否则直写） */
+  writer?: WikiWriter;
   /** 换掉一次调用的执行（评测台 dry 模式拦写入） */
   override?: ToolOverride;
   lang?: Lang;
@@ -94,11 +100,14 @@ export function checkText(check: WikiFileCheck, lang: Lang = 'zh'): string {
   return lines.join('\n');
 }
 
+/** 一次写入落盘前检查的结果：附在工具结果后面的话（按 rel 交给 wikiAware） */
+type CheckNotes = Map<string, string>;
+
 /**
- * write / edit 的外层：相对路径按 wiki 根目录展开；评测台 dry 模式整件拦下；写完 wiki 里的 .md 跑检查、
- * 认出页面变化。
+ * write / edit 的外层：相对路径按 wiki 根目录展开；评测台 dry 模式整件拦下；写完 wiki 里的 .md 把落盘前检查的结果、
+ * 主题变化附上，认出页面变化。
  */
-function wikiAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
+function wikiAware(def: ToolDefinition, opts: CodeToolOptions, notes: CheckNotes): ToolDefinition {
   const inner = def.execute.bind(def);
   const name = def.name;
   return {
@@ -115,29 +124,19 @@ function wikiAware(def: ToolDefinition, opts: CodeToolOptions): ToolDefinition {
         return { content: [{ type: 'text', text: typeof result === 'string' ? result : JSON.stringify(result) }], details };
       }
       const wiki = realPathLoose(opts.wikiRoot);
-      const target = absolute ? realPathLoose(absolute) : '';
-      const rel = target && isInside(target, wiki) ? relative(wiki, target).split('\\').join('/') : '';
-      const kind = rel ? wikiFileKind(rel) : null;
-      const existed = absolute ? existsSync(absolute) : false;
-      const before = kind && existed ? await readFile(absolute, 'utf8').catch(() => null) : null;
+      const rel = absolute ? wikiPageRel(absolute, opts.wikiRoot) : null;
+      if (!rel) return inner(toolCallId, next, signal, onUpdate, ctx);
+      const existed = existsSync(absolute);
       // 写之前的主题文件夹：写完对一遍是不是新建了主题、和已有的重没重名（见 topicNote.ts）
-      const topicsBefore = kind ? topicFolders(wiki) : [];
-      const topicExisted = kind ? existsSync(join(wiki, rel.split('/')[0])) : true;
+      const topicsBefore = topicFolders(wiki);
+      const topicExisted = existsSync(join(wiki, rel.split('/')[0]));
 
+      notes.delete(rel);
       const result = await inner(toolCallId, next, signal, onUpdate, ctx);
-      if (!kind) return result;
+      const checked = notes.get(rel) ?? '';
+      notes.delete(rel);
 
-      let extra = topicWriteNote({ rel, existed, topicExisted, topicsBefore, tool: name }, opts.lang);
-      if (opts.checkWikiFile) {
-        try {
-          const after = await readFile(absolute, 'utf8');
-          const check = await opts.checkWikiFile(rel, after, before);
-          if (check.rewrite && check.rewrite !== after) await writeFile(absolute, check.rewrite, 'utf8');
-          extra = [checkText(check, opts.lang), extra].filter(Boolean).join('\n');
-        } catch (e) {
-          extra = [`${opts.lang === 'en' ? 'Post-write check failed to run' : '写后检查没跑成'}：${e instanceof Error ? e.message : String(e)}`, extra].filter(Boolean).join('\n');
-        }
-      }
+      const extra = [checked, topicWriteNote({ rel, existed, topicExisted, topicsBefore, tool: name }, opts.lang)].filter(Boolean).join('\n');
       const pageChanges = pageChangesOf(name, p, { path: rel, created: !existed });
       if (isNewTopic(rel, topicExisted)) pageChanges.unshift(topicChange(rel.split('/')[0]));
       const content = extra ? [...result.content, { type: 'text' as const, text: extra }] : result.content;
@@ -187,12 +186,48 @@ function collapseProgress(def: ToolDefinition): ToolDefinition {
 
 export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): ToolDefinition[] {
   const { wikiRoot, workspace, sandboxProfile } = opts;
+  const lang = opts.lang ?? 'zh';
+  const versions = opts.versions ?? new ReadVersions();
+  const writer = opts.writer ?? createWikiWriter(wikiRoot, lang);
+  const notes: CheckNotes = new Map();
+  /** edit 这次读到的原文（绝对路径 → 全文）：它的指纹就是这次写的 baseHash */
+  const editBase = new Map<string, string>();
+
+  /** 落盘前检查 → 一次写进去；检查结果按 rel 交给 wikiAware */
+  const writePage = async (absolute: string, rel: string, content: string, before: string | null, baseHash: string | null) => {
+    let final = content;
+    let note = '';
+    if (opts.checkWikiFile) {
+      try {
+        const check = await opts.checkWikiFile(rel, content, before);
+        if (check.rewrite) final = check.rewrite;
+        note = checkText(check, lang);
+      } catch (e) {
+        note = `${lang === 'en' ? 'Pre-write check failed to run' : '写前检查没跑成'}：${e instanceof Error ? e.message : String(e)}`;
+      }
+    }
+    const hash = await writer.writePage({ absolute, rel, content: final, baseHash });
+    versions.noteHash(rel, hash);
+    notes.set(rel, note);
+  };
+
   const write = pi.createWriteToolDefinition(wikiRoot, {
     operations: {
       writeFile: async (p, content) => {
         assertWritable(p, opts);
-        if (opts.createOnly && existsSync(p)) throw new Error(`后台任务只能新建文件，${p} 已经存在。`);
-        await writeFile(p, content, 'utf8');
+        const existed = existsSync(p);
+        if (opts.createOnly && existed) throw new Error(`后台任务只能新建文件，${p} 已经存在。`);
+        const rel = wikiPageRel(p, wikiRoot);
+        if (!rel) {
+          await writeFile(p, content, 'utf8');
+          return;
+        }
+        if (!existed) return writePage(p, rel, content, null, null);
+        // 覆盖已有页面：必须读过，带读到的那一版的指纹
+        const base = versions.get(rel);
+        if (!base) throw new Error(unreadText(rel, lang));
+        const before = await readFile(p, 'utf8').catch(() => null);
+        return writePage(p, rel, content, before, base);
       },
       mkdir: async dir => {
         assertWritable(dir, opts);
@@ -200,17 +235,33 @@ export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): T
       },
     },
   });
-  const tools: ToolDefinition[] = [wikiAware(write as ToolDefinition, opts)];
+  const tools: ToolDefinition[] = [wikiAware(write as ToolDefinition, opts, notes)];
   if (!opts.createOnly) {
     const edit = pi.createEditToolDefinition(wikiRoot, {
       operations: {
         readFile: async p => {
           assertWritable(p, opts);
-          return readFile(p);
+          const buf = await readFile(p);
+          const rel = wikiPageRel(p, wikiRoot);
+          if (rel) {
+            const text = buf.toString('utf8');
+            editBase.set(realPathLoose(p), text);
+            versions.note(rel, text);
+          }
+          return buf;
         },
         writeFile: async (p, content) => {
           assertWritable(p, opts);
-          await writeFile(p, content, 'utf8');
+          const rel = wikiPageRel(p, wikiRoot);
+          if (!rel) {
+            await writeFile(p, content, 'utf8');
+            return;
+          }
+          const key = realPathLoose(p);
+          const before = editBase.get(key);
+          editBase.delete(key);
+          if (before === undefined) throw new Error(unreadText(rel, lang));
+          return writePage(p, rel, content, before, textHash(before));
         },
         access: async p => {
           assertWritable(p, opts);
@@ -218,7 +269,7 @@ export function createCodeTools(pi: CodeToolFactories, opts: CodeToolOptions): T
         },
       },
     });
-    tools.push(wikiAware(edit as ToolDefinition, opts));
+    tools.push(wikiAware(edit as ToolDefinition, opts, notes));
   }
   if (workspace) {
     const bash = pi.createBashToolDefinition(wikiRoot, {

@@ -250,6 +250,12 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 - **git**：命令收尾提交一次；`commit: false` 的写（编辑器自动保存）停笔 6 秒同一个根统一提交。
 - **自动保存**（`useWikiAutoSave`）：带着基线（编辑器知道的盘上那一版）走 `pages.write`；撞写转成 `noteExternalWrite`，
   编辑器挂撞写提示条、暂停自动保存；「保留我的」= `forceNextWikiWrite`，下一笔 baseHash 为 null。没有服务（测试、浏览器预览）照旧直写。
+- **内置助手的 write / edit**（架构 v2 · 助手写入经服务 W1，`packages/agent/src/tools/wikiWriter.ts`）：改 wiki 页面、主题介绍、
+  速递、组件页、根 CLAUDE.md（`wikiFileKind` 认得的 .md）时，经助手自己的服务端口（origin agent）先 `system.info` 核对根没换、
+  再 `pages.write`（`commit: false`，停笔统一提交）。会话记「读过的版本」（read 读 wiki 页面、edit 读原文、写成功各记一笔）：
+  edit 带它这次读到的指纹；write 覆盖已有页面必须读过、带表里的指纹，没读过就拒绝；新建不带指纹，发出前确认盘上没有
+  （服务那边 null 是明知覆盖）。格式检查与速递规范化在落盘前做，只写一次。服务重启拿到 unavailable 等 1 秒重试一次，
+  不退回直写；断线前其实已写进去的当写成。命令行、评测台没有服务端口，直写，但同样守指纹。bash 的挪 / 删仍直接动盘（W2 改成事后对账进服务）。
 - **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
   动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。
 - **从界面搬来的纯规则**（界面原位置再导出，一份代码）：审查引擎 `core/review/`、名字解析 `wikiIndex/names.ts`、
