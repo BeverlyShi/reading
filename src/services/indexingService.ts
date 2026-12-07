@@ -39,7 +39,7 @@
 import { invoke } from '@/platform';
 import { toast } from 'sonner';
 import i18n from '@/i18n';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { getDb } from './db';
 import { annotateAllChapters, annotateChapterUnits } from './sentenceExtractor';
 import { extractChapters } from './deepParse/chapterExtractor';
@@ -99,7 +99,7 @@ function needsCtxRebuild(status: { embeddingModel: string | null } | null | unde
 // ── 阶段一：句子预标注 + 语义分块 ───────────────────────────────────────
 
 export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   // 照片集没有正文可分块
   if (book.format === 'photos' || book.format === 'image' || book.format === 'file') return;
 
@@ -203,7 +203,7 @@ export async function runPhase1(book: Book, getEpubBook?: () => any): Promise<vo
  * 失败静默，不影响索引主流程。
  */
 export async function backfillBookLanguage(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   try {
     const db = await getDb();
     const rows = await db.select<Array<{ text: string }>>(
@@ -255,7 +255,7 @@ async function backfillChunkFts(bookId: string): Promise<void> {
 }
 
 export async function runBackfill(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
 
   await backfillChunkFts(bookId);
 
@@ -295,7 +295,7 @@ export async function runBackfill(bookId: string): Promise<void> {
  * 不退回就等于「内容换了、索引还是旧的」。
  */
 export async function resetBookIndex(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   try {
     await db.execute(
@@ -368,7 +368,7 @@ export async function settleIndexing(bookId: string): Promise<void> {
  * 超大书提示仅在 phase1 未完成时触发。
  */
 export async function ensureBookIndexed(book: Book, opts?: { getEpubBook?: () => any }): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
 
   const bookId = book.id;
   const status = await getMmBookStatus(bookId);
@@ -407,7 +407,7 @@ export async function ensureBookIndexed(book: Book, opts?: { getEpubBook?: () =>
  * 本函数顺序遍历，避免并发压爆 embedding 代理。
  */
 export async function ensureBooksIndexed(books: Book[]): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
 
   for (const book of books) {
     // 会话内每本只扫一次

@@ -13,7 +13,7 @@
  */
 
 import { executeBatchAtomic, getDb, type BatchStatement } from '@/services/db';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { applyRelMoves } from './wikiLayout';
 
 /** 一页被谁编辑过。两位都为假的页面在 UI 上什么都不出（静默） */
@@ -44,18 +44,18 @@ interface StateRow {
 export function createPageAttributionPorts(): PageAttributionPorts {
   return {
     select: async <T>(sql: string, params: unknown[]): Promise<T> => {
-      if (!isTauri()) return [] as T;
+      if (!isDesktop()) return [] as T;
       const db = await getDb();
       return await db.select<T>(sql, params);
     },
     executeBatch: async (statements: BatchStatement[]) => {
-      if (!isTauri() || statements.length === 0) return;
+      if (!isDesktop() || statements.length === 0) return;
       await executeBatchAtomic(statements);
     },
   };
 }
 
-/** 内容指纹：SHA-256 十六进制。Tauri WebView 与 vitest 都有 crypto.subtle */
+/** 内容指纹：SHA-256 十六进制。Electron 与 vitest 都有 crypto.subtle */
 export async function hashContent(content: string): Promise<string> {
   const bytes = new TextEncoder().encode(content);
   const digest = await crypto.subtle.digest('SHA-256', bytes);

@@ -12,8 +12,8 @@
  * 打开时看一眼，有残留就再跑一次（下载侧幂等，已下过的图不会重下）。
  */
 
-import { convertFileSrc, invoke } from '@/platform';
-import { isTauri } from './env';
+import { invoke, localFileUrl } from '@/platform';
+import { isDesktop } from './env';
 import { getContentRawText } from './contentRawService';
 import { updateArticleRawText } from './bookService';
 
@@ -64,7 +64,7 @@ export function imageFileName(url: string): string {
  * 把改写后的 HTML 写回 raw_text——只动 src、不动文字，故**不触发重索引**。
  */
 export async function localizeArticleImages(bookId: string, sourceUrl?: string): Promise<number> {
-  if (!isTauri() || !bookId || localizing.has(bookId)) return 0;
+  if (!isDesktop() || !bookId || localizing.has(bookId)) return 0;
   localizing.add(bookId);
   try {
     const raw = await getContentRawText(bookId);
@@ -90,7 +90,7 @@ export async function localizeArticleImages(bookId: string, sourceUrl?: string):
             destDir: bookId,
             fileName: imageFileName(src),
           });
-          local = convertFileSrc(path);
+          local = localFileUrl(path);
         } catch (err) {
           console.warn('[articleImage] image download failed, keeping remote URL:', src, err);
         }

@@ -200,7 +200,7 @@ export function useEpub(
     const src = source;
     let cancelled = false;
     let handleWindowResize: (() => void) | null = null;
-    let unlistenTauriResize: (() => void) | null = null;
+    let unlistenWindowResize: (() => void) | null = null;
     let selectionListenerCleanup: (() => void) | null = null;
     // AbortController for managing wheel/mousemove listeners in rendered callback.
     // Prevents duplicate listeners when rendered fires multiple times (resize, etc).
@@ -455,20 +455,19 @@ export function useEpub(
         };
         window.addEventListener('resize', handleWindowResize, { passive: true });
 
-        // Tauri WKWebView 不会触发 window.resize 事件。
-        // 用 Tauri 原生 API —— getCurrentWindow().onResized() 作为替代。
-        unlistenTauriResize = null;
+        // 再接一路壳的窗口缩放事件（换壳前的 WKWebView 不触发 window.resize，留着无害）。
+        unlistenWindowResize = null;
         try {
           const { onWindowResized } = await import('@/platform');
-          unlistenTauriResize = await onWindowResized(() => {
+          unlistenWindowResize = await onWindowResized(() => {
             handleWindowResize?.();
           });
         } catch (err) {
-          // 非 Tauri 环境（浏览器）import 会失败，静默忽略
+          // 拿不到就静默忽略（浏览器预览里是空实现）
         }
 
         // ── ResizeObserver（兜底方案）───────────────────────────
-        // 直接监听容器 div 的尺寸变化。无论 window.resize 还是 Tauri
+        // 直接监听容器 div 的尺寸变化。无论 window.resize 还是窗口
         // onResized 是否触发，容器尺寸变化 ResizeObserver 一定捕获。
         if (containerRef.current) {
           const ro = new ResizeObserver(() => {
@@ -511,9 +510,9 @@ export function useEpub(
         window.removeEventListener('resize', handleWindowResize);
         handleWindowResize = null;
       }
-      if (unlistenTauriResize) {
-        unlistenTauriResize();
-        unlistenTauriResize = null;
+      if (unlistenWindowResize) {
+        unlistenWindowResize();
+        unlistenWindowResize = null;
       }
       resizeObserverRef.current?.disconnect();
       resizeObserverRef.current = null;

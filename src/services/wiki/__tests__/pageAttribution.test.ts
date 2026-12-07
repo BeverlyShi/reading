@@ -116,7 +116,7 @@ describe('reconcile', () => {
 
   it('用户刚保存过：紧接着的对账不把自己的保存误判成 AI', async () => {
     await markUserEdit(ROOT, 'questions/a.md', '用户写的');
-    // 上一行走默认 ports（非 Tauri 环境下是空实现），这里换成真库再来一次
+    // 上一行走默认 ports（非桌面环境下是空实现），这里换成真库再来一次
     await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
     const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: '用户写的' }], ports);
 

@@ -20,7 +20,7 @@ import { parsePosition, formatPagePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -87,7 +87,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       setError(null);
       (async () => {
         try {
-          if (!isTauri()) throw new Error(t('pdf.tauriOnly'));
+          if (!isDesktop()) throw new Error(t('pdf.desktopOnly'));
           const { readFile } = await import('@/platform');
           const bytes = await readFile(resolveBookPath(book, useWikiStore.getState().root));
           const buffer = (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength

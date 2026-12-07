@@ -52,7 +52,7 @@
     "openSource": "在浏览器打开原文"
   },
   "pdf": {
-    "tauriOnly": "仅支持桌面 app",
+    "desktopOnly": "仅支持桌面 app",
     "loading": "正在加载 PDF…",
     "pageN": "第 {{page}} 页",
     "thumbnails": "页面缩略图",

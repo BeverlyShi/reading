@@ -246,7 +246,7 @@ export function AppSidebar({
     // 不画侧栏右边那条竖线：灰底侧栏贴着内容区，靠底色分开
     <Sidebar collapsible="icon" className="group-data-[side=left]:border-r-0">
       {/* 红绿灯那一行（不画灯，只让出来并留成拖拽区）：展开时右端是收起按钮，与灯同一条中线 */}
-      <div data-tauri-drag-region="deep" className="flex h-12 shrink-0 items-start justify-end px-2.5 pt-4.5">
+      <div data-drag-region="deep" className="flex h-12 shrink-0 items-start justify-end px-2.5 pt-4.5">
         {!collapsed && (
           <button
             type="button"

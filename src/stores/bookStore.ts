@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import i18n from '@/i18n';
 import * as svc from '@/services/bookService';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { youTubeVideoIdOf } from '@/services/youtube';
 import { toast } from 'sonner';
 import {
@@ -46,7 +46,7 @@ const pendingProgressWrites = new Set<Promise<unknown>>();
 
 /** 读这本书的来源：落进 wiki 的 epub / pdf 以 wiki 根 + rel_path 为准（根换了也读得到），见 bookFolders.resolveBookPath */
 export function getBookSource(book: Book): ParseSource | null {
-  if (isTauri()) return { type: 'path', path: resolveBookPath(book, useWikiStore.getState().root) };
+  if (isDesktop()) return { type: 'path', path: resolveBookPath(book, useWikiStore.getState().root) };
   const file = browserFileCache.get(book.id);
   return file ? { type: 'file', file, path: book.filePath } : null;
 }
@@ -58,7 +58,7 @@ export function getBookSource(book: Book): ParseSource | null {
  */
 let serviceChangesHooked = false;
 function hookServiceChanges(): void {
-  if (serviceChangesHooked || !isTauri()) return;
+  if (serviceChangesHooked || !isDesktop()) return;
   serviceChangesHooked = true;
   getApi().onChange(msg => {
     if (msg.type !== 'changes') return;

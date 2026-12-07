@@ -24,7 +24,7 @@ vi.mock('@/stores/wikiIndexStore', () => ({
 vi.mock('@/stores/wikiStore', () => ({
   useWikiStore: { getState: () => ({ tree: state.tree, refreshTree: mocks.refreshTree }) },
 }));
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('@/services/topics/topicFileOps', () => ({ makeFolder: mocks.makeFolder }));
 vi.mock('@/services/topics/createOutput', () => ({ folderOutputFileContent: () => '---\ncreated_at: 2026-12-01\n---\n\n' }));
 vi.mock('@/services/topics/createTopic', () => ({

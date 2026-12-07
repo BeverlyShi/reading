@@ -34,7 +34,7 @@ vi.mock('@/platform', async importOriginal => ({
   invoke: (...a: unknown[]) => mocks.invokeMock(...a),
 }));
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), error: vi.fn() } }));
-vi.mock('../env', () => ({ isTauri: () => true }));
+vi.mock('../env', () => ({ isDesktop: () => true }));
 vi.mock('../db', () => ({
   getDb: vi.fn().mockResolvedValue({
     select: (...a: unknown[]) => mocks.selectMock(...a),

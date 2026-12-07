@@ -22,8 +22,8 @@ export const PURIFY_CONFIG = {
   ALLOWED_ATTR: ['href', 'src', 'alt', 'title', 'class', 'id', 'target', 'rel', 'width', 'height', 'loading', 'referrerpolicy', 'style'],
   FORBID_TAGS: ['script', 'style', 'iframe', 'form', 'input', 'button', 'select', 'textarea'],
   // 在 DOMPurify 默认协议白名单（http/https/mailto/tel/... ）基础上补 asset：图片本地化后
-  // convertFileSrc 产出的 src 在 macOS 上是 `asset://localhost/<路径>`（Windows 侧是
-  // `http://asset.localhost/...`，走 http 分支本就放行），不放行会被消毒成空图。
+  // 正文里存的是 localFileUrl 产出的 `asset://localhost/<路径>`，不放行会被消毒成空图。
+  // 换壳前 Tauri 的 Windows 版存过 `http://asset.localhost/...`，走 http 分支本就放行。
   ALLOWED_URI_REGEXP:
     /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|asset):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i,
 };

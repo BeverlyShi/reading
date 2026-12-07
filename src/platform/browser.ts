@@ -1,7 +1,7 @@
 /**
  * platform/browser.ts — 不在桌面壳里时的平台层（`pnpm dev` 纯浏览器预览、单元测试）。
  *
- * 没有主进程：命令、数据库、读写本地文件一律报错，业务侧照旧先用 isTauri() 守卫不走到这里；
+ * 没有主进程：命令、数据库、读写本地文件一律报错，业务侧照旧先用 isDesktop() 守卫不走到这里；
  * 外网请求退回浏览器自己的 fetch，弹窗退回浏览器原生的。
  */
 
@@ -16,7 +16,7 @@ export const browserPlatform: Platform = {
 
   invoke: cmd => desktopOnly(`command ${cmd}`),
   listen: async () => () => {},
-  convertFileSrc: path => path,
+  localFileUrl: path => path,
 
   openDatabase: () => desktopOnly('database'),
   fetch: (input, init) => fetch(input, init),

@@ -13,7 +13,7 @@
 
 import { toast } from 'sonner';
 import i18n from '@/i18n';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { getAllTopics } from './bookService';
 import { isSupportedImportPath, getFileName } from './fileService';
 import { importErrorCode, importErrorText } from './importErrorMessages';
@@ -81,7 +81,7 @@ export const productionChatImportDeps: ChatImportDeps = {
     return topics.find(t => t.id === topicId)?.name ?? null;
   },
   notify: text => { toast.success(text); },
-  isDesktop: () => isTauri(),
+  isDesktop: () => isDesktop(),
   now: () => Date.now(),
 };
 

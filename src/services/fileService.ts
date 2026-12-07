@@ -1,6 +1,6 @@
 import type { ParseSource } from './parsers/base';
 import { PHOTO_EXTS, RAW_EXTS } from '@reading/core/photos/scanPlan';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import i18n from '@/i18n';
 
 // ── 受支持的导入扩展名（BEV-214）──────────────────────────────────────────────
@@ -42,7 +42,7 @@ export function isSupportedImportPath(path: string): boolean {
 }
 
 export async function pickEpubFiles(): Promise<ParseSource[]> {
-  if (isTauri()) {
+  if (isDesktop()) {
     const { openDialog: open } = await import('@/platform');
     const result = await open({
       multiple: true,
@@ -83,7 +83,7 @@ export async function pickEpubFiles(): Promise<ParseSource[]> {
 }
 
 export async function pickBookFiles(): Promise<ParseSource[]> {
-  if (isTauri()) {
+  if (isDesktop()) {
     const { openDialog: open } = await import('@/platform');
     const result = await open({
       multiple: true,
@@ -132,7 +132,7 @@ export async function pickBookFiles(): Promise<ParseSource[]> {
  * 浏览器回退沿用隐藏 input，只返回文件名（照片集流程在浏览器里不可用）。
  */
 export async function pickImportPaths(opts: { anyFormat?: boolean } = {}): Promise<string[]> {
-  if (isTauri()) {
+  if (isDesktop()) {
     const { openDialog: open } = await import('@/platform');
     const result = await open({
       multiple: true,

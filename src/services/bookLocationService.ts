@@ -9,7 +9,7 @@
  */
 
 import { executeBatchAtomic, getDb, type BatchStatement } from '@/services/db';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -33,7 +33,7 @@ export function notifyBookLocationsChanged(): void {
 
 /** 全部已落盘原文的位置：书 id → rel_path（rel_path 为空的不在里面） */
 export async function getBookLocations(): Promise<Map<string, string>> {
-  if (!isTauri()) return new Map();
+  if (!isDesktop()) return new Map();
   const db = await getDb();
   const rows = await db.select<Array<{ id: string; rel_path: string }>>(
     "SELECT id, rel_path FROM books WHERE rel_path IS NOT NULL AND rel_path != ''",
@@ -43,7 +43,7 @@ export async function getBookLocations(): Promise<Map<string, string>> {
 
 /** 记一本书的位置（导入 / 迁移落盘后）。relPath 为 null = 文件不见了（书留在库里） */
 export async function setBookLocation(bookId: string, relPath: string | null, fileHash: string | null): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   await db.execute('UPDATE books SET rel_path = ?, file_hash = ? WHERE id = ?', [relPath, fileHash, bookId]);
   notifyBookLocationsChanged();
@@ -56,7 +56,7 @@ export function wikiAbsPath(root: string, rel: string): string {
 
 /** 记一本书的文件路径（epub / pdf 落进 wiki 后指向副本，现有阅读器按它读文件） */
 export async function setBookFilePath(bookId: string, absPath: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   await db.execute('UPDATE books SET file_path = ? WHERE id = ?', [absPath, bookId]);
 }
@@ -110,7 +110,7 @@ export function rekeyBookLocationStatements(moves: ReadonlyArray<{ from: string;
 
 export async function rekeyBookLocations(moves: ReadonlyArray<{ from: string; to: string }>, root?: string): Promise<void> {
   const statements = rekeyBookLocationStatements(moves, root);
-  if (!isTauri() || statements.length === 0) return;
+  if (!isDesktop() || statements.length === 0) return;
   await executeBatchAtomic(statements);
   notifyBookLocationsChanged();
 }
@@ -125,7 +125,7 @@ export function clearBookLocationStatements(rels: readonly string[]): BatchState
 
 export async function clearBookLocations(rels: readonly string[]): Promise<void> {
   const statements = clearBookLocationStatements(rels);
-  if (!isTauri() || statements.length === 0) return;
+  if (!isDesktop() || statements.length === 0) return;
   await executeBatchAtomic(statements);
   notifyBookLocationsChanged();
 }

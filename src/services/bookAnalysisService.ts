@@ -7,7 +7,7 @@
  */
 
 import { getDb } from './db';
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import type { ChapterReadStatus, MmBookStatus } from '../types/mindmap';
 
 // ── 类型转换工具 ─────────────────────────────────────────────────────────────
@@ -27,7 +27,7 @@ function rowToMmBookStatus(r: Record<string, unknown>): MmBookStatus {
 
 /** 写入 / 更新已读章节状态（供阅读统计使用）*/
 export async function upsertChapterReadStatus(status: ChapterReadStatus): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   await db.execute(
     `INSERT INTO chapter_read_status
@@ -51,7 +51,7 @@ export async function upsertChapterReadStatus(status: ChapterReadStatus): Promis
 
 /** 读取书籍的导入处理状态 */
 export async function getMmBookStatus(bookId: string): Promise<MmBookStatus | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const db = await getDb();
   const rows = await db.select<Record<string, unknown>[]>(
     `SELECT * FROM mm_book_status WHERE book_id = ?`,
@@ -108,7 +108,7 @@ export async function getBookIndexStates(
   bookIds: string[],
 ): Promise<Map<string, BookIndexState>> {
   const states = new Map<string, BookIndexState>();
-  if (bookIds.length > 0 && isTauri()) {
+  if (bookIds.length > 0 && isDesktop()) {
     try {
       const db = await getDb();
       const rows = await db.select<Record<string, unknown>[]>(
@@ -140,7 +140,7 @@ export interface BookIndexStatusRow {
  * core 的 tools/indexState.ts，app 与无头 MCP 共用同一份，两侧口径不会漂。
  */
 export async function listBookIndexStatus(): Promise<BookIndexStatusRow[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   const rows = await db.select<Record<string, unknown>[]>(
     'SELECT book_id, embedding_status, phase1_done FROM mm_book_status',
@@ -154,7 +154,7 @@ export async function listBookIndexStatus(): Promise<BookIndexStatusRow[]> {
 
 /** 标记阶段一（分块）完成 */
 export async function markPhase1Done(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const now = Date.now();
   await db.execute(
@@ -171,7 +171,7 @@ export async function updateEmbeddingStatus(
   status: MmBookStatus['embeddingStatus'],
   model: string | null,
 ): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const now = Date.now();
   await db.execute(
@@ -188,7 +188,7 @@ export async function updateEmbeddingStatus(
 /** BEV-380：标记该书已跑过一次正文语言检测（无论结果是否成功回填 books.language），
  *  避免存量回填在 ensureBooksIndexed 每次遍历时对同一本书反复重算 */
 export async function markLanguageBackfilled(bookId: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const now = Date.now();
   await db.execute(
@@ -201,7 +201,7 @@ export async function markLanguageBackfilled(bookId: string): Promise<void> {
 
 /** 写入处理错误信息 */
 export async function setBookStatusError(bookId: string, error: string): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   const db = await getDb();
   const now = Date.now();
   await db.execute(

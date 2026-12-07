@@ -10,7 +10,7 @@ import type { Book } from '@/types/book';
 import { useBookStore } from '../bookStore';
 
 vi.mock('@/services/bookService', () => ({ markBookOpened: vi.fn(async () => {}) }));
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('@/services/transcriptionService', () => ({
   startTranscription: vi.fn(),
   startPodcastTranscription: vi.fn(),

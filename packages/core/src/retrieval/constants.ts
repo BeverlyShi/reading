@@ -1,7 +1,7 @@
 /**
  * retrieval/constants.ts — 检索核心的共享常量（BEV-378 A1）。
  *
- * 从 semanticSearchService.ts 抽出，供产品（Tauri 适配器）与评测（Node 适配器）共用，
+ * 从 semanticSearchService.ts 抽出，供产品（桌面 app 适配器）与评测（Node 适配器）共用，
  * 避免两边各自硬编码一份、随时间漂移。
  */
 

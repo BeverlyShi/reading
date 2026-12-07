@@ -9,7 +9,7 @@ import type { ModuleCallContext } from '../moduleActions';
 const disk = vi.hoisted(() => ({ files: new Map<string, string>() }));
 const task = vi.hoisted(() => ({ run: vi.fn() }));
 
-vi.mock('@/services/env', () => ({ isTauri: () => false }));
+vi.mock('@/services/env', () => ({ isDesktop: () => false }));
 vi.mock('@/services/agent/assistantTask', () => ({ runAssistantTask: task.run }));
 vi.mock('@/services/wiki/wikiService', () => ({
   statPaths: async (_root: string, rels: string[]) => rels.map(rel => ({ rel, kind: disk.files.has(rel) ? 'file' : null, size: null, mtimeMs: null })),

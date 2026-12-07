@@ -179,9 +179,9 @@ export function OutputDocPage({ rel, onBack, onRenamed, onOpenPage, onOpenBook, 
 
   return (
     <div className="flex flex-col h-full bg-background">
-      {/* 顶栏：返回 + 标题（可改） + 保存状态。有原生标题栏的窗口（Tauri 的 Windows）不用拖拽区 */}
+      {/* 顶栏：返回 + 标题（可改） + 保存状态。有原生标题栏的窗口不用拖拽区 */}
       <div
-        data-tauri-drag-region={needsDragRegion ? 'deep' : undefined}
+        data-drag-region={needsDragRegion ? 'deep' : undefined}
         className={cn(
           'flex items-center gap-2 h-14 pt-2 shrink-0 px-3 border-b border-border',
         )}

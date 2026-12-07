@@ -12,7 +12,7 @@ import { countOutputCitations } from '@/components/wiki/OutputCitations';
 import { buildWikiIndex, type WikiIndex, type WikiIndexPorts } from '@/services/wiki/wikiIndex';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
-// 关系图会查书名（Tauri）：这里只关心右栏出的是谁，桩掉即可
+// 关系图会查书名（走库）：这里只关心右栏出的是谁，桩掉即可
 vi.mock('@/services/bookService', () => ({ getBookDigests: vi.fn().mockResolvedValue([]) }));
 
 const CENTER = 'questions/久期是什么.md';

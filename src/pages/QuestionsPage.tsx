@@ -514,11 +514,11 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       {/* 不放页名（侧栏「主题」已高亮），控件行比其它页低 8px，和红绿灯错开、上方整条留给拖窗 */}
-      <div data-tauri-drag-region="deep" className="h-5.5 shrink-0" />
+      <div data-drag-region="deep" className="h-5.5 shrink-0" />
       <div ref={scrollRef} className={cn('min-h-0 flex-1 overflow-auto px-6', mapOn ? 'pb-6' : 'pb-[110px]')}>
         <section aria-label={t('home.title')}>
           {/* 地图视图：返回行和地图工具条算同一组，去掉区头下边距，留出来的约 10px 只是两行按钮各自的上下余量 */}
-          <div data-tauri-drag-region="deep" className={cn(ZONE_HEAD, mapOn && 'mb-0')}>
+          <div data-drag-region="deep" className={cn(ZONE_HEAD, mapOn && 'mb-0')}>
             <h1 className="sr-only">{t('home.title')}</h1>
             {!mapOn && (
               <label className="flex h-7 w-[220px] items-center gap-1.5 rounded-md border border-border bg-background px-2.5 text-muted-foreground">

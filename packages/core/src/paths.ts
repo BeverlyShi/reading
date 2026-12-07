@@ -8,7 +8,10 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-/** Tauri identifier，同时是 Electron 阶段 userData 要指向的目录名。 */
+/**
+ * 数据目录名。沿用换壳前 Tauri 的 bundle id，名字里带 tauri 但**不能改**：改了用户的库、wiki 设置、
+ * 钥匙串之外的一切本地数据都会找不到。
+ */
 export const APP_IDENTIFIER = 'com.tauri-app.reading-sby';
 
 export function getAppDataDir(): string {

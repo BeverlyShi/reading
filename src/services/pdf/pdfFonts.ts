@@ -7,6 +7,7 @@
  */
 
 import type { FontCharset } from '@embedpdf/models';
+import { localFileUrl } from '@reading/core/localFileUrl';
 
 type Platform = 'mac' | 'win' | 'other';
 
@@ -51,10 +52,6 @@ export function fontCandidates(platform: Platform, charset: number, winFontsDir 
 
 const PREFIX = 'sysfont:';
 
-export function assetUrl(path: string): string {
-  return `asset://localhost/${encodeURIComponent(path)}`;
-}
-
 /** 给 createPdfiumEngine 的 fontFallback：字体「地址」是 sysfont:<字符集>，真正读哪个文件由 fontLoader 挨个试 */
 export function systemFontFallback(platform: Platform, read: (url: string) => Uint8Array | null) {
   const fonts: Partial<Record<FontCharset, string>> = {};
@@ -66,7 +63,7 @@ export function systemFontFallback(platform: Platform, read: (url: string) => Ui
     fontLoader: (key: string): Uint8Array | null => {
       if (!key.startsWith(PREFIX)) return null;
       for (const file of fontCandidates(platform, Number(key.slice(PREFIX.length)))) {
-        const data = read(assetUrl(file));
+        const data = read(localFileUrl(file));
         if (data && data.byteLength > 0) return data;
       }
       return null;

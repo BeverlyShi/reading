@@ -24,7 +24,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useUpdateStore } from '@/stores/updateStore';
 import { checkForUpdateResult, getAppVersion } from '@/services/updater';
 import { flushDiag } from '@/services/diagSink';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 interface ApiKeySettingsDialogProps {
   open: boolean;
@@ -112,7 +112,7 @@ function TranscribeCleanupToggle() {
 function AboutSection() {
   const { t } = useTranslation('settings');
   const showUpdate = useUpdateStore(s => s.showUpdate);
-  // 非 Tauri 环境（浏览器预览）拿不到版本号，显示「—」
+  // 非桌面环境（浏览器预览）拿不到版本号，显示「—」
   const [version, setVersion] = useState<string | null>(null);
   const [checkState, setCheckState] = useState<'idle' | 'checking' | 'latest' | 'error'>('idle');
 
@@ -158,7 +158,7 @@ function AboutSection() {
 function DiagnosticsRow() {
   const { t } = useTranslation('settings');
   const [busy, setBusy] = useState(false);
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const handleExport = async () => {
     setBusy(true);
     try {

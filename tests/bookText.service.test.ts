@@ -7,7 +7,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../src/services/env', () => ({ isTauri: () => true }));
+vi.mock('../src/services/env', () => ({ isDesktop: () => true }));
 
 const invoke = vi.fn();
 vi.mock('@/platform', () => ({ invoke: (...args: unknown[]) => invoke(...args) }));

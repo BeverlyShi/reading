@@ -2,7 +2,7 @@
  * transcriptReadService.ts — BEV-217 转写阅读「读侧」：取转写句、按时间块分组、读写播放进度。
  * 与 transcriptionService（写侧/管线）分开，且 groupIntoBlocks 为纯函数便于单测。
  */
-import { isTauri } from './env';
+import { isDesktop } from './env';
 import { getDb } from './db';
 import { familyKey } from '@reading/core/api';
 import { getApi } from './api';
@@ -108,7 +108,7 @@ export function groupIntoParagraphs(segments: TranscriptSegmentInput[]): Transcr
 }
 
 async function loadSegmentRows(bookId: string): Promise<TranscriptSegmentInput[]> {
-  if (!isTauri()) return [];
+  if (!isDesktop()) return [];
   const db = await getDb();
   const rows = await db.select<
     Array<{ idx: number; start_ms: number; end_ms: number; text: string; clean_text: string | null; paragraph: number | null; speaker_id: number | null }>
@@ -141,7 +141,7 @@ export async function loadTranscriptBlocks(bookId: string): Promise<TranscriptBl
  * 读其 cfi_start（格式 `t:<ms>`）。命中不到返回 null。
  */
 export async function findTranscriptMsByQuote(bookId: string, quote: string): Promise<number | null> {
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   const q = quote.trim();
   if (!q) return null;
   const db = await getDb();
@@ -159,13 +159,13 @@ export async function findTranscriptMsByQuote(bookId: string, quote: string): Pr
 
 // ── 播放进度（红线②：用播放时间，不套 CFI）——走 settings 表，免迁移 ──────────────
 export async function getTranscriptPosition(bookId: string): Promise<number> {
-  if (!isTauri()) return 0;
+  if (!isDesktop()) return 0;
   const ms = Number(await getApi().call('settings.get', { key: familyKey('transcript_pos', bookId) }));
   return Number.isFinite(ms) && ms > 0 ? ms : 0;
 }
 
 export async function saveTranscriptPosition(bookId: string, ms: number): Promise<void> {
-  if (!isTauri()) return;
+  if (!isDesktop()) return;
   await getApi().call('settings.set', { key: familyKey('transcript_pos', bookId), value: Math.round(ms) });
 }
 
