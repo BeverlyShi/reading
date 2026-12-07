@@ -10,3 +10,4 @@ export * from './names.js';
 export * from './nativeDoc.js';
 export * from './refs.js';
 export * from './topicIntro.js';
+export * from './relationMap.js';

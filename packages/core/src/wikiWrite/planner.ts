@@ -4,8 +4,8 @@
  * 最后 build() 排成执行器认的顺序：
  *
  *   1. 结构：建文件夹、挪动、新建、删除（按规划顺序）；
- *   2. 改写：每页一次，落在它最终的位置，before 是盘上原本的全文（撞写防护按它比）；
- *   3. SQL：wiki_page_state 跟着挪动改键（按挪动顺序合成一份映射）、原文位置换前缀 / 置空、各页的归属语句、其他行；
+ *   2. SQL：wiki_page_state 跟着挪动改键（按挪动顺序合成一份映射）、原文位置换前缀 / 置空、新建页的归属语句、其他行；
+ *   3. 改写：每页一次，落在它最终的位置，before 是盘上原本的全文（撞写防护按它比），归属语句跟着这一页；
  *   提交点 ——
  *   4. 收尾：删整个文件夹、删原文文件、删书、删主题分组行、左栏顺序、地图坐标、git 提交。
  *
@@ -22,6 +22,7 @@ import {
   clearBookLocationStatements,
   moveStateStatements,
   rekeyBookLocationStatements,
+  restoreStateStatements,
   userEditStatements,
   type PageStateRow,
   type RelMove,
@@ -354,6 +355,7 @@ export class Planner {
   async build(message: string | null): Promise<WikiTxn> {
     const root = this.ctx.root;
     const ops: WikiOp[] = [...this.struct];
+    const writeOps: WikiOp[] = [];
     const stateRows = new Map(this.ctx.stateRows.map(row => [row.rel, row]));
     const stateStatements: TxnStatement[] = [];
     for (const [rel, w] of this.writes) {
@@ -367,7 +369,12 @@ export class Planner {
         state = await appRewriteStatements(root, row ? { ...row, rel } : undefined, { before: w.disk, after: w.after },
           snapshot => transforms.reduce((acc, fn) => fn(acc), snapshot));
       }
-      ops.push({ op: 'write', rel, before: w.disk, after: w.after, ...(w.soft ? { soft: true } : {}), ...(state.length ? { state } : {}) });
+      const stateUndo = state.length ? restoreStateStatements(root, rel, stateRows.get(w.origin)) : [];
+      writeOps.push({
+        op: 'write', rel, before: w.disk, after: w.after,
+        ...(w.soft ? { soft: true } : {}),
+        ...(state.length ? { state, stateUndo } : {}),
+      });
     }
     for (const [rel, c] of this.created) {
       if (this.noAttribution.has(rel)) continue;
@@ -391,7 +398,9 @@ export class Planner {
       ...this.sql,
     ];
     const undo = [...this.sqlUndo, ...this.clearUndo, ...booksUndo, ...stateMove.undo];
+    // SQL 排在改写之前：页面挪了又改写时，先把它的行挪到新位置，改写的归属语句再落在新位置上（反过来挪行会盖掉新指纹）
     if (statements.length > 0) ops.push({ op: 'sql', statements, ...(undo.length ? { undo } : {}) });
+    ops.push(...writeOps);
     const finish = [...this.finish];
     if (message && (ops.length > 0 || finish.some(op => op.op !== 'treeOrder' && op.op !== 'mapRemap'))) {
       finish.push({ op: 'gitCommit', message });

@@ -30,9 +30,9 @@ export type WikiOp =
   | { op: 'create'; rel: string; content: string; state?: TxnStatement[] }
   /**
    * 改写一页：盘上必须正是 before（null = 不存在）才写，否则 soft 的跳过、不 soft 的整批失败（撞写）。
-   * state 是这一页 wiki_page_state 的语句，只在真写了的时候跑
+   * state 是这一页 wiki_page_state 的语句，只在真写了的时候跑；stateUndo 撤销时把这一行恢复成规划时的样子
    */
-  | { op: 'write'; rel: string; before: string | null; after: string; soft?: boolean; state?: TxnStatement[] }
+  | { op: 'write'; rel: string; before: string | null; after: string; soft?: boolean; state?: TxnStatement[]; stateUndo?: TxnStatement[] }
   /** 删一个 .md 文件（页面、替身）；content 是删前的全文（撤销时建回去） */
   | { op: 'delete'; rel: string; content: string }
   /** 挪文件 / 文件夹；目标已存在失败。撤销：挪回去 */
@@ -46,6 +46,8 @@ export type WikiOp =
   | { op: 'deleteSource'; rel: string }
   /** 书从库里真删（级联删表、全文检索行、给助手读的文字版） */
   | { op: 'deleteBook'; bookId: string }
+  /** 旧分组表删一行（级联删它名下的项目层数据，书退回未归类） */
+  | { op: 'deleteTopicRow'; topicId: string }
   /** 左栏手排顺序：挪动改键、删掉的摘掉（`<主题>/.tree-order.json`） */
   | { op: 'treeOrder'; moves: RelMove[]; removed: string[] }
   /** 地图坐标与分组（settings 里三行）：页面节点按挪动改键、删掉的丢掉 */
@@ -175,7 +177,7 @@ export function movedRelOf(rel: string, moves: ReadonlyArray<RelMove>): string |
 }
 
 /** 一行原样写回（撤销挪动用） */
-function restoreRowStatement(root: string, row: PageStateRow): TxnStatement {
+export function restoreRowStatement(root: string, row: PageStateRow): TxnStatement {
   return {
     sql: `INSERT INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -285,4 +287,9 @@ export function rekeyBookLocationStatements(moves: ReadonlyArray<RelMove>, root:
 /** 这些文件 / 文件夹被删掉了：落在里面的原文 rel_path 置空（书不删，界面显示「文件不见了」） */
 export function clearBookLocationStatements(rels: readonly string[]): TxnStatement[] {
   return rels.map(rel => ({ sql: `UPDATE books SET rel_path = NULL WHERE ${underSql('rel_path')}`, params: underParams(rel) }));
+}
+
+/** 撤销一页的归属语句：规划时有行就原样写回，没有就删掉 */
+export function restoreStateStatements(root: string, rel: string, row: PageStateRow | undefined): TxnStatement[] {
+  return row ? [restoreRowStatement(root, { ...row, rel })] : [{ sql: 'DELETE FROM wiki_page_state WHERE root = ? AND rel = ?', params: [root, rel] }];
 }
