@@ -12,12 +12,6 @@
 export const SERVICE_COMMANDS = [
   'db_execute_batch',
   'db_backup',
-  'write_chapter_phase1',
-  'write_chunk_embeddings_batch',
-  'search_similar_chunks',
-  'search_chunks_fts',
-  'backfill_chunk_fts',
-  'update_chunk_contexts_batch',
   'delete_book_with_degrade',
   'delete_topic_with_degrade',
   'move_book_to_topic',

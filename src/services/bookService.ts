@@ -188,7 +188,7 @@ export async function findYouTubeBook(videoId: string): Promise<Book | null> {
 
 /**
  * 整篇替换文章正文与标题（插件导入同 URL 重存）。content_raw 以 book_id 为主键，
- * 走 upsert；索引的清理与重跑由调用方负责（见 indexingService.resetBookIndex）。
+ * 走 upsert。界面的建索引流水线已停用并删除（任务 B3），正文换了旧的段落块不会自动重建。
  */
 export async function updateArticleContent(
   bookId: string,

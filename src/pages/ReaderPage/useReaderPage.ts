@@ -8,7 +8,7 @@ import { useTranslationStore } from '@/stores/translationStore';
 import { useChapterReadTimer } from '@/hooks/useChapterReadTimer';
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts';
 import { useBookImportPipeline } from '@/hooks/useBookImportPipeline';
-import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
+import { getSiliconflowKey, saveSiliconflowKey } from '@/services/siliconflowKey';
 import { useNonEpubProgress } from '@/hooks/useNonEpubProgress';
 import { parsePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';

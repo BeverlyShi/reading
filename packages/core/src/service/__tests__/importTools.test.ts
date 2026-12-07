@@ -21,6 +21,8 @@ import { McpToolError, type McpToolDeps } from '../../tools/types.js';
 import { memoryEndpointPair } from '../endpoint.js';
 import { createPortApiClient, type PortApiClient } from '../portClient.js';
 import { startKnowledgeService, type KnowledgeService, type KnowledgeServiceOptions } from '../node/runtime.js';
+import { writeChapterPhase1 } from '../../commands/index.js';
+import { writeChunkEmbeddingsBatch } from '../../vector/index.js';
 
 const DIM = 1024;
 const vec = (hot: number) => Array.from({ length: DIM }, (_, i) => (i === hot ? 1 : 0.001));
@@ -47,7 +49,6 @@ async function start(transcribe: KnowledgeServiceOptions['transcribe'] = {}): Pr
 }
 
 const sql = (s: string, params: unknown[] = []) => client.request('x.sql.execute', { sql: s, params });
-const cmd = (name: string, args: Record<string, unknown>) => client.request('x.cmd', { cmd: name, args });
 
 beforeEach(async () => {
   dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'svc-import-'));
@@ -108,23 +109,26 @@ describe('导入一本书，工具在服务里读与检索', () => {
   it('导入后 search_library 命中带 chunk_id，read_source_context 接力读到同章上下文；原文、章节、索引进度都从服务读', async () => {
     await start();
     installSiliconflowStub();
-    // —— 导入（界面导入管线经服务写库的那几步）
+    // —— 造一本建过索引的书（界面的建索引流水线已停用并删除（任务 B3），这里直接用 core 的写入函数写进服务的库）
     await sql('INSERT INTO books (id, file_path, title, author, format, created_at) VALUES (?, ?, ?, ?, ?, ?)', ['b1', '/books/huozhe.epub', '活着', '余华', 'epub', 1]);
     await sql('INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)', ['b1', '人是为活着本身而活着的。\n\n福贵牵着老牛。']);
-    await cmd('write_chapter_phase1', {
-      chapterChunk: { id: 'ch1', bookId: 'b1', chapterHref: 'c1.xhtml', chapterTitle: '第一章', charCount: 20, summaryOrder: 0 },
-      paragraphChunks: [
-        { id: 'p1', bookId: 'b1', chapterChunkId: 'ch1', text: '人是为活着本身而活着的。', charCount: 4000, seq: 0 },
-        { id: 'p2', bookId: 'b1', chapterChunkId: 'ch1', text: '福贵牵着老牛。', charCount: 4000, seq: 1 },
-      ],
-      sentences: [],
-    });
-    await cmd('write_chunk_embeddings_batch', {
-      embeddings: [
+    await svc.repo.exclusive(ex =>
+      writeChapterPhase1(
+        ex,
+        { id: 'ch1', bookId: 'b1', chapterHref: 'c1.xhtml', chapterTitle: '第一章', charCount: 20, summaryOrder: 0 },
+        [
+          { id: 'p1', bookId: 'b1', chapterChunkId: 'ch1', text: '人是为活着本身而活着的。', charCount: 4000, seq: 0 },
+          { id: 'p2', bookId: 'b1', chapterChunkId: 'ch1', text: '福贵牵着老牛。', charCount: 4000, seq: 1 },
+        ],
+        [],
+      ),
+    );
+    await svc.repo.exclusive(ex =>
+      writeChunkEmbeddingsBatch(ex, [
         { chunkId: 'p1', bookId: 'b1', embedding: vec(0), dim: DIM, model: 'BAAI/bge-m3', createdAt: 1 },
         { chunkId: 'p2', bookId: 'b1', embedding: vec(1), dim: DIM, model: 'BAAI/bge-m3', createdAt: 1 },
-      ],
-    });
+      ]),
+    );
     await sql(
       "INSERT OR REPLACE INTO mm_book_status (book_id, phase1_done, phase2_done, embedding_status, created_at, updated_at) VALUES ('b1', 1, 0, 'done', 0, 0)",
     );

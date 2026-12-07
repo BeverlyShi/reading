@@ -52,6 +52,7 @@
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
 | `system.info`、`system.backup` | 正式实现 |
 | `jobs.list / cancel` | 正式实现（架构 v2 任务 B3，见第 14 节） |
+| `photos.*`、`progress.saveChapterRead` | 正式实现（架构 v2 任务 B3，契约 1.7.0，`core/service/photos.ts`、`library.ts`）：照片集的库读写与阅读计时，原界面 photoService / bookAnalysisService 的裸 SQL 原样搬来；没有服务进程时界面进程内跑同一份。清点、导入、删照片文件仍在主进程 |
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节） |
 | `pages.write / create / markReviewed / relationMap`、`topics.*` 写、`files.mkdir / move / rename / delete / addAliases / removeAliases` | 正式实现（任务 14a，见第 11 节） |
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/sourceHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
@@ -360,4 +361,11 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 - 开始与结束时把清单原子写到 `<数据目录>/service/jobs.json`（进度不落盘）。启动时读回，上次没跑完的记成 `failed`、`error = 服务重启，任务没跑完`，诊断日志记 `jobs-interrupted`。续跑交给各自的调度：每日备份下一轮自然补上，转写要用户重点一次。
 - 写法：长活写成 `jobs.run(kind, subject, (signal, report) => …)`，函数只拿取消信号、进度回调与纯数据，不碰登记处。以后挪进计算线程（B1b）时线程里跑同一个函数，进度用消息报回来，登记处与契约不变。
 
-B3 开工前的探针（12-07）：细则点名的建索引、向量化、上下文注释、书内语义检索在界面里早已停用（11 月起触发点断开，正式版不跑），照片的清点与导入在主进程，导入一本 800 页 PDF 界面长任务为 0。所以 B3 没有把这些流水线搬成任务，只做了登记处并接上转写与备份；停用的界面代码在 B3 第二个 PR 删除。
+B3 开工前的探针（12-07）：细则点名的建索引、向量化、上下文注释、书内语义检索在界面里早已停用（11 月起触发点断开，正式版不跑），照片的清点与导入在主进程，导入一本 800 页 PDF 界面长任务为 0。所以 B3 没有把这些流水线搬成任务，只做了登记处并接上转写与备份（PR #824）。第二步删掉了停用的界面代码：
+`indexingService`、`embeddingService`（Key 存取挪到 `siliconflowKey.ts`）、`semanticSearchService`、`contextAnnotationService`、
+`sentenceExtractor`、`chunkingService`、`rerankService`、`transcriptIndexService`、`search/`、`retrieval/`（再导出壳）、
+`epub/headlessEpub`、`deepParse/chapterExtractor`、`prompts/coverageBooks`、`devtools/rechunk`、`bookAnalysisService`、`types/mindmap`，
+以及服务里对应的 6 个 `x.cmd` 老命令（write_chapter_phase1、write_chunk_embeddings_batch、search_similar_chunks、search_chunks_fts、
+backfill_chunk_fts、update_chunk_contexts_batch）。core 里的写入与检索函数（`commands/`、`vector/`、`fts/`、`retrieval/`）都还在，
+`search.library` 照常读已有的段落块与向量。要找回界面那套：`git show <B3 第二步合入前的 main>:src/services/indexingService.ts` 等；
+将来恢复检索索引应在服务里写成 `jobs.run('indexing', bookId, …)`。

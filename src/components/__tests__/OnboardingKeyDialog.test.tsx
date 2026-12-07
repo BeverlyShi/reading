@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
 
-// 两把必填 Key 的探测口径：DeepSeek 走 llmClient，硅基流动走 embeddingService
+// 两把必填 Key 的探测口径：DeepSeek 走 llmClient，硅基流动走 siliconflowKey
 const hasProviderKey = vi.fn(async () => false);
 const getSiliconflowKey = vi.fn(async () => '');
 vi.mock('@/services/llm/llmClient', () => ({
   hasProviderKey: (...args: unknown[]) => hasProviderKey(...(args as [])),
 }));
-vi.mock('@/services/embeddingService', () => ({
+vi.mock('@/services/siliconflowKey', () => ({
   getSiliconflowKey: () => getSiliconflowKey(),
 }));
 

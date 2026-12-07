@@ -17,7 +17,7 @@ import { ConnectClaudeSection } from '@/components/ConnectClaudeSection';
 import { ExtensionImportSection } from '@/components/ExtensionImportSection';
 import { DataSection } from '@/components/DataSection';
 import { getApiKey } from '@/services/translationService';
-import { getSiliconflowKey, saveSiliconflowKey } from '@/services/embeddingService';
+import { getSiliconflowKey, saveSiliconflowKey } from '@/services/siliconflowKey';
 import { getDashscopeKey, saveDashscopeKey } from '@/services/transcriptionService';
 import { getTranscribeCleanup, setTranscribeCleanup } from '@/services/transcribePrefs';
 import { getKeychainKey, saveKeychainKey } from '@/services/apiKeyStore';
