@@ -3,7 +3,7 @@
  * search.library、chunks.get / ofChapter。取数与无头侧（core/node/deps.ts）同一份 SQL，检索与无头侧同一条召回链
  * （向量 + 全文检索直接在服务的库上跑，精排照开），所以 app 里、本地 MCP、中转搜出来的是同一个结果。
  *
- * books.list / get / findBySourceUrl / patch 这类书库读写不在这里（任务 16b）。
+ * books.list / get / findBySourceUrl / patch 这类书库读写在 ../library.ts（任务 16b）。
  */
 import type { PartialHandlers } from '../../api/client.js';
 import type { SqlExecutor } from '../../db/types.js';
@@ -39,7 +39,7 @@ export function toolErrorToApi(e: unknown): never {
   throw e;
 }
 
-export function createLibraryHandlers(deps: { db: SqlExecutor }): PartialHandlers {
+export function createSourceHandlers(deps: { db: SqlExecutor }): PartialHandlers {
   const { db } = deps;
   const http = createNodeHttp(db);
   const { ports, takeEmbedFailure } = createNodeRetrievalPortsWithProbe(db, http);

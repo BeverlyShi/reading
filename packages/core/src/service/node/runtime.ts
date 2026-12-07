@@ -39,7 +39,7 @@ import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 import { createWikiHandlers } from './wikiHandlers.js';
-import { createLibraryHandlers } from './libraryHandlers.js';
+import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
 
@@ -330,7 +330,7 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   wiki = wikiIndex;
   Object.assign(handlers, createWikiHandlers({ wiki: wikiIndex, db: repo.db, bus }));
   // 任务 15：资料原文、检索、段落块；转写在服务里跑
-  Object.assign(handlers, createLibraryHandlers({ db: repo.db }));
+  Object.assign(handlers, createSourceHandlers({ db: repo.db }));
   const transcribe = new TranscribeService({
     db: repo.db,
     bus,

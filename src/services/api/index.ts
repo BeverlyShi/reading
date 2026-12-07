@@ -32,17 +32,10 @@ import { adaptLibraryChanges } from './libraryChanges';
 const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress'] as const;
 
 /**
- * 任务 15 搬进服务的导入侧操作：检索、段落块、转写整个领域，加 books 的原文 / 转写 / 章节 / 逐页 / 索引进度
- * （books 其余操作归任务 16b）。没有服务进程（测试、浏览器预览）时这些操作回 unavailable。
+ * 任务 15 搬进服务的导入侧领域：检索、段落块、转写（books 的原文 / 转写稿 / 章节 / 逐页 / 索引进度随 books 领域）。
+ * 这三个领域没有进程内实现：没有服务进程（测试、浏览器预览）时回 unavailable。
  */
 const SERVICE_IMPORT_DOMAINS = ['search', 'chunks', 'transcribe'] as const;
-const SERVICE_OPS: ReadonlySet<string> = new Set([
-  'books.rawText',
-  'books.transcript',
-  'books.chapters',
-  'books.pages',
-  'books.indexStatus',
-]);
 
 /** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
 const uiDb: SqlExecutor = {
@@ -72,7 +65,7 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
 let client: ApiClient | null = null;
 
 function isServiceOpName(op: string): boolean {
-  if (SERVICE_OPS.has(op) || SERVICE_IMPORT_DOMAINS.some(d => op.startsWith(`${d}.`))) return true;
+  if (SERVICE_IMPORT_DOMAINS.some(d => op.startsWith(`${d}.`))) return true;
   return SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
 }
 
