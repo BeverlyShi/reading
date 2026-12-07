@@ -14,7 +14,7 @@
  */
 import { describe, it, expect, vi } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS, migrate, parseCreateIfNotExistsStatements } from '../db';
+import { MIGRATIONS, migrate, parseCreateIfNotExistsStatements } from '@reading/core/db';
 
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].version;
 // 建 canvas_card_media 的那条迁移未必是最后一条（并行分支的迁移会排在它后面），

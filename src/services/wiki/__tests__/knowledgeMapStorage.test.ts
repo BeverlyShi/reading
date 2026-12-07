@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({ select: vi.fn(), execute: vi.fn() }));
-vi.mock('@/services/db', () => ({ getDb: async () => db }));
+vi.mock('@/services/api/inProcessDb', () => ({ inProcessDb: async () => db }));
 import {
   parseKnowledgeGroups, parseKnowledgeLayouts, parseMapLayouts, readKnowledgeGroups, readKnowledgeLayout, readMapLayout,
   remapKnowledgeMapIds, remapMapLayouts, saveMapLayout, UNCLASSIFIED_KEY, type MapLayoutDoc,

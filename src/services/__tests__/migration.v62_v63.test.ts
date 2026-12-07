@@ -17,7 +17,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { DatabaseSync } from 'node:sqlite';
-import { MIGRATIONS, migrate } from '../db';
+import { MIGRATIONS, migrate } from '@reading/core/db';
 
 const LATEST = MIGRATIONS[MIGRATIONS.length - 1].version;
 

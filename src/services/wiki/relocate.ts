@@ -23,7 +23,7 @@
 import { remapAllSavedTabs } from '@/components/wiki/pageTabsStorage';
 import { notifyBookLocationsChanged } from '@/services/bookLocationService';
 import { forgetTreeOrder, rekeyTreeOrder } from '@/services/topics/topicTreeOrder';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 import { rewriteRecentRels } from '@/services/recent/recentStore';
 import { remapKnowledgeMapIds } from '@/services/wiki/knowledgeMapStorage';
 import { clearRemovedLocations, moveRelStates, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
@@ -107,7 +107,7 @@ export async function rekeyRelState(root: string, mapping: ReadonlyArray<RelMove
       notifyBookLocationsChanged();
     });
   }
-  if (local && isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, map));
+  if (local && isDesktop()) await step('knowledge map', () => remapKnowledgeMapIds(root, map));
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => map(rel) ?? rel));
   await step('saved tabs', () => remapAllSavedTabs(map));
   await step('recent', () => rewriteRecentRels(root, rel => map(rel) ?? rel));
@@ -137,7 +137,7 @@ export async function relocateRemoved(
   const isGone = removedBy(gone);
   // serviceApplied：服务的删除命令已经摘掉了地图坐标、原文位置、文件树顺序（同 RekeyOptions.serviceApplied）
   const local = !opts.serviceApplied;
-  if (local && isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, rel => (isGone(rel) ? false : null)));
+  if (local && isDesktop()) await step('knowledge map', () => remapKnowledgeMapIds(root, rel => (isGone(rel) ? false : null)));
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => (isGone(rel) ? null : rel)));
   await step('saved tabs', () => remapAllSavedTabs(rel => (isGone(rel) ? false : null)));
   await step('recent', () => rewriteRecentRels(root, rel => (isGone(rel) ? null : rel)));

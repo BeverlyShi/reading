@@ -3,7 +3,7 @@
  *
  * 业务代码一律 `import { invoke, openUrl, ... } from '@/platform'`，不直接引 Electron
  * （守门测试 platformBoundary.test.ts 拦着）。实现按运行环境挑：Electron 壳的预加载脚本在
- * window 上挂了 wenji 桥就用 Electron 那份，否则用浏览器那份（浏览器预览、测试；命令和数据库
+ * window 上挂了 wenji 桥就用 Electron 那份，否则用浏览器那份（浏览器预览、测试；命令
  * 调用会失败，业务侧照旧先用 isDesktop() 守卫）。
  */
 
@@ -14,7 +14,6 @@ import type {
   ConfirmDialogOptions,
   OpenDialogOptions,
   Platform,
-  PlatformDatabase,
   PlatformEvent,
   SaveDialogOptions,
   Unlisten,
@@ -26,7 +25,6 @@ export type {
   DialogFilter,
   OpenDialogOptions,
   Platform,
-  PlatformDatabase,
   PlatformEvent,
   SaveDialogOptions,
   Unlisten,
@@ -66,10 +64,6 @@ export function listen<T = unknown>(event: string, handler: (event: PlatformEven
 
 export function localFileUrl(path: string): string {
   return currentPlatform().localFileUrl(path);
-}
-
-export function openDatabase(url: string): Promise<PlatformDatabase> {
-  return currentPlatform().openDatabase(url);
 }
 
 export function platformFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {

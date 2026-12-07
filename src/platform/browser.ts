@@ -18,7 +18,6 @@ export const browserPlatform: Platform = {
   listen: async () => () => {},
   localFileUrl: path => path,
 
-  openDatabase: () => desktopOnly('database'),
   fetch: (input, init) => fetch(input, init),
   openUrl: async url => {
     window.open(url, '_blank', 'noopener');

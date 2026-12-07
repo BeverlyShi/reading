@@ -8,7 +8,7 @@
  *   （createBridgeApiClient(window.wenji.api)），变更批次由服务推来。
  * - 还没搬的领域：进程内适配器（createInProcessApi），各批任务把自己的进程内 handler 加进 inProcessHandlers；
  *   搬进服务后从这里删掉、把领域名加进 SERVICE_DOMAINS。
- * 不在 Electron 里（测试、浏览器预览）时一律进程内：settings 用 core 的同一份实现跑在界面的数据库连接上。
+ * 不在 Electron 里（测试、浏览器预览）时一律进程内：跑 core 的同一份实现，连接是 inProcessDb（界面没有真连接，测试接桩）。
  */
 import {
   ChangeBus,
@@ -19,8 +19,16 @@ import {
   type PartialHandlers,
 } from '@reading/core/api';
 import type { SqlExecutor } from '@reading/core/db';
-import { createBridgeApiClient, createLibraryHandlers, createModelService, createPhotoHandlers, createSettingsHandlers, createTranslationHandlers } from '@reading/core/service';
-import { executeBatchAtomic, getDb } from '@/services/db';
+import {
+  createBridgeApiClient,
+  createLegacyRowHandlers,
+  createLibraryHandlers,
+  createModelService,
+  createPhotoHandlers,
+  createSettingsHandlers,
+  createTranslationHandlers,
+} from '@reading/core/service';
+import { inProcessDb } from './inProcessDb';
 import i18n from '@/i18n';
 import { getKeychainKey } from '../apiKeyStore';
 import { appFetch } from '../httpClient';
@@ -61,17 +69,23 @@ const SERVICE_OPS: ReadonlySet<string> = new Set([
   'tools.call',
 ]);
 
-/** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
+/** 进程内 handler 的连接（只在没有服务时用：测试接桩），懒取 */
 const uiDb: SqlExecutor = {
-  execute: async (sql, params) => (await getDb()).execute(sql, params),
-  select: async <T>(sql: string, params?: unknown[]) => (await getDb()).select<T>(sql, params),
+  execute: async (sql, params) => (await inProcessDb()).execute(sql, params),
+  select: async <T>(sql: string, params?: unknown[]) => (await inProcessDb()).select<T>(sql, params),
 };
+
+/** 进程内的一批写：逐条执行（只在测试里，没有并发写入方） */
+async function inProcessBatch(statements: Array<{ sql: string; params: unknown[] }>): Promise<void> {
+  for (const st of statements) await uiDb.execute(st.sql, st.params);
+}
 
 /** 还没搬进服务的领域的进程内 handler（任务 16 各批往这里加） */
 function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): PartialHandlers {
   return {
     // 没有服务进程时，搬进服务的领域也在进程内跑同一份实现
     ...(withServiceDomains ? createSettingsHandlers(uiDb, bus) : {}),
+    ...(withServiceDomains ? createLegacyRowHandlers(uiDb) : {}),
     // 模型网关：Electron 里在服务进程（Key 不进界面）；没有服务时（测试、浏览器预览）同一份实现跑在这里
     ...(withServiceDomains
       ? createModelService({
@@ -93,7 +107,7 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
 /** feeds.* / digests.* 的进程内实现，第一次调用时才加载（抓取与解析不进首包） */
 function lazyInProcessFeedHandlers(bus: ChangeBus): PartialHandlers {
   let loaded: Promise<PartialHandlers> | null = null;
-  const load = () => (loaded ??= import('./inProcessFeeds').then(m => m.createInProcessFeedHandlers(uiDb, statements => executeBatchAtomic(statements), bus)));
+  const load = () => (loaded ??= import('./inProcessFeeds').then(m => m.createInProcessFeedHandlers(uiDb, inProcessBatch, bus)));
   const handlers: Record<string, (args: never, ctx: never) => Promise<unknown>> = {};
   for (const op of Object.keys(CONTRACT_OPS)) {
     if (!/^(feeds|digests)\./.test(op) || UI_FEED_OPS.has(op)) continue;

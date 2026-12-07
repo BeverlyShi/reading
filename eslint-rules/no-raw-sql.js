@@ -1,9 +1,8 @@
 /**
- * local/no-raw-sql — 界面不许再新增裸 SQL（2026-12 架构方案 v2 任务 A4）。
+ * local/no-raw-sql — 界面不许发裸 SQL（2026-12 架构方案 v2 任务 A4 起禁新增，B5 起全禁、没有白名单）。
  *
- * 数据该经知识库服务的接口（`@reading/core/api` 的 `领域.动作`）读写，服务是唯一写入方。界面里还有一批文件
- * 直接拿数据库连接发 SQL，它们按 v2 第 2 批（B2–B4）整文件搬进服务，搬一个从白名单里删一个，B5 时白名单清零、
- * 本规则改成全禁。白名单在 eslint.config.js，新文件不许加进去。
+ * 数据该经知识库服务的接口（`@reading/core/api` 的 `领域.动作`）读写，服务是唯一写入方。界面已经没有数据库连接
+ * （预加载的 db.*、平台层的 openDatabase、src/services/db.ts 都删了），本规则防的是有人把它们加回来。
  *
  * 拦这几种拿连接 / 发 SQL 的入口：
  * 1. `getDb`、`executeBatchAtomic`（src/services/db.ts）：导入、调用、`mod.getDb()` 都算；
@@ -30,7 +29,7 @@ export default {
     docs: { description: '界面不许新增裸 SQL：数据读写走知识库服务接口' },
     schema: [],
     messages: {
-      raw: '界面不许新增裸 SQL（{{what}}）：数据读写走知识库服务接口（@reading/core/api）。存量文件的白名单在 eslint.config.js，新文件不许加（见 eslint-rules/no-raw-sql.js）',
+      raw: '界面不许发裸 SQL（{{what}}）：数据读写走知识库服务接口（@reading/core/api），需要新的读写就在契约里加操作（见 eslint-rules/no-raw-sql.js）',
     },
   },
   create(context) {

@@ -5,7 +5,7 @@
 
 import type { ServiceBridge } from '@reading/core/service';
 import { localFileUrl } from '@reading/core/localFileUrl';
-import type { AppUpdate, Platform, PlatformDatabase, PlatformEvent, Unlisten } from './types';
+import type { AppUpdate, Platform, PlatformEvent, Unlisten } from './types';
 
 interface ProxyHead {
   status: number;
@@ -21,11 +21,6 @@ export interface WenjiBridge {
   api?: ServiceBridge;
   invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
   onEvent(name: string, handler: (payload: unknown) => void): () => void;
-  db: {
-    load(url: string): Promise<boolean>;
-    execute(sql: string, params?: unknown[]): Promise<{ rowsAffected: number; lastInsertId?: number }>;
-    select(sql: string, params?: unknown[]): Promise<unknown>;
-  };
   http: {
     start(id: string, req: unknown): Promise<ProxyHead>;
     abort(id: string): void;
@@ -165,15 +160,6 @@ export function createElectronPlatform(bridge: WenjiBridge): Platform {
       bridge.onEvent(event, payload => handler({ payload: payload as T })),
     localFileUrl,
 
-    async openDatabase(url) {
-      await bridge.db.load(url);
-      const db: PlatformDatabase = {
-        execute: (sql, params) => bridge.db.execute(sql, params),
-        select: <T>(sql: string, params?: unknown[]) => bridge.db.select(sql, params) as Promise<T>,
-        close: async () => true,
-      };
-      return db;
-    },
     fetch: fetchImpl,
     openUrl: url => bridge.openUrl(url),
 

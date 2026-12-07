@@ -130,7 +130,7 @@ export const LIBRARY = {
     { emits: ['book'] },
   ),
   'books.delete': command(
-    '删一份资料：库里的行、原文文件、索引与向量一起删，引用它的页面降级为纯文字',
+    '删一份资料在库里的那部分：行、全文检索与向量、订阅条目的收录指向，画布书锚降级（原文文件、图片等库外文件由界面清；degradedPages 目前恒为 0）',
     ById,
     Type.Object({ degradedPages: Type.Integer() }),
     { atomic: true, emits: ['book', 'progress', 'entry', 'page'] },

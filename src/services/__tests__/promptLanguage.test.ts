@@ -7,7 +7,6 @@ import { buildCleanupPrompt } from '../prompts/transcript';
 
 const chat = vi.hoisted(() => ({ chatComplete: vi.fn() }));
 vi.mock('../llm/llmClient', () => ({ chatComplete: chat.chatComplete }));
-vi.mock('../db', () => ({ getDb: vi.fn() }));
 vi.mock('../apiKeyStore', () => ({ getKeychainKey: vi.fn(), saveKeychainKey: vi.fn() }));
 
 const { translate } = await import('../translationService');

@@ -10,7 +10,7 @@ import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { confirmDialog, invoke } from '@/platform';
 import { Button } from '@/components/ui/button';
-import { isTauri } from '@/services/env';
+import { isDesktop } from '@/services/env';
 
 type BackupKind = 'manual' | 'daily' | 'pre-migration' | 'pre-restore';
 
@@ -203,7 +203,7 @@ function RestoreRow() {
 
 export function DataSection() {
   const { t } = useTranslation('settings');
-  if (!isTauri()) return null;
+  if (!isDesktop()) return null;
   return (
     <div className="space-y-1.5">
       <p className="text-meta text-foreground">{t('data.heading')}</p>

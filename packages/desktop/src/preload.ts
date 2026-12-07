@@ -9,7 +9,6 @@ import type { ChangeMessage } from '@reading/core/api';
 import {
   createPortApiClient,
   fromMessagePort,
-  isServiceCommand,
   toEnvelope,
   type ServiceBridge,
   type UiHandlers,
@@ -34,7 +33,7 @@ ipcRenderer.on('wenji:service-port', e => {
 });
 ipcRenderer.send('wenji:service:connect');
 
-/** 老通道（裸 SQL、搬进服务的原 Tauri 命令）：错误只给 message，和以前经 ipcRenderer.invoke 时一样按文字处理 */
+/** 契约之外的服务内部操作（诊断日志、设置页的备份与体检）：错误只给 message，和以前经 ipcRenderer.invoke 时一样按文字处理 */
 function legacy(op: string, args: unknown): Promise<unknown> {
   return service.request(op, args).catch(e => {
     throw new Error(e instanceof Error ? e.message : String(e));
@@ -74,26 +73,17 @@ const bridge = {
   api,
 
   invoke: (cmd: string, args?: Record<string, unknown>) =>
-    isServiceCommand(cmd)
-      ? legacy('x.cmd', { cmd, args: args ?? {} })
-      : // 界面的诊断记录直接交给服务写（统一诊断日志），不经主进程
-        cmd === 'diag_log'
-        ? legacy('x.diag.write', { records: args?.records ?? [] })
-        : Object.hasOwn(SERVICE_INTERNAL, cmd)
-          ? legacy(SERVICE_INTERNAL[cmd], args ?? {})
-          : ipcRenderer.invoke('wenji:cmd', cmd, args),
+    // 界面的诊断记录直接交给服务写（统一诊断日志），不经主进程
+    cmd === 'diag_log'
+      ? legacy('x.diag.write', { records: args?.records ?? [] })
+      : Object.hasOwn(SERVICE_INTERNAL, cmd)
+        ? legacy(SERVICE_INTERNAL[cmd], args ?? {})
+        : ipcRenderer.invoke('wenji:cmd', cmd, args),
   /** 订阅主进程事件，返回取消订阅 */
   onEvent: (name: string, handler: (payload: unknown) => void) =>
     on('wenji:event', (eventName, payload) => {
       if (eventName === name) handler(payload);
     }),
-
-  /** 过渡期的裸 SQL（任务 16 删）：直接发给知识库服务，不经主进程 */
-  db: {
-    load: (url: string) => legacy('x.sql.load', { url }),
-    execute: (sql: string, params?: unknown[]) => legacy('x.sql.execute', { sql, params: params ?? [] }),
-    select: (sql: string, params?: unknown[]) => legacy('x.sql.select', { sql, params: params ?? [] }),
-  },
 
   http: {
     start: (id: string, req: unknown) => ipcRenderer.invoke('wenji:http:start', id, req),

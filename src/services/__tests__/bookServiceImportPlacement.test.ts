@@ -120,8 +120,7 @@ describe('removeBook 清理', () => {
   it('不分布局都补齐漏删：文章图片、播客缓存；全文检索行与订阅条目的已收录指向由删书命令在服务里一并清（界面不再发 SQL）', async () => {
     meta({ format: 'transcript', mediaPath: '/cache/transcribe/ab/audio.mp3' });
     await removeBook('b1');
-    expect(writes()).toEqual([]);
-    expect(h.invoke).toHaveBeenCalledWith('delete_book_with_degrade', { input: { bookId: 'b1' } });
+    expect(writes()).toEqual([{ op: 'books.delete', args: { id: 'b1' } }]);
     expect(h.invoke).toHaveBeenCalledWith('remove_article_images', { bookId: 'b1' });
     expect(h.invoke).toHaveBeenCalledWith('remove_transcribe_cache', { mediaPath: '/cache/transcribe/ab/audio.mp3' });
     expect(h.removeBookFiles).not.toHaveBeenCalled();
