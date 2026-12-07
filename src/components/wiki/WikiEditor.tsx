@@ -28,7 +28,8 @@ import i18n from '@/i18n';
 import { isListBlock, newBlockId } from '@/services/wiki/blockIds';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
-import { docToMarkdown } from '@/services/wiki/markdownRoundtrip';
+import { ReactSelectionShield } from './reactSelectionShield';
+import { docToMarkdown, docToMarkdownCached } from '@/services/wiki/markdownRoundtrip';
 import {
   REF_CLIPBOARD_MIME,
   REF_CLIPBOARD_ATTR,
@@ -74,6 +75,7 @@ import type { OpenBook, OpenPeek } from './peekContext';
 import { WikiEditorProvider } from './wikiEditorContext';
 import { useInitialEditorDoc } from './initialEditorDoc';
 import { EditorRootFlags } from './editorRootFlags';
+import { ViewportWindowExtension, viewportWindowOf } from './viewportWindow';
 import { completeInitialLoad, isInitialDocLoaded, loadInitialDoc, PLACEHOLDER_DOC } from './loadInitialDoc';
 
 /**
@@ -273,6 +275,8 @@ function scrollToBlock(editor: Editor, blockId: string): boolean {
   if (pos === -1) return false;
   const dom = editor.view.nodeDOM(pos);
   if (!(dom instanceof HTMLElement)) return false;
+  // 大页面远处的块可能还没进排版窗口：先放进来再滚
+  viewportWindowOf(dom)?.reveal(dom);
   // jsdom 没有 Element.scrollIntoView
   if (typeof dom.scrollIntoView === 'function') dom.scrollIntoView({ block: 'center', behavior: 'smooth' });
   dom.classList.add(...LOCATE_HIGHLIGHT);
@@ -294,11 +298,11 @@ export interface WikiEditorProps {
   document?: JSONContent;
   onDocumentChange?: (doc: JSONContent) => void;
   /**
-   * 编辑器自治：给了它，每次击键只报「改了」并递一个现取全文的读函数，不再每键 getJSON / 转 Markdown，
+   * 编辑器自治：给了它，每次击键只报「改了」并递现取全文的读函数（JSON 一个、按块缓存的 Markdown 一个），不再每键 getJSON / 转 Markdown，
    * onChange / onDocumentChange 也不再被调用。文档真源留在编辑器实例里，什么时候取全文由调用方定
    * （useWikiDocument：停笔后同步一次，flush / 换页 / 卸载时现取）。
    */
-  onEdit?: (read: () => JSONContent) => void;
+  onEdit?: (read: () => JSONContent, markdown?: () => string) => void;
   readOnly?: boolean;
   /** 这一页的段落能不能被引用：待审查页的正文块 id 写不进磁盘，复制就不带出处（见 ReviewBody） */
   citable?: boolean;
@@ -422,6 +426,9 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
       ...(fragment ? [] : [ReviewLive]),
       LinkImportSpinners,
       EditorRootFlags,
+      ReactSelectionShield,
+      // 大页面只让视野附近的块参与排版（审查态逐块渲染的片段用不着）
+      ...(fragment ? [] : [ViewportWindowExtension]),
     ],
     // 先挂一篇空文档，挂好 NodeView 之后再一次装进正文（见 loadInitialDoc）：整篇 DOM 只建一遍
     content: PLACEHOLDER_DOC,
@@ -442,9 +449,9 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
       // 大页面还在分帧装正文时用户就动了手：先把剩下的装完，之后读到的永远是整篇
       completeInitialLoad(instance);
       // 每键只递读函数：编辑器销毁后 state 仍在，卸载时 flush 照样取得到最后一版
-      if (onEditRef.current) { onEditRef.current(() => instance.getJSON()); return; }
+      if (onEditRef.current) { onEditRef.current(() => instance.getJSON(), () => docToMarkdownCached(instance.state.doc)); return; }
       if (document) onDocumentChange?.(instance.getJSON());
-      else onChange?.(docToMarkdown(instance.getJSON()));
+      else onChange?.(docToMarkdownCached(instance.state.doc));
     },
   });
   instanceRef.current = editor;
@@ -622,14 +629,16 @@ function WikiEditorBody({ initialDoc, onChange, document, onDocumentChange, onEd
         {liveReview && editor && !reviewSide && <LiveReviewBar editor={editor} live={liveReview} />}
         {/* NodeView 走 portal 挂在这棵树上，context 因此能继承下去 */}
         <WikiEditorProvider value={context}>
-          <EditorBubbleMenu
-            editor={editor}
-            kind={kind}
-            suppressed={suggesting || picking || citeMenu !== null}
-            onCite={citable ? citeFromSelection : undefined}
-            onAskAi={askAiFromSelection}
-          />
-          <MediaBubbleMenu editor={editor} />
+          {!readOnly && (
+            <EditorBubbleMenu
+              editor={editor}
+              kind={kind}
+              suppressed={suggesting || picking || citeMenu !== null}
+              onCite={citable ? citeFromSelection : undefined}
+              onAskAi={askAiFromSelection}
+            />
+          )}
+          {!readOnly && <MediaBubbleMenu editor={editor} />}
           <EditorContent editor={editor} />
           {liveReview && editor && columnEl && <ReviewMargin editor={editor} column={columnEl} side={reviewSide} live={liveReview} />}
           <ExternalLinkHint

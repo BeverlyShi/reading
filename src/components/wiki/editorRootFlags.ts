@@ -14,11 +14,17 @@ import type { Node as PMNode } from '@tiptap/pm/model';
 const FLOATING_MODULES = new Set(['interactiveModule', 'photoModule']);
 
 /** 正文顶层有没有靠左/靠右浮动的模块（模块只在顶层，见 wikiEditorExtensions 的 data-layout） */
+const floatsByDoc = new WeakMap<PMNode, boolean>();
+
 function hasFloatingModule(doc: PMNode): boolean {
+  // attributes 每次视图更新都会调好几遍，同一份 doc 只扫一次
+  const cached = floatsByDoc.get(doc);
+  if (cached !== undefined) return cached;
   let found = false;
   doc.forEach(node => {
     if (!found && FLOATING_MODULES.has(node.type.name) && (node.attrs.layout === 'left' || node.attrs.layout === 'right')) found = true;
   });
+  floatsByDoc.set(doc, found);
   return found;
 }
 

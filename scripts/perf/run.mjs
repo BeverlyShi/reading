@@ -85,7 +85,7 @@ const treeItem = (page, name) => page.getByText(name, { exact: true }).first();
 const tab = (page, name) => page.getByRole('tab', { name }).first();
 
 /** 条件（在页面里求值的表达式）：大页面正文已经整页挂上 */
-const BIG_PAGE_READY = `(() => { const pm = [...document.querySelectorAll('.ProseMirror')].find(p => p.textContent.includes('第 ${BIG_SECTIONS} 节')); return pm && pm.isConnected && pm.offsetParent !== null; })()`;
+const BIG_PAGE_READY = `(() => { const pm = [...document.querySelectorAll('.ProseMirror')].find(p => p.textContent.includes('第 ${BIG_SECTIONS} 节')); return pm && pm.isConnected && pm.checkVisibility(); })()`;
 const TREE_READY = `[...document.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(BIG_PAGE)} && e.offsetParent !== null)`;
 const PDF_READY = `(() => { const c = [...document.querySelectorAll('canvas')].find(c => c.width > 300 && c.offsetParent !== null); if (!c) return false;
   const x = c.getContext('2d', { willReadFrequently: true }); if (!x) return true; const d = x.getImageData(0, 0, c.width, Math.min(c.height, 300)).data;
@@ -130,6 +130,9 @@ async function appRound(round, out) {
     await page.waitForTimeout(800);
     out.longTasks.openBigPage.push(...(await longTasksSince(page, since)));
 
+    // 先等提示条都收掉：测试库打开时会弹「研究笔记转成页面」，它几秒后淡出的那几帧原先落在打字里，
+    // 算进了每键忙碌（与编辑器无关）
+    await page.locator('[data-sonner-toast]').first().waitFor({ state: 'detached', timeout: 15_000 }).catch(() => {});
     // 打字：点进第 3 节的正文段落末尾，逐字输入 60 个字符（间隔 60ms，接近正常打字速度）
     const para = page.locator('.ProseMirror p').filter({ hasText: '第 3 节第 1 段' }).first();
     await para.click();
