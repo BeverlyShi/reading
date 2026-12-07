@@ -121,7 +121,7 @@ describe('握手与调用', () => {
     await expect(mcp.request('settings.set', { key: 'wiki_root', value: '/x' })).rejects.toMatchObject({ code: 'forbidden' });
     await expect(mcp.request('settings.get', { key: 'nope' })).rejects.toMatchObject({ code: 'invalid_args' });
     await expect(mcp.request('pages.create', { kind: 'output', body: '' })).rejects.toMatchObject({ code: 'forbidden' });
-    await expect(mcp.request('books.list', {})).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(mcp.request('jobs.list', {})).rejects.toMatchObject({ code: 'unavailable' });
     await expect(mcp.request('x.sql.select', { sql: 'SELECT 1' })).rejects.toMatchObject({ code: 'forbidden' });
   });
 

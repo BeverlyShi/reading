@@ -268,6 +268,11 @@ export async function deleteBookWithDegrade(db: SqlExecutor, bookId: string): Pr
 
     // 3. 删书本体 —— FK CASCADE 清 content_raw / chunks / translations / kg_* 等子表
     await db.execute('DELETE FROM books WHERE id = ?', [bookId]);
+
+    // 4. 级联删不到的两样（任务 16b 从界面 removeBook 挪进来，和删书同一个事务）：
+    //    全文检索行（fts5 虚表没有外键）；订阅条目的「已收录」指向（不建外键，置空让条目退回没收录）
+    if (await chunkFtsTableExists(db)) await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [bookId]);
+    await db.execute('UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?', [bookId]);
   });
 }
 

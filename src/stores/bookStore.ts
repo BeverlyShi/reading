@@ -9,11 +9,10 @@ import {
   startTranscription,
   startPodcastTranscription,
   startYouTubeTranscription,
+  type ServiceTranscribeProgress,
   type TranscribeOptions,
   type TranscribeProgress,
 } from '@/services/transcriptionService';
-import { getTranscribeCleanup } from '@/services/transcribePrefs';
-import { summarizeUsage } from '@reading/core/transcribe';
 import type { LightweightAiResult } from '@/services/lightweightAiService';
 import type { LightweightAiCallback } from '@/services/bookService';
 import { deriveProgress, type TranscribeView } from '@/stores/transcribeProgress';
@@ -24,6 +23,10 @@ import { useWikiStore } from '@/stores/wikiStore';
 import type { ParseSource } from '@/services/parsers/base';
 import type { Book, BookProgress } from '@/types/book';
 import { publishProgress, publishProgressList } from '@/stores/localChanges';
+import { getEntitySnapshot } from '@/stores/entityCache';
+import { getApi } from '@/services/api';
+import { mergeBookMeta, sameBookMeta } from '@/services/library/bookMeta';
+import type { BookMeta } from '@reading/core/api';
 import { connectBookBridge } from '@/stores/entityBridge';
 
 /** 转写完成 / 失败提示里的标题：太长截断，提示一行放得下 */
@@ -48,18 +51,35 @@ export function getBookSource(book: Book): ParseSource | null {
   return file ? { type: 'file', file, path: book.filePath } : null;
 }
 
-/** 两本书的元数据相同（进度以外的字段逐个比；数组按内容比） */
-function sameBookMeta(a: Book, b: Book): boolean {
-  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-  for (const key of keys) {
-    if (key === 'progress') continue;
-    const x = (a as unknown as Record<string, unknown>)[key];
-    const y = (b as unknown as Record<string, unknown>)[key];
-    if (x === y) continue;
-    if (Array.isArray(x) && Array.isArray(y) && JSON.stringify(x) === JSON.stringify(y)) continue;
-    return false;
-  }
-  return true;
+/**
+ * 服务推来的资料变更（别的窗口、助手改了书名等）合进书库：用实体缓存里已经合好的那个对象
+ * （getApi 的 onChange 先喂缓存，见 services/api/libraryChanges），书库与缓存是同一个引用，变更桥不再重发。
+ * 只在 Electron 里接（服务进程推批次）；第一次整份加载时接上。
+ */
+let serviceChangesHooked = false;
+function hookServiceChanges(): void {
+  if (serviceChangesHooked || !isTauri()) return;
+  serviceChangesHooked = true;
+  getApi().onChange(msg => {
+    if (msg.type !== 'changes') return;
+    for (const c of msg.changes) {
+      if (c.entity !== 'book') continue;
+      if (c.op === 'remove') {
+        useBookStore.setState(s => (s.books.some(b => b.id === c.key) ? { books: s.books.filter(b => b.id !== c.key) } : s));
+        continue;
+      }
+      useBookStore.setState(s => {
+        const i = s.books.findIndex(b => b.id === c.key);
+        if (i < 0) return s;
+        const cached = getEntitySnapshot().books.get(c.key) as Book | undefined;
+        const next = cached ?? mergeBookMeta(s.books[i], c.data as BookMeta);
+        if (next === s.books[i] || sameBookMeta(next, s.books[i])) return s;
+        const books = s.books.slice();
+        books[i] = next;
+        return { books };
+      });
+    }
+  });
 }
 
 // ── Store ──────────────────────────────────────────────────────────────────
@@ -149,7 +169,9 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   loadBooks: async () => {
     set({ loading: true, error: null });
-    // 写失败也不挡读：失败照旧由 saveProgress 抛给它的调用方
+    hookServiceChanges();
+    // 防抖中的进度先写出去，再等它们落定；写失败也不挡读：失败照旧由 saveProgress 抛给它的调用方
+    await svc.flushProgress();
     if (pendingProgressWrites.size > 0) await Promise.allSettled([...pendingProgressWrites]);
     try {
       const fresh = await svc.getAllBooks();
@@ -249,12 +271,14 @@ export const useBookStore = create<BookStore>((set, get) => ({
 
   updateBookMeta: async (id, data) => {
     await svc.updateBookMeta(id, data);
-    set(s => ({ books: s.books.map(b => (b.id === id ? { ...b, ...data } : b)) }));
+    // 服务的变更批次可能已经先到、把这本换好了：内容一样就不再换对象
+    set(s => ({ books: s.books.map(b => (b.id === id && !sameBookMeta(b, { ...b, ...data }) ? { ...b, ...data } : b)) }));
   },
 
   // 先改内存再落库：阅读器卸载时补写的那一笔，紧接着挂上的另一个阅读器（整屏返回主题标签）
   // 在同一次提交里就要读到，等落库回来再改就晚了
   // 进度只进 progress 实体（entityCache），不替换 books：存一次进度只牵动订阅这本书进度的组件
+  // 落库走 progress.save，按资料防抖（bookService.saveProgress），返回的 Promise 在那一笔落定时才结束
   saveProgress: async (bookId, progress) => {
     publishProgress(bookId, progress);
     const write = svc.saveProgress(bookId, progress);
@@ -297,8 +321,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
   markOpened: id => {
     const book = get().books.find(b => b.id === id);
     if (!book || book.firstOpenedAt != null) return;
-    get().patchBook(id, { firstOpenedAt: Date.now() });
-    void svc.markBookOpened(id).catch(() => {});
+    // 内存与库用同一个时间戳：服务的变更批次回来和内存一致，不再换一次对象
+    const now = Date.now();
+    get().patchBook(id, { firstOpenedAt: now });
+    void svc.markBookOpened(id, now).catch(() => {});
   },
 
   // BEV-216：AI 分类结果落地（清极光呼吸 + patch 主题/摘要 + slot-in / 新分组动效）
@@ -356,7 +382,8 @@ export const useBookStore = create<BookStore>((set, get) => ({
     const id = bookArg.id;
     // 取内存里最新的那份：后台下载可能已经把 mediaPath 补上了
     const book = get().books.find(b => b.id === id) ?? bookArg;
-    const runOpts: TranscribeOptions = { ...opts, cleanup: opts.cleanup ?? getTranscribeCleanup() };
+    // cleanup 不给 = 服务按设置 transcribe_cleanup 决定（YouTube 字幕那条在界面按同一个设置）
+    const runOpts: TranscribeOptions = { ...opts };
     // ⑥ 已在转写中则忽略——挡住重复触发（重试/重复导入）导致的并发双跑双计费
     if (get().transcribingIds.has(id)) return;
     set(s => {
@@ -388,9 +415,10 @@ export const useBookStore = create<BookStore>((set, get) => ({
           STALL_MS,
         );
       };
-      const onProgress = (p: TranscribeProgress) => {
+      // 两种进度：主进程事件（YouTube 字幕 / 下音频，带 phase）与服务的 job 进度（已是百分比与那句话）
+      const onProgress = (p: TranscribeProgress | ServiceTranscribeProgress) => {
         armWatchdog();
-        const d = deriveProgress(p);
+        const d: TranscribeView = 'phase' in p ? deriveProgress(p) : { phase: 'service', percent: p.percent, label: p.label };
         set(s => {
           const prev = s.transcribeProgress[id];
           const percent = d.percent < 0 ? prev?.percent ?? 0 : d.percent;
@@ -428,12 +456,11 @@ export const useBookStore = create<BookStore>((set, get) => ({
       // 给助手读的文字版（.reading/texts/）：这次的转写（整理过的优先）覆盖旧的
       void import('@/services/bookTextService').then(m => m.refreshBookText(done));
       // 提取在后台跑，人可能早离开了那一页：提示写明是哪一条，带「打开」；实际计费放在第二行（有时长报分钟、有 token 报 token 数）
-      const usage = summarizeUsage(result?.usage);
+      // 服务给的完成那句话形如「转写完成 · 计费时长 12 分钟」，第二行只放计费那半句
+      const usage = result?.doneLabel?.split(' · ')[1];
       const title = truncate(get().books.find(b => b.id === id)?.title ?? book.title);
       toast.success(i18n.t('import:transcribe.doneTitled', { title }), {
-        description: usage?.kind === 'duration' ? i18n.t('import:transcribe.doneWithMinutes', { count: usage.minutes })
-          : usage?.kind === 'tokens' ? i18n.t('import:transcribe.doneWithTokens', { count: usage.tokens })
-            : undefined,
+        description: usage || undefined,
         action: { label: i18n.t('import:transcribe.open'), onClick: () => useOpenBookRequestStore.getState().open(id) },
       });
       // 转写完成即结束：不再接 AI 归类，也不再并入 RAG 管线

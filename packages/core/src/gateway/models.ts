@@ -101,3 +101,14 @@ export function isAgentModelId(id: string): id is AgentModelId {
 export function agentProviders(): ProviderId[] {
   return [...new Set(AGENT_MODEL_IDS.map(id => AGENT_MODELS[id].provider))];
 }
+
+
+// ── 评测台（packages/mcp/src/eval，经 Pi 发请求）──────────────────────────────
+
+export type EvalModelName = 'deepseek-flash' | 'claude';
+
+/** 评测台 --model 的可选值落到哪家、哪个 Pi 模型 id（--model-id 可再覆盖）；Key 同样经 readProviderKey */
+export const EVAL_MODELS: Record<EvalModelName, { provider: ProviderId; model: string }> = {
+  'deepseek-flash': { provider: 'deepseek', model: AGENT_MODELS['deepseek-flash'].model },
+  claude: { provider: 'anthropic', model: 'claude-sonnet-4-5' },
+};

@@ -3,7 +3,7 @@
  * 与传输无关：Electron 的 utilityProcess 入口（packages/desktop/src/service/entry.ts）只负责把端口接进来；
  * 测试里直接起一个、用内存端点连。
  *
- * 任务 6 的范围：system / settings 两个领域走契约（任务 9a 起加上 wiki 索引的查询：pages.* / topics.* 的读、files.aliases、system.setWikiRoot）；其余领域还在界面的进程内适配器里，
+ * 任务 6 的范围：system / settings 两个领域走契约（任务 9a 起加上 wiki 索引的查询：pages.* / topics.* 的读、files.aliases、system.setWikiRoot；任务 11b 加 models：模型网关在这里跑）；其余领域还在界面的进程内适配器里，
  * 界面的裸 SQL 与少数纯数据命令经过渡期扩展操作（legacy.ts）由这里接待——主进程不再碰数据库。
  */
 import { randomUUID } from 'node:crypto';
@@ -22,17 +22,25 @@ import { backfillChunkFts, searchChunksFts } from '../../fts/index.js';
 import { migrate } from '../../db/migrate.js';
 import { latestSchemaVersion } from '../../db/node.js';
 import type { SqlExecutor } from '../../db/types.js';
+import type { GatewayDeps } from '../../gateway/gateway.js';
+import { readProviderKey } from '../../gateway/node.js';
+import type { ProviderInfo } from '../../gateway/providers/index.js';
+import type { UsageMeter } from '../../gateway/usage.js';
 import { getAppDataDir } from '../../paths.js';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/index.js';
 import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
 import { ServiceServer, type ExtensionOps } from '../server.js';
-import { createSettingsHandlers } from '../settings.js';
+import { createModelService } from '../models.js';
+import { createSettingsHandlers, settingsRepo } from '../settings.js';
+import { createLibraryHandlers } from '../library.js';
 import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
 import { createWikiHandlers } from './wikiHandlers.js';
+import { createSourceHandlers } from './sourceHandlers.js';
+import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
 import { registerWikiTxn } from './wikiTxn.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
@@ -60,10 +68,17 @@ export interface KnowledgeServiceOptions {
   /** wiki 页面索引（任务 9a）：watch 关掉文件监听（测试自己喂变化），watchDebounceMs 改防抖 */
   wikiIndex?: { watch?: boolean; watchDebounceMs?: number };
   /**
+   * 模型网关（models.*）的接线。缺省：全局 fetch；Key 经 readProviderKey（环境变量 → 主进程交来的那份），
+   * 都没有再看 settings 里早年的明文行（只读；迁进钥匙串仍由界面的设置页做）。测试里换成假的。
+   */
+  models?: Partial<Pick<GatewayDeps, 'fetch' | 'readKey'>>;
+  /**
    * wiki 内容迁移（默认 true）：ready 之后在后台按内容版本号跑一轮，换 wiki 根时再跑。
    * 不挡启动：没有界面（无头）也照样跑。见 ../migrations/runner.ts
    */
   contentMigrations?: boolean;
+  /** 转写（任务 15）：测试替换 Key、模型调用、fetch、抽音频 */
+  transcribe?: Partial<Omit<TranscribeServiceDeps, 'db' | 'bus' | 'writeBatch'>>;
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -97,10 +112,14 @@ export interface KnowledgeService {
   bus: ChangeBus;
   repo: Repository;
   intents: IntentLog;
+  /** 模型用量（经服务的模型调用与助手报来的） */
+  modelUsage: UsageMeter;
   /** wiki 页面索引：启动时在后台建（不挡 ready），查询先等它 */
   wiki: WikiIndexService;
   /** wiki 内容迁移器（测试里 await migrator.idle() 等后台那轮跑完） */
   migrator: ContentMigrator;
+  /** 转写任务（测试里 await transcribe.idle() 等后台转写跑完） */
+  transcribe: TranscribeService;
   isReady(): boolean;
   close(): void;
 }
@@ -244,9 +263,40 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   let ready = false;
   let wiki: WikiIndexService | null = null;
 
+  const settings = settingsRepo(repo.db);
+  const readKey = opts.models?.readKey ?? (async (provider: ProviderInfo) => {
+    const key = await readProviderKey(provider);
+    if (key || !provider.legacySettingsKey) return key;
+    // 这个键不在设置登记表里（Key 不该进库），按原文读
+    const raw = await settings.getRaw([provider.legacySettingsKey]).catch(() => new Map<string, string>());
+    return raw.get(provider.legacySettingsKey)?.trim() || undefined;
+  });
+  const models = createModelService({
+    fetch: opts.models?.fetch ?? ((url, init) => fetch(url, init)),
+    readKey,
+    lang: async () => ((await settings.get('ui_language')) === 'en' ? 'en' : 'zh'),
+    warn: (message) => note({ kind: 'model-warn', message }),
+  });
+  // 每次模型调用记一笔元信息（任务、模型、token、耗时、成败），不记正文
+  models.usage.subscribe((r) =>
+    note({
+      kind: 'model-call',
+      source: r.source,
+      task: r.task,
+      model: `${r.provider}/${r.model}`,
+      tokens: r.totalTokens,
+      ms: Math.round(r.ms),
+      ok: r.ok,
+      ...(r.error ? { error: r.error.slice(0, 120) } : {}),
+    }),
+  );
+
   const handlers: PartialHandlers = {
     ...createSettingsHandlers(repo.db, bus),
+    ...models.handlers,
     ...createSystemHandlers({ db: repo.db, appVersion: opts.appVersion, isReady: () => ready, backup: () => repo.backup() }),
+    // 书库元数据与阅读进度（任务 16b）
+    ...createLibraryHandlers(repo.db, bus),
   };
 
   const server = new ServiceServer({
@@ -296,6 +346,16 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
   // 写入命令（任务 14a）：pages.write 撞写防护、建 / 挪 / 改名 / 删、关系地图
   const wikiWrites = createWikiWriteHandlers({ wiki: wikiIndex, repo, bus, intents, note });
   Object.assign(handlers, wikiWrites.handlers);
+  // 任务 15：资料原文、检索、段落块；转写在服务里跑
+  Object.assign(handlers, createSourceHandlers({ db: repo.db }));
+  const transcribe = new TranscribeService({
+    db: repo.db,
+    bus,
+    writeBatch: statements => repo.executeBatch(statements),
+    note,
+    ...opts.transcribe,
+  });
+  Object.assign(handlers, createTranscribeHandlers(transcribe));
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
 
@@ -314,13 +374,16 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     bus,
     repo,
     intents,
+    modelUsage: models.usage,
     wiki: wikiIndex,
     migrator,
+    transcribe,
     isReady: () => ready,
     close() {
       ready = false;
       // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去
       wikiWrites.close();
+      transcribe.close();
       wikiIndex.close();
       unsubscribeRoot();
       server.closeAll();
