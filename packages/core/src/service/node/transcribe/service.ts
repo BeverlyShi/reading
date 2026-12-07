@@ -56,7 +56,7 @@ export interface TranscribeServiceDeps {
   bus: ChangeBus;
   /** 一个事务里写完一批（repo.executeBatch） */
   writeBatch: (statements: Array<{ sql: string; params: unknown[] }>) => Promise<unknown>;
-  /** 读 Key（默认系统钥匙串，每次现读：用户在设置里换了 Key 下一次就用上）。provider = dashscope / deepseek */
+  /** 读 Key（默认 core/keychain：桌面服务进程里是主进程交来的那份，见 desktop serviceHost 的 modelKeys；每次现取）。provider = dashscope / deepseek */
   readKey?: (provider: 'dashscope' | 'deepseek') => Promise<string>;
   /** 清洗用的模型调用（默认 Node 网关的 transcriptClean 任务） */
   cleanupChat?: CleanupChat;

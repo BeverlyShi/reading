@@ -27,6 +27,7 @@ vi.mock('@/services/apiKeyStore', () => ({
 }));
 vi.mock('@/services/translationService', () => ({ getApiKey: vi.fn(async () => 'deepseek-key') }));
 vi.mock('@/services/llm/llmClient', () => ({
+  hasDeepseekKey: vi.fn(async () => true),
   chatComplete: vi.fn(async () => ({
     content: JSON.stringify({ sentences: [{ idx: 0, text: '你好。' }], paragraphs: [[0]] }),
   })),

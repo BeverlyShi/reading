@@ -54,6 +54,7 @@
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节）。`pages.relationMap` 与写入类（`pages.create / write`、`topics.create / rename …`）随任务 14 |
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/libraryHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
 | `transcribe.start / state` | 正式实现（任务 15，见第 10 节） |
+| `models.*` | 正式实现（`core/service/models.ts`，任务 11b）：模型网关在服务里跑，Key 由主进程交来（父进程消息 `{ type: 'keys' }`）。界面与助手都经它；助手经主进程给的另一条端口（origin = agent）连服务 |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
 | `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
 | `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
@@ -137,9 +138,9 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 | 1 | `page-relations` | 页头去掉老 `relations`：总结的 parent 换成 `topic`，其余关系搬进正文末尾「相关：」一行（英文界面 `Related:`） |
 | 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
 
-还在界面里的：内容总结迁移（`sources/` → 总结）与学习计划迁移（`.data/plan.json` → 计划文件夹）要挪文件、改反链、
-状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上。界面那 4 个 hook 与 `src/services/api/legacySettingsRows.ts`
-（一次性标记）在任务 7 合入后删除。
+还在界面里的：内容总结迁移（`sources/` → 总结，`hooks/useSourcePageMigration.ts`）与学习计划迁移（`.data/plan.json` → 计划文件夹，
+`hooks/useLearningPlanMigration.ts`）要挪文件、改反链、状态改键，等任务 14 把 `files.move / rename` 做进服务后作为后续版本接上再删。
+一次性标记（`src/services/api/legacySettingsRows.ts`）还有布局整理、原文补存、主题介绍升级等界面里的修复在用，随它们搬进服务再收。
 
 新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
 测试照 `__tests__/contentMigrations.test.ts` 用老库样本起服务验证。
@@ -159,5 +160,6 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 - **还在主进程**：YouTube 取字幕与下纯音频（yt-dlp、借 Chrome 登录），下好音频后界面再调 `transcribe.start`；字幕那条的清洗
   仍在界面（同一份 `cleanupSegments`，经 `write_transcript_cleanup` 回写）。播客导入后只下载不转写的 `download_media`、
   播放前放行的 `allow_media_file`、删书清缓存的 `remove_transcribe_cache` 也还在主进程（共用 `transcribe/media.ts`）。
-- **Key**：每次开转写现读钥匙串（百炼 `dashscope`、DeepSeek `deepseek`），用户在设置里换了 Key 下一次就用上。
+- **Key**：同模型网关，服务不读钥匙串，用主进程交来的那份（`serviceHost.ts` 的 `modelKeys` 加了百炼 `dashscope` 与硅基流动 `siliconflow`），
+  设置里改了 Key 主进程再交一次；每次开转写现取，换了 Key 下一次就用上。
 - 测试：`service/__tests__/importTools.test.ts`（百炼与模型用桩，抽音频换成拷文件）。

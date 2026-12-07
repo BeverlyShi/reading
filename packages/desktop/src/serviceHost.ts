@@ -10,6 +10,8 @@
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import type { Origin } from '@reading/core/api';
+import { keychainProviders } from '@reading/core/gateway';
+import { getApiKey } from '@reading/core/keychain';
 import { createPortApiClient, type PortApiClient } from '@reading/core/service';
 import { diagDir } from './diagDir';
 import { fromPortMain } from './service/portMain';
@@ -37,6 +39,43 @@ function pair(origin: Origin): Electron.MessagePortMain | null {
   const { port1, port2 } = new MessageChannelMain();
   child.postMessage({ type: 'connect', origin }, [port1]);
   return port2;
+}
+
+/**
+ * 模型 Key 交给服务（模型网关在服务里跑）：服务进程不读钥匙串（换个进程读会再弹一次授权框），
+ * 由主进程读好交过去。服务起来时交一次，设置里改了 Key 再交一次（refreshServiceKeys）。
+ */
+/** 模型之外服务也要用的 Key（任务 15）：百炼转写、硅基流动向量化与精排（含改名前的旧条目） */
+const SERVICE_KEY_ACCOUNTS = ['dashscope', 'siliconflow', 'siliconflow-proxy'];
+
+function modelKeys(): Record<string, string> {
+  const keys: Record<string, string> = {};
+  const accounts = [...keychainProviders().map(p => p.keychainAccount!), ...SERVICE_KEY_ACCOUNTS];
+  for (const account of new Set(accounts)) {
+    try {
+      const key = getApiKey(account);
+      if (key) keys[account] = key;
+    } catch (e) {
+      console.warn(`[service] 读 ${account} Key 失败`, e);
+    }
+  }
+  return keys;
+}
+
+export function refreshServiceKeys(): void {
+  child?.postMessage({ type: 'keys', keys: modelKeys() });
+}
+
+/** 要一直连着服务的别的子进程（助手）：服务每次起来都给它们发一个新端口 */
+const consumers = new Set<{ origin: Origin; deliver(port: Electron.MessagePortMain): void }>();
+
+/** 登记一个要连服务的子进程：现在就发一个端口（服务在跑的话），服务重启后再发；返回注销 */
+export function subscribeServicePort(origin: Origin, deliver: (port: Electron.MessagePortMain) => void): () => void {
+  const c = { origin, deliver };
+  consumers.add(c);
+  const port = pair(origin);
+  if (port) deliver(port);
+  return () => consumers.delete(c);
 }
 
 /** 给一个窗口推服务端口（窗口刚加载、刷新、服务重启时） */
@@ -71,9 +110,15 @@ function spawn(): void {
     }, delay);
   });
 
+  // Key 在任何连接之前交（同一条 parentPort 按序送达，服务处理第一个请求前一定已经拿到）
+  refreshServiceKeys();
   const shellPort = pair('service');
   if (shellPort) shellClient.attach(fromPortMain(shellPort));
   for (const w of BrowserWindow.getAllWindows()) connectRenderer(w.webContents);
+  for (const c of consumers) {
+    const port = pair(c.origin);
+    if (port) c.deliver(port);
+  }
 }
 
 function start(): void {

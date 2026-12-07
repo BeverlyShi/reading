@@ -12,8 +12,7 @@
 import { invoke, listen, type Unlisten as UnlistenFn } from '@/platform';
 import { isTauri } from './env';
 import i18n from '@/i18n';
-import { chatComplete } from './llm/llmClient';
-import { getApiKey as getDeepSeekKey } from './translationService';
+import { chatComplete, hasDeepseekKey } from './llm/llmClient';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
 import { resolvePodcastEpisode } from './podcast';
 import { youTubeVideoIdOf } from './youtube';
@@ -255,14 +254,13 @@ export async function startYouTubeTranscription(
  */
 async function cleanupTranscript(bookId: string, segments: TranscriptSegment[]): Promise<void> {
   if (!segments.length) return;
-  const deepseekKey = await getDeepSeekKey().catch(() => '');
-  if (!deepseekKey) return;
+  // 无 Key → 跳过清洗，阅读用原始字幕（Key 在知识库服务里，界面只问有没有）
+  if (!(await hasDeepseekKey())) return;
   const updates = await cleanupSegments(
     segments,
     async prompt => (await chatComplete('transcriptClean', [{ role: 'user', content: prompt }], {
       temperature: 0,
       responseFormat: 'json',
-      apiKey: deepseekKey,
     })).content ?? '',
     err => console.warn('[transcription] batch cleanup failed, falling back to raw text for this batch:', err),
   );
