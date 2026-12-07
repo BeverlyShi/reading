@@ -439,6 +439,59 @@ export async function wikiSnapshotTag(root: string, tag: string, message: string
   return next;
 }
 
+/**
+ * 把工作区现状提交一次（有改动才提交），返回提交后的 HEAD（架构 v2 · W3 助手每轮检查点的基线与收尾）。
+ * 没有仓库先 init；任何一步失败返回 null（没有基线就不给撤销，不拦助手干活）。和其他提交排同一条队
+ */
+export async function wikiCommitHead(root: string, message: string): Promise<string | null> {
+  const rootC = await canonicalRoot(root);
+  const prev = commitQueues.get(rootC) ?? Promise.resolve();
+  const next = prev.then(async () => {
+    try {
+      await ensureGitignoreAt(rootC).catch(() => {});
+      if (!(await present(path.join(rootC, '.git')))) await runGit(rootC, ['init']);
+      await runGit(rootC, ['add', '-A']);
+      const dirty = await runGit(rootC, ['status', '--porcelain']);
+      const hasHead = await runGit(rootC, ['rev-parse', '--verify', '-q', 'HEAD']).then(() => true, () => false);
+      if (dirty || !hasHead) {
+        await runGit(rootC, ['-c', 'user.name=wiki', '-c', 'user.email=wiki@local', 'commit', '--allow-empty', '-m', message]);
+      }
+      return await runGit(rootC, ['rev-parse', 'HEAD']);
+    } catch (e) {
+      console.warn(`[wiki] git checkpoint skipped: ${errText(e)}`);
+      return null;
+    }
+  });
+  commitQueues.set(rootC, next.then(() => {}, () => {}));
+  return next;
+}
+
+/** 某个提交里一个文件的原样字节；那时不在（或不在历史里）返回 null */
+export async function wikiGitShow(root: string, rev: string, rel: string): Promise<Buffer | null> {
+  checkRelShape(rel);
+  const rootC = await canonicalRoot(root);
+  return new Promise(resolve => {
+    execFile('git', ['cat-file', 'blob', `${rev}:${rel}`], { cwd: rootC, env: gitEnv(), encoding: 'buffer', maxBuffer: 256 * 1024 * 1024 }, (err, stdout) => {
+      resolve(err ? null : (stdout as Buffer));
+    });
+  });
+}
+
+/** 某个提交里 rel（文件或文件夹）下的全部文件 rel；不在返回空 */
+export async function wikiGitListFiles(root: string, rev: string, rel: string): Promise<string[]> {
+  checkRelShape(rel);
+  const rootC = await canonicalRoot(root);
+  const out = await runGit(rootC, ['ls-tree', '-r', '--name-only', '-z', rev, '--', rel]).catch(() => '');
+  return out.split('\0').filter(Boolean);
+}
+
+/** rel 是不是被 .gitignore 排除（原文二进制不进历史：删了从 git 找不回） */
+export async function wikiGitIgnored(root: string, rel: string): Promise<boolean> {
+  checkRelShape(rel);
+  const rootC = await canonicalRoot(root);
+  return runGit(rootC, ['check-ignore', '-q', '--', rel]).then(() => true, () => false);
+}
+
 /** 单独提交一次工作区（git add -A 全量）。没有待提交内容时是空转 */
 export async function wikiCommit(root: string, rel?: string | null, message?: string | null): Promise<void> {
   const rootC = await canonicalRoot(root);

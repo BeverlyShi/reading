@@ -75,7 +75,12 @@ export type AgentBlock =
   | { kind: 'retry'; attempt: number; max: number }
   | { kind: 'error'; errorKind: 'quota' | 'network' | 'other'; message: string }
   | { kind: 'needKey'; invalid: boolean }
-  | { kind: 'stopped' };
+  | { kind: 'stopped' }
+  /**
+   * 这一轮改了文件（W3 检查点）：末尾出「撤销这一轮」。state：ready 可撤销、working 正在撤、undone 撤完（undoId 可再撤销）；
+   * conflicts = 之后又被改过、没动的文件（用户可以点「这些也撤销」带 force 再来一次）
+   */
+  | { kind: 'checkpoint'; id: string; files: string[]; state: 'ready' | 'working' | 'undone'; undoId?: string | null; conflicts?: string[]; failed?: boolean };
 
 /** 面板收起期间这一轮结束了：球旁留一条结果，打开面板才消失 */
 export type AgentOutcome =
@@ -161,6 +166,8 @@ interface AgentState {
   clearQuote(): void;
   stop(): Promise<void>;
   answerConfirm(id: string, allow: boolean | 'session'): void;
+  /** 撤销这一轮改的文件（W3）；undone 时再点 = 撤销那次撤销。force = 之后又被改过、仍要撤的文件 */
+  undoCheckpoint(id: string, force?: string[]): Promise<void>;
   answerQuestion(id: string, answers: AskAnswer[] | null): void;
   chooseModel(model: AgentModelId): Promise<void>;
   newChat(): Promise<void>;
@@ -259,7 +266,10 @@ function applyEvent(blocks: AgentBlock[], e: WenjiEvent): AgentBlock[] {
           if (b.kind === 'question' && !b.done) return { ...b, done: true, answers: null };
           return b;
         });
-      return e.aborted ? [...settled, { kind: 'stopped' }] : settled;
+      const ended: AgentBlock[] = e.aborted ? [...settled, { kind: 'stopped' }] : settled;
+      return e.checkpoint && e.checkpoint.files.length > 0
+        ? [...ended, { kind: 'checkpoint', id: e.checkpoint.id, files: e.checkpoint.files, state: 'ready' }]
+        : ended;
     }
   }
 }
@@ -484,6 +494,31 @@ export const useAgentStore = create<AgentState>((set, get) => {
 
     async stop() {
       await stopAgent().catch(() => {});
+    },
+
+    async undoCheckpoint(id, force) {
+      const block = get().blocks.find((b): b is Extract<AgentBlock, { kind: 'checkpoint' }> => b.kind === 'checkpoint' && b.id === id);
+      if (!block || block.state === 'working') return;
+      // 撤完了再点（不带 force）= 撤销那次撤销，助手的改动回来
+      const redo = block.state === 'undone' && !force;
+      const target = redo ? block.undoId : block.id;
+      if (!target) return;
+      const patch = (next: Partial<Extract<AgentBlock, { kind: 'checkpoint' }>>) =>
+        set(s => ({ blocks: s.blocks.map(b => (b.kind === 'checkpoint' && b.id === id ? { ...b, ...next } : b)) }));
+      patch({ state: 'working', failed: false });
+      try {
+        const { getApi } = await import('@/services/api');
+        const out = await getApi().call('checkpoints.undo', { id: target, ...(force ? { force } : {}) });
+        const conflicts = out.conflicts.map(c => c.rel);
+        if (redo) {
+          // 重做本身也是检查点：之后「撤销这一轮」撤的就是它
+          patch(out.undoId ? { id: out.undoId, state: 'ready', undoId: null, conflicts } : { state: 'undone', conflicts });
+        } else {
+          patch({ state: out.undoId ? 'undone' : block.state, undoId: out.undoId ?? block.undoId ?? null, conflicts });
+        }
+      } catch {
+        patch({ state: block.state, failed: true });
+      }
     },
 
     answerConfirm(id, allow) {

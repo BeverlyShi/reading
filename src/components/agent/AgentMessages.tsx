@@ -7,7 +7,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { flushSync } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
-import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, Paperclip, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
+import { ArrowRight, BookOpen, Brain, Check, ChevronLeft, ChevronRight, CircleHelp, FileCode, FileText, Paperclip, RotateCcw, SquareTerminal, TextQuote, TriangleAlert, Wrench, X } from '@/components/ui/icons';
 import type { AgentAttachment, AgentAttachmentKind, AskAnswer, AskQuestion, PageChange } from '@reading/core/agent';
 import { Attachment, AttachmentContent, AttachmentMedia, AttachmentTitle, AttachmentTrigger } from '@/components/ui/attachment';
 import { slashSkillById, skillText } from '@/services/agent/slashSkills';
@@ -99,6 +99,32 @@ function PageCard({ change, t, onOpen }: { change: PageChange; t: T; onOpen: (ch
       </span>
       <span className="ag-pgc-a"><ArrowRight size={14} aria-hidden /></span>
     </button>
+  );
+}
+
+/** 这一轮改了文件（W3 检查点）：末尾一行「撤销这一轮的改动」；撤完可以恢复；之后又被改过的列出来，可以点名再撤 */
+function CheckpointBar({ block, t }: { block: Extract<AgentBlock, { kind: 'checkpoint' }>; t: T }) {
+  const undo = useAgentStore(s => s.undoCheckpoint);
+  const conflicts = block.conflicts ?? [];
+  const label = block.state === 'working' ? t('cpUndoing') : block.state === 'undone' ? t('cpUndone') : t('cpChanged', { count: block.files.length });
+  return (
+    <div className="ag-tl ag-in" role="group" aria-label={label}>
+      <span className="ag-ti"><RotateCcw size={14} aria-hidden /></span>
+      <span className="ag-tt">{label}</span>
+      {block.state === 'ready' && (
+        <button type="button" className="ag-btn ag-btn-outline" onClick={() => void undo(block.id)}>{t('cpUndo')}</button>
+      )}
+      {block.state === 'undone' && block.undoId && (
+        <button type="button" className="ag-btn ag-btn-outline" onClick={() => void undo(block.id)}>{t('cpRedo')}</button>
+      )}
+      {block.failed && <span className="ag-tt">{t('cpFailed')}</span>}
+      {conflicts.length > 0 && block.state !== 'working' && (
+        <>
+          <span className="ag-tt">{t('cpConflicts', { count: conflicts.length, files: conflicts.slice(0, 3).join('、') })}</span>
+          <button type="button" className="ag-btn ag-btn-outline" onClick={() => void undo(block.id, conflicts)}>{t('cpForce')}</button>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -491,6 +517,8 @@ const AssistantBlock = memo(function AssistantBlock({ block, live, t }: { block:
       return <KeyCard invalid={block.invalid} t={t} />;
     case 'stopped':
       return <span className="ag-tl"><span className="ag-tt">{t('stopped')}</span></span>;
+    case 'checkpoint':
+      return <CheckpointBar block={block} t={t} />;
     default:
       return null;
   }

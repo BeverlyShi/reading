@@ -177,5 +177,13 @@
   },
   "assessment": {
     "contextLabel": "第 {{n}} 单元：{{title}}"
-  }
+  },
+  "cpChanged": "这一轮改了 {{count}} 个文件",
+  "cpUndo": "撤销这一轮的改动",
+  "cpUndoing": "正在撤销…",
+  "cpUndone": "已撤销这一轮的改动",
+  "cpRedo": "恢复",
+  "cpConflicts": "{{count}} 个文件之后又被改过，没有动：{{files}}",
+  "cpForce": "这些也撤销",
+  "cpFailed": "撤销没成功，稍后再试"
 }
