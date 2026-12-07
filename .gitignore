@@ -20,6 +20,9 @@ dist-ssr
 # Code review reports (本地产物，不入库)
 .claude/reviews/
 
+# pnpm dev:branch / pnpm sw 的开发数据快照（真实数据的拷贝，见 scripts/dev-data.ts）
+.claude/dev-data/
+
 # Local env overrides (contain secrets, never commit)
 .env
 .env.development

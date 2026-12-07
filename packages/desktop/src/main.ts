@@ -9,12 +9,13 @@
  * 开发时界面来自 vite 开发服务器（WENJI_RENDERER_URL），打包后来自 app://bundle/。
  */
 
+import { execFile } from 'node:child_process';
 import path from 'node:path';
-import { app, BrowserWindow, Menu, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, dialog, Menu, shell, type MenuItemConstructorOptions } from 'electron';
 import { registerHttpProxy } from './http';
 import { installMainDiagnostics } from './diagMain';
 import { registerIpc } from './ipc';
-import { startService, stopService } from './serviceHost';
+import { retryService, startService, stopService, type DataLockedHandler } from './serviceHost';
 import { startLocalServer } from './localServer';
 import { shutdownRelay, startRelay } from './relay';
 import { shutdownAgent } from './agentHost';
@@ -33,6 +34,12 @@ import { registerProtocolHandlers, registerSchemes } from './protocol';
 import { registerUpdater } from './updater';
 
 const DEV_URL = process.env.WENJI_RENDERER_URL;
+/**
+ * 用的不是真实数据时（pnpm dev:branch 的快照、pnpm sw 拿不到锁退到快照）由启动脚本给一个标签，
+ * 写进窗口标题（程序坞、窗口菜单、调度中心里看得到），免得把快照当成真数据
+ */
+const DATA_LABEL = process.env.WENJI_DATA_LABEL?.trim() || '';
+const WINDOW_TITLE = DATA_LABEL ? `深读（${DATA_LABEL}）` : '深读';
 const isDev = !app.isPackaged;
 // 开发时由 pnpm dev:electron（scripts/dev.mjs）直接拉起，父进程就是它
 const devLauncherPid = DEV_URL ? process.ppid : 0;
@@ -126,7 +133,7 @@ function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 900,
-    title: '深读',
+    title: WINDOW_TITLE,
     ...TITLE_BAR,
     show: false,
     // 与启动页同色：页面画出第一帧前窗口底色也是白的
@@ -142,6 +149,8 @@ function createWindow(): BrowserWindow {
   });
 
   win.once('ready-to-show', () => win.show());
+  // 带数据标签时不让页面的 <title> 盖掉
+  if (DATA_LABEL) win.on('page-title-updated', e => e.preventDefault());
 
   // 新窗口、跳到外站一律交给系统浏览器
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -163,6 +172,57 @@ function createWindow(): BrowserWindow {
   return win;
 }
 
+/** 给人看的一句：谁占着（与 core/db/lock.ts 的 describeHolder 同口径；主进程不 import 库模块） */
+function describeHolder(h: Parameters<DataLockedHandler>[0]['holder']): string {
+  if (!h) return '未知进程';
+  const who = h.kind === 'app' ? 'Reading app' : h.kind === 'mcp' ? '无头 MCP' : h.kind === 'eval' ? '评测脚本' : '其他进程';
+  return `${who} v${h.version}，进程 ${h.appPid ?? h.pid}`;
+}
+
+/** Mac：把占着数据的那个 app 调到前台（按进程号找到它的 .app 再 open，不用辅助功能权限） */
+function activateProcess(pid: number): Promise<void> {
+  return new Promise(resolve => {
+    if (process.platform !== 'darwin') return resolve();
+    execFile('ps', ['-p', String(pid), '-o', 'comm='], (err, stdout) => {
+      const bundle = err ? null : /^(.*?\.app)\//.exec(stdout.trim())?.[1];
+      if (!bundle) return resolve();
+      execFile('open', [bundle], () => resolve());
+    });
+  });
+}
+
+/**
+ * 服务因数据目录被别的进程锁着起不来（db/lock.ts）：说清楚是谁占着，给「切到那个窗口」或「重试」，再给「退出」。
+ * 不弹第二次：重试又撞上锁会再走到这里。
+ */
+const onDataLocked: DataLockedHandler = ({ dataDir, holder }) => {
+  const isApp = holder?.kind === 'app';
+  const canActivate = isApp && process.platform === 'darwin' && !!(holder.appPid ?? holder.pid);
+  const buttons = canActivate ? ['切到那个窗口', '退出'] : ['重试', '退出'];
+  const detail = [
+    `占用者：${describeHolder(holder)}`,
+    dataDir ? `数据目录：${dataDir}` : '',
+    isApp
+      ? '同一份数据同时只能由一个 Reading 窗口写入。开发版请用 pnpm dev:branch（默认用自己的快照数据）。'
+      : '对方写完就会放开，稍等片刻点「重试」。',
+  ].filter(Boolean).join('\n');
+  void dialog
+    .showMessageBox({
+      type: 'warning',
+      message: isApp ? '这份数据已经在另一个 Reading 窗口里打开了' : '这份数据正被别的程序写入',
+      detail,
+      buttons,
+      defaultId: 0,
+      cancelId: buttons.length - 1,
+      noLink: true,
+    })
+    .then(async ({ response }) => {
+      if (buttons[response] === '重试') return retryService();
+      if (buttons[response] === '切到那个窗口' && holder) await activateProcess(holder.appPid ?? holder.pid);
+      app.quit();
+    });
+};
+
 app.whenReady().then(() => {
   // 开发时跑的是 Electron 自带程序，程序坞默认是 Electron 的图标；换成深读的（打包后图标来自安装包）
   if (isDev && process.platform === 'darwin') app.dock?.setIcon(path.join(__dirname, '..', 'assets', 'icon.png'));
@@ -174,7 +234,7 @@ app.whenReady().then(() => {
   registerProtocolHandlers(app.isPackaged ? path.join(app.getAppPath(), 'renderer') : path.resolve(__dirname, '../../../dist'));
   registerIpc();
   // 知识库服务先起：窗口一加载就会来要端口
-  startService();
+  startService(onDataLocked);
   registerUpdater();
   if (isDev) registerPreviewCommands();
   registerHttpProxy();

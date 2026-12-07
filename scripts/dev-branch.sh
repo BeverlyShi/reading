@@ -2,18 +2,34 @@
 # 一键拉起某分支的 worktree 开发版：建/复用 worktree → 接 node_modules → 起 Electron 开发版
 # （pnpm dev:electron，带内置助手；界面走 Vite 热更新，主进程改了自动重启窗口）。
 #
-# 用法：pnpm dev:branch <分支名>
+# 用法：pnpm dev:branch <分支名> [--fresh-data | --real-data]
 #   例：pnpm dev:branch canvas-dev
+#
+# 数据：默认每个 worktree 一份自己的数据目录（READING_DATA_DIR = .claude/dev-data/<分支>），第一次启动
+# 从真实数据拷一份快照（库用 SQLite 备份方式拷，wiki 根 Mac 上用 APFS 克隆，见 scripts/dev-data.ts），
+# 之后一直用它：开发版怎么折腾都不碰真实数据，几个分支、正式版同时开互不影响。
+#   --fresh-data  删掉这份快照，从真实数据重新拷
+#   --real-data   用真实数据目录（和正式版、预览抢同一把锁：谁先开谁用，后开的会弹窗）
+# worktree 删掉后，下次跑本脚本时顺手清掉它的快照。
 #
 # 端口：从 1430 起自动挑一个空闲的（跳过预览 app 独占的 1420），几个 worktree 可以同时开；
 # 想指定就 VITE_DEV_PORT=1450 pnpm dev:branch <分支>。各窗口共用 ReadingWiki-dev 浏览器缓存
-# 目录和同一个开发数据库。早于 PR#720 的老分支没有 Electron 壳，退回 Tauri dev（固定 1420，
-# 会和预览 app 抢端口）。
+# 目录。早于 PR#720 的老分支没有 Electron 壳，退回 Tauri dev（固定 1420，会和预览 app 抢端口，
+# 用 Tauri 自己的数据目录，不做快照）。
 set -euo pipefail
 
-BRANCH="${1:-}"
+BRANCH=""
+DATA_MODE=snapshot
+for ARG in "$@"; do
+  case "$ARG" in
+    --real-data) DATA_MODE=real ;;
+    --fresh-data) DATA_MODE=fresh ;;
+    -*) echo "✗ 不认识的参数 $ARG（可用 --fresh-data / --real-data）" >&2; exit 1 ;;
+    *) [ -z "$BRANCH" ] && BRANCH="$ARG" || { echo "✗ 多了一个参数 $ARG" >&2; exit 1; } ;;
+  esac
+done
 if [ -z "$BRANCH" ]; then
-  echo "用法: pnpm dev:branch <分支名>   例如: pnpm dev:branch canvas-dev" >&2
+  echo "用法: pnpm dev:branch <分支名> [--fresh-data | --real-data]   例如: pnpm dev:branch canvas-dev" >&2
   exit 1
 fi
 
@@ -115,6 +131,22 @@ else
     PORT=$((PORT + 1))
     [ "$PORT" -le 1499 ] || { echo "✗ 1430–1499 没有空闲端口" >&2; exit 1; }
   done
+fi
+
+# 数据目录：快照放主仓库的 .claude/dev-data/（不放 worktree 里：老分支的 .gitignore 不认它，
+# 会让 git worktree remove 因为有未跟踪文件拒删）
+DEV_DATA_ROOT="$ROOT/.claude/dev-data"
+(cd "$ROOT" && node --import tsx/esm scripts/dev-data.ts prune "$DEV_DATA_ROOT" "$ROOT/.claude/worktrees") || true
+if [ "$DATA_MODE" = real ]; then
+  echo "⚠ --real-data：用真实数据目录。正式版或预览开着时，这边会弹窗说数据被占用"
+  unset READING_DATA_DIR
+else
+  FRESH_FLAG=""
+  [ "$DATA_MODE" = fresh ] && FRESH_FLAG="--fresh"
+  DATA_DIR="$(cd "$ROOT" && node --import tsx/esm scripts/dev-data.ts snapshot "$DEV_DATA_ROOT/$SAFE" $FRESH_FLAG | tail -1)"
+  export READING_DATA_DIR="$DATA_DIR"
+  export WENJI_DATA_LABEL="快照数据 · $BRANCH"
+  echo "▶ 数据目录（快照）：$DATA_DIR"
 fi
 
 echo "▶ 启动 Electron 开发版 @ ${SAFE}，localhost:$PORT"

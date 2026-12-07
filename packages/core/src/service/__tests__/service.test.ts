@@ -22,9 +22,9 @@ let dataDir: string;
 let svc: KnowledgeService;
 
 let diag: DiagLog;
-async function start(): Promise<KnowledgeService> {
+async function start(extra: Partial<Parameters<typeof startKnowledgeService>[0]> = {}): Promise<KnowledgeService> {
   diag = new DiagLog({ dir: path.join(dataDir, 'logs') });
-  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: ':memory:', diag });
+  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: ':memory:', diag, ...extra });
   return s;
 }
 
@@ -197,7 +197,8 @@ describe('连接生命周期', () => {
     });
     await silent.ready();
     const hanging = silent.request('x.sql.select', { sql: 'SELECT 1' });
-    const svc2 = await start();
+    // 旧实例还开着、同一目录起新实例（模拟重启）：真实场景里旧进程已死、锁会被接管，这里跳过实例锁
+    const svc2 = await start({ lock: false });
     const resyncs: ChangeMessage[] = [];
     silent.onChange((m) => resyncs.push(m));
     const [c, d] = memoryEndpointPair();

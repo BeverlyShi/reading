@@ -2,10 +2,11 @@
  * paths.ts — 用户数据目录解析。
  *
  * 默认指向 Tauri 时代的目录（bundle id `com.tauri-app.reading-sby`），换壳后原地沿用，
- * 用户数据零迁移。`READING_DATA_DIR` 优先，供测试与多库并行调试。
+ * 用户数据零迁移。`READING_DATA_DIR` 优先，供测试与多库并行调试：`pnpm dev:branch` 给每个
+ * worktree 设一份自己的（真实库的快照），开发版不再和正式版共用一个库。
  */
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /** Tauri identifier，同时是 Electron 阶段 userData 要指向的目录名。 */
 export const APP_IDENTIFIER = 'com.tauri-app.reading-sby';
@@ -13,6 +14,11 @@ export const APP_IDENTIFIER = 'com.tauri-app.reading-sby';
 export function getAppDataDir(): string {
   const override = process.env.READING_DATA_DIR;
   if (override && override.trim()) return override.trim();
+  return defaultAppDataDir();
+}
+
+/** 不看 READING_DATA_DIR 的那个目录：正式版用的、用户真实的数据目录 */
+export function defaultAppDataDir(): string {
   if (process.platform === 'darwin') {
     return join(homedir(), 'Library', 'Application Support', APP_IDENTIFIER);
   }
@@ -52,4 +58,17 @@ export function extensionTokenPath(dataDir?: string): string {
 /** 文章图片本地化目录。 */
 export function articleImagesDir(dataDir?: string): string {
   return join(dataDir ?? getAppDataDir(), 'article_images');
+}
+
+/** 这个目录是不是用户真实的数据目录（评测脚本、开发快照据此拒绝或提醒） */
+export function isRealAppDataDir(dir: string): boolean {
+  return resolve(dir) === resolve(defaultAppDataDir());
+}
+
+/**
+ * 数据目录的实例锁（见 db/lock.ts）：同一时刻只有一个进程能写这份数据。
+ * 内容是持锁进程的 JSON（进程号、启动时间、版本、身份）。
+ */
+export function dataLockPath(dataDir?: string): string {
+  return join(dataDir ?? getAppDataDir(), 'reading.lock');
 }
