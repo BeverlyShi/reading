@@ -10,6 +10,7 @@
 import path from 'node:path';
 import { app, BrowserWindow, ipcMain, MessageChannelMain, utilityProcess, type UtilityProcess, type WebContents } from 'electron';
 import type { Origin } from '@reading/core/api';
+import type { LockHolder } from '@reading/core/db/node';
 import { keychainProviders } from '@reading/core/gateway';
 import { getApiKey } from '@reading/core/keychain';
 import { createPortApiClient, type PortApiClient } from '@reading/core/service';
@@ -23,6 +24,14 @@ let child: UtilityProcess | null = null;
 let stopping = false;
 let restarts = 0;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** 与 service/entry.ts 的 EXIT_DATA_LOCKED 一致（不从那边 import：那是服务进程的入口，一 import 就会跑起来） */
+const EXIT_DATA_LOCKED = 3;
+
+/** 服务因数据目录被别的进程锁着起不来时的回调（main.ts 弹窗）；holder 为 null 是锁文件读不出来 */
+export type DataLockedHandler = (info: { dataDir: string | null; holder: LockHolder | null }) => void;
+let onDataLocked: DataLockedHandler | null = null;
+let lockedInfo: { dataDir: string | null; holder: LockHolder | null } | null = null;
 
 /** 等服务握手的上限：服务启动时先跑 schema 迁移，老库大版本升级可能要好几分钟 */
 const CONNECT_TIMEOUT_MS = 10 * 60_000;
@@ -90,17 +99,26 @@ function spawn(): void {
   const proc = utilityProcess.fork(ENTRY, [], {
     serviceName: 'wenji-knowledge',
     stdio: 'pipe',
-    env: { ...process.env, WENJI_APP_VERSION: app.getVersion(), WENJI_DIAG_DIR: diagDir() },
+    env: { ...process.env, WENJI_APP_VERSION: app.getVersion(), WENJI_DIAG_DIR: diagDir(), WENJI_APP_PID: String(process.pid) },
   });
   child = proc;
+  lockedInfo = null;
   proc.stdout?.on('data', d => process.stdout.write(String(d)));
   proc.stderr?.on('data', d => process.stderr.write(String(d)));
-  proc.on('message', (msg: { type?: string }) => {
+  proc.on('message', (msg: { type?: string; dataDir?: string; holder?: LockHolder | null }) => {
     if (msg?.type === 'ready') restarts = 0;
+    if (msg?.type === 'locked') lockedInfo = { dataDir: msg.dataDir ?? null, holder: msg.holder ?? null };
   });
   proc.on('exit', code => {
     if (child === proc) child = null;
     if (stopping) return;
+    // 数据目录被别的活进程拿着：重启也是一样，交给主进程问用户（切过去 / 重试 / 退出）
+    if (code === EXIT_DATA_LOCKED || lockedInfo) {
+      const info = lockedInfo ?? { dataDir: null, holder: null };
+      console.error('[service] 数据目录被另一个进程占着，知识库服务不启动');
+      onDataLocked?.(info);
+      return;
+    }
     console.error(`[service] 知识库服务退出（${code}），准备重启`);
     // 退避：0.5s、1s、2s… 最多 10s；起来跑稳（发了 ready）就清零
     const delay = Math.min(10_000, 500 * 2 ** restarts++);
@@ -126,9 +144,16 @@ function start(): void {
   spawn();
 }
 
-/** app 就绪后调一次：起服务、接受窗口要端口 */
-export function startService(): void {
+/** app 就绪后调一次：起服务、接受窗口要端口。onLocked：数据目录被别的进程锁着时调（服务不会自己重启） */
+export function startService(onLocked?: DataLockedHandler): void {
+  onDataLocked = onLocked ?? null;
   ipcMain.on('wenji:service:connect', e => connectRenderer(e.sender));
+  start();
+}
+
+/** 锁被放开后（用户点了重试）再起一次服务 */
+export function retryService(): void {
+  restarts = 0;
   start();
 }
 

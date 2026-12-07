@@ -15,6 +15,9 @@
  * 写完速递订阅页立刻刷新），没开才在本进程里执行。选路在 dispatch.ts。
  * tools/list 原样返回 core 的工具定义（含 annotations），见 listTools.ts。
  *
+ * 数据纪律（架构方案 v2 的 A1，见 dataAccess.ts）：不跑 schema 迁移（只由 app 的服务跑，库比本进程旧就让用户先开
+ * app）；app 没开、在本进程里执行时才拿数据目录的锁，执行完就放，拿不到就只读。
+ *
  * 两条纪律照抄薄桥：
  *  1. **stdout 只属于 MCP 协议**，任何日志一律走 stderr，否则会把协议流搅坏；
  *  2. 错误一律走 `isError` 的文字回复而不是抛出——模型要能读懂那句话并自我纠正
@@ -25,21 +28,25 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 
-import { openAppDb } from '@reading/core/db/node';
 import { createNodeToolDeps } from '@reading/core/node';
+import { getAppDataDir } from '@reading/core/paths';
 import { mcpToolContent } from '@reading/core/tools';
 
 import { AppBridgeError, callApp, isAppRunning } from './appBridge.js';
+import { createLocalRunner, openMcpDb, schemaHint } from './dataAccess.js';
 import { execute } from './dispatch.js';
 import { listTools } from './listTools.js';
 
 const log = (message: string) => process.stderr.write(`${message}\n`);
 
-const db = await openAppDb();
-const deps = createNodeToolDeps(db);
+const VERSION = '0.1.0';
+const dataDir = getAppDataDir();
+const db = await openMcpDb(dataDir);
+const local = createLocalRunner({ dataDir, db, version: VERSION });
+const deps = createNodeToolDeps(local.db);
 
 const server = new Server(
-  { name: 'reading-mcp', version: '0.1.0' },
+  { name: 'reading-mcp', version: VERSION },
   { capabilities: { tools: {} } },
 );
 
@@ -49,7 +56,17 @@ server.setRequestHandler(ListToolsRequestSchema, () => listTools(deps));
 server.setRequestHandler(CallToolRequestSchema, async request => {
   const { name, arguments: args } = request.params;
   try {
-    const result = await execute(name, (args ?? {}) as Record<string, unknown>, { deps, isAppRunning, callApp });
+    const ports = { deps, isAppRunning, callApp };
+    const callArgs = (args ?? {}) as Record<string, unknown>;
+    // app 开着：本地这侧只读，写的都转发给 app，不拿锁。没开：库旧了先让用户开 app；否则拿锁执行这一次
+    let result: unknown;
+    if (await isAppRunning()) {
+      result = await execute(name, callArgs, ports);
+    } else {
+      const hint = await schemaHint(db);
+      if (hint) return { content: [{ type: 'text', text: hint }], isError: true };
+      result = await local.run(() => execute(name, callArgs, ports));
+    }
     // 结果带 images（browse_topics read 看图、PDF 无字页）时拆成 image 内容块，其余照旧一段 JSON 文字
     return { content: mcpToolContent(result) };
   } catch (e) {

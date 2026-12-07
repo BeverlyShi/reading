@@ -19,6 +19,7 @@ import {
   writeChapterPhase1,
 } from '../../commands/index.js';
 import { backfillChunkFts, searchChunksFts } from '../../fts/index.js';
+import { acquireDataDirLock } from '../../db/lock.js';
 import { migrate } from '../../db/migrate.js';
 import { latestSchemaVersion } from '../../db/node.js';
 import type { SqlExecutor } from '../../db/types.js';
@@ -44,6 +45,8 @@ import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps
 import { WikiIndexService } from './wikiIndex.js';
 import { registerWikiTxn } from './wikiTxn.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
+
+export { DataDirLockedError, describeHolder, type LockHolder } from '../../db/lock.js';
 
 /** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
 export const SLOW_DB_MS = 200;
@@ -79,6 +82,12 @@ export interface KnowledgeServiceOptions {
   contentMigrations?: boolean;
   /** 转写（任务 15）：测试替换 Key、模型调用、fetch、抽音频 */
   transcribe?: Partial<Omit<TranscribeServiceDeps, 'db' | 'bus' | 'writeBatch'>>;
+  /**
+   * 数据目录实例锁（默认拿）：一份数据同一时刻只许一个服务写。被活着的进程拿着时最多等 waitMs（默认不等），
+   * 还拿不到就抛 DataDirLockedError（带持有者），不开库、不迁移。appPid 记进锁里，给后来者「切到那个窗口」用。
+   * false 只给不碰真实目录的一次性场景（性能脚本里同一目录先后起两个服务那种），测试也默认拿。
+   */
+  lock?: false | { waitMs?: number; appPid?: number };
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -248,9 +257,37 @@ function legacyExtensions(repo: Repository, note: (r: DiagRecord) => void, diag:
   };
 }
 
+/**
+ * 起知识库服务：先拿数据目录的实例锁，拿到了才开库、迁移、恢复意图日志。schema 迁移只在这里跑
+ * （无头 MCP、内置助手、评测脚本都不迁移，见 db/node.ts 的 openAppDb）。
+ */
 export async function startKnowledgeService(opts: KnowledgeServiceOptions): Promise<KnowledgeService> {
-  const note = (r: DiagRecord) => void opts.diag?.write({ src: 'service', ...r });
   const dataDir = opts.dataDir ?? getAppDataDir();
+  const lock =
+    opts.lock === false
+      ? null
+      : await acquireDataDirLock(
+          dataDir,
+          { kind: 'app', version: opts.appVersion, ...(opts.lock?.appPid ? { appPid: opts.lock.appPid } : {}) },
+          { waitMs: opts.lock?.waitMs ?? 0 },
+        );
+  try {
+    const svc = await assemble(opts, dataDir);
+    return {
+      ...svc,
+      close() {
+        svc.close();
+        lock?.release();
+      },
+    };
+  } catch (e) {
+    lock?.release();
+    throw e;
+  }
+}
+
+async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise<KnowledgeService> {
+  const note = (r: DiagRecord) => void opts.diag?.write({ src: 'service', ...r });
   const repo = openRepository({ dataDir, ...(opts.dbFile ? { file: opts.dbFile } : {}) });
   const bus = new ChangeBus(randomUUID());
   const intents = new IntentLog({
