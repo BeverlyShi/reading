@@ -145,7 +145,7 @@ async function createBookPage(root: string, dir: string, { bookTitle, takenTitle
 
 /**
  * 遗留：MCP（packages/core 的 edit_page 还按旧口径建「总结页」）经桥要建内容总结时，照旧落到 `sources/`，
- * 页头同摘录页（created_at + book_id）。app 里没有入口；文件树一刷新，useSourcePageMigration 就把它迁成 `输出/` 下的总结。
+ * 页头同摘录页（created_at + book_id）。app 里没有入口；知识库服务的内容迁移盯着 `sources/`，写下就把它迁成总结（packages/core/src/service/migrations/sourcePages.ts）。
  */
 export function createLegacySourcePage(root: string, { bookId, bookTitle, takenTitles, attribution }: {
   bookId: string;

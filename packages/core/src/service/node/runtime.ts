@@ -488,19 +488,37 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   });
   if (dailyOn) daily.start();
 
-  const migrator = new ContentMigrator({ db: repo.db, intents, bus, note });
+  const migrator = new ContentMigrator({
+    db: repo.db,
+    intents,
+    bus,
+    note,
+    plan: (root, message, fn) => wikiWrites.runPlan(root, message, fn),
+    // 只改内容的迁移改过的页：进服务索引、发批次（服务自己写的盘监听不报）
+    afterWrite: async (root, rels) => {
+      if (wikiIndex.currentRoot === root) await wikiIndex.applyWrite(rels, { origin: 'service', requestId: null });
+      else bus.resync('wiki', 'content-migration');
+    },
+  });
   let unsubscribeRoot = () => {};
+  let unsubscribePaths = () => {};
   if (opts.contentMigrations !== false) {
-    // 内容迁移改了页面：对一次账
+    // 内容迁移改了页面（含挪文件的事务）：对一次账
     const migrate = () =>
       void migrator.schedule().then(() => {
-        if ((migrator.lastResult?.changed.length ?? 0) > 0) runDoctor('content-migration');
+        const r = migrator.lastResult;
+        if (r && (r.changed.length > 0 || r.planned > 0)) runDoctor('content-migration');
       });
     migrate();
-    // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
     unsubscribeRoot = bus.subscribe((m) => {
-      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) migrate();
+      if (m.type !== 'changes') return;
+      // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
+      if (m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) migrate();
+      // 挪动 / 改名（写入命令或监听认出的）：计划文件夹对回登记表
+      else if (m.changes.some((c) => c.op === 'move')) migrator.noteMoves();
     });
+    // 外部又按老结构写了（sources/ 下的内容总结、.data/plan.json）：重跑对应的迁移
+    unsubscribePaths = wikiIndex.onWatchedPaths((rels) => migrator.notePaths(rels));
   }
 
   return {
@@ -524,6 +542,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
       transcribe.close();
       wikiIndex.close();
       unsubscribeRoot();
+      unsubscribePaths();
+      migrator.close();
       server.closeAll();
       repo.close();
     },

@@ -235,6 +235,14 @@ export class WikiIndexService {
     });
   }
 
+  private pathListeners = new Set<(rels: readonly string[]) => void>();
+
+  /** 盘上动过的路径：文件监听报上来的外部改动 + 写入命令写的（服务自己发起的不报）。内容迁移据此盯老结构。返回退订 */
+  onWatchedPaths(fn: (rels: readonly string[]) => void): () => void {
+    this.pathListeners.add(fn);
+    return () => this.pathListeners.delete(fn);
+  }
+
   /** 排队执行（索引状态只在队列里改） */
   private enqueue<T>(job: () => Promise<T>): Promise<T> {
     const run = this.queue.then(job, job);
@@ -394,6 +402,7 @@ export class WikiIndexService {
    * 服务进程里的写盘都登记了自写，自己的监听不会再报一遍。
    */
   applyWrite(rels: readonly string[], meta: WriteMeta): Promise<void> {
+    if (meta.origin !== 'service') for (const fn of this.pathListeners) fn(rels);
     return this.enqueue(() => this.applyPathsNow(rels, meta));
   }
 
@@ -460,6 +469,7 @@ export class WikiIndexService {
         // 原始路径先发（界面的外部改动收尾要「改动之前」的索引），再排队按页更新
         this.publishFs(root, rels, false);
         void this.applyPaths(rels);
+        for (const fn of this.pathListeners) fn(rels);
       },
       onResync: () => {
         if (this.rootC !== rootC) return;
