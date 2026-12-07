@@ -26,7 +26,9 @@ import { translateEvent, type WenjiEvent } from './events.js';
 import { failureBreakerExtension } from './extensions/failureBreaker.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
-import { DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, PROVIDER, readDeepseekKey, type WenjiModelId } from './models.js';
+import {
+  agentUsage, DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, MODEL_PROVIDERS, modelRef, readModelKey, type WenjiModelId,
+} from './models.js';
 import { agentHome, attachmentsDir, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
 import { rememberedSection, systemPrompt, type Lang } from './prompt.js';
 import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
@@ -230,8 +232,11 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const wikiRoot = realOr(wikiRootRaw);
     const lang: Lang = opts.lang ?? ((await ports.deps.uiLanguage()) === 'en' ? 'en' : 'zh');
 
-    const apiKey = opts.apiKey ?? (await readDeepseekKey());
-    if (!apiKey) throw new MissingApiKeyError();
+    // Key 经模型网关读；opts.apiKey 是默认模型那家的
+    const modelId = opts.model ?? DEFAULT_MODEL;
+    const mainProvider = modelRef(modelId).provider;
+    const apiKey = opts.apiKey ?? (await readModelKey(mainProvider));
+    if (!apiKey) throw new MissingApiKeyError(mainProvider);
 
     // 模型与 Key：凭据只放内存，模型目录不联网刷新
     const runtime = await pi.ModelRuntime.create({
@@ -240,15 +245,22 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       allowModelNetwork: false,
       refreshOnCreate: false,
     });
-    await runtime.setRuntimeApiKey(PROVIDER, apiKey);
-    const modelId = opts.model ?? DEFAULT_MODEL;
-    const model = runtime.getModel(PROVIDER, modelId);
-    if (!model) throw new Error(`Pi 的模型目录里没有 ${PROVIDER}/${modelId}`);
+    // 下拉里各模型落到哪家服务商、Pi 的哪个模型，都由模型网关（AGENT_MODELS）定
+    for (const provider of MODEL_PROVIDERS) {
+      const key = provider === mainProvider ? apiKey : await readModelKey(provider);
+      if (key) await runtime.setRuntimeApiKey(provider, key);
+    }
+    const piModel = (id: WenjiModelId) => {
+      const ref = modelRef(id);
+      return runtime.getModel(ref.provider, ref.model);
+    };
+    const model = piModel(modelId);
+    if (!model) throw new Error(`Pi 的模型目录里没有 ${modelRef(modelId).provider}/${modelRef(modelId).model}`);
 
     // 自动整理：每个模型都在 COMPACT_AT_TOKENS 时触发（Pi 的触发条件是「上下文 > 窗口 − 预留」）
     const modelOverrides = Object.fromEntries(MODEL_IDS.map(id => {
-      const window = runtime.getModel(PROVIDER, id)?.contextWindow ?? 1_000_000;
-      return [`${PROVIDER}/${id}`, { reserveTokens: Math.max(window - COMPACT_AT_TOKENS, 16_384) }];
+      const window = piModel(id)?.contextWindow ?? 1_000_000;
+      return [`${modelRef(id).provider}/${modelRef(id).model}`, { reserveTokens: Math.max(window - COMPACT_AT_TOKENS, 16_384) }];
     }));
     const piSettings = readPiSettings();
     const settingsManager = pi.SettingsManager.inMemory({
@@ -430,10 +442,28 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
     const restored = loadedFromBranch(session.sessionManager.getBranch()).filter(name => appToolSet.has(name));
     session.setActiveToolsByName([...session.getActiveToolNames().filter(name => !appToolSet.has(name)), ...restored]);
 
+    // 本轮用量：Pi 给会话累计值，记增量；计时从这一轮发出算起
+    const initialStats = session.getSessionStats();
+    let lastStats = { ...initialStats.tokens, cost: initialStats.cost };
+    let turnStartedAt = Date.now();
     const unsubscribe = session.subscribe(event => {
       for (const out of translateEvent(event)) emit(out);
       if (event.type === 'agent_settled') {
         const stats = session.getSessionStats();
+        // 用量记进网关的计量器：Pi 给的是整个会话的累计，这里记本轮的增量
+        const ref = modelRef(current);
+        agentUsage.record({
+          at: turnStartedAt, source: 'agent', task: 'agent', provider: ref.provider, model: ref.model,
+          usage: {
+            promptTokens: stats.tokens.input - lastStats.input,
+            completionTokens: stats.tokens.output - lastStats.output,
+            totalTokens: stats.tokens.total - lastStats.total,
+          },
+          costUsd: stats.cost - lastStats.cost,
+          ok: true,
+          ms: Date.now() - turnStartedAt,
+        });
+        lastStats = { ...stats.tokens, cost: stats.cost };
         emit({ type: 'done', aborted: event.aborted, tokens: stats.tokens.total, cost: stats.cost });
       }
     });
@@ -464,7 +494,10 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         const full = text + formatQuoteBlock(quote, lang) + formatContextBlock(context, lang) + formatAttachmentBlock(atts, lang);
         const opts = images.length > 0 ? { images } : {};
         if (session.isStreaming) await session.prompt(full, { ...opts, streamingBehavior: 'steer' });
-        else await session.prompt(full, opts);
+        else {
+          turnStartedAt = Date.now();
+          await session.prompt(full, opts);
+        }
       },
       async stop() {
         for (const done of [...pending.values()]) done(null);
@@ -474,8 +507,8 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         pending.get(id)?.(value);
       },
       async setModel(id) {
-        const next = runtime.getModel(PROVIDER, id);
-        if (!next) throw new Error(`Pi 的模型目录里没有 ${PROVIDER}/${id}`);
+        const next = piModel(id);
+        if (!next) throw new Error(`Pi 的模型目录里没有 ${modelRef(id).provider}/${modelRef(id).model}`);
         await session.setModel(next);
         current = id;
       },

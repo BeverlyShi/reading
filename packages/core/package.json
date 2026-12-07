@@ -19,6 +19,8 @@
     "./keychain": "./src/keychain/index.ts",
     "./deepseek": "./src/deepseek/index.ts",
     "./deepseek/*": "./src/deepseek/*.ts",
+    "./gateway": "./src/gateway/index.ts",
+    "./gateway/node": "./src/gateway/node.ts",
     "./paths": "./src/paths.ts",
     "./uiLang": "./src/uiLang.ts",
     "./agent": "./src/agent.ts",
