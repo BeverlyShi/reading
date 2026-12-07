@@ -5,7 +5,8 @@
  * library_group_mode），数字存 String(n)（面板宽、字号、转写位置），布尔存 'true' / 'false'，数组对象存 JSON。
  * 这里统一编解码，老数据不用迁移：
  *   - 写：字符串原样存，其余一律 JSON.stringify（数字 → '16'、布尔 → 'true'，与老写法同形）。
- *   - 读：先把原文当字符串按 schema 校验，过了就原样给；不过再 JSON.parse 后校验；都不过按「没设过」给 null。
+ *   - 读：先 JSON.parse 后按 schema 校验，不合再把原文当字符串校验；都不过按「没设过」给 null。
+ *     （与任务 16a 界面侧的过渡实现同一口径。）
  * 键与值的校验只认契约的 SETTINGS / SETTING_FAMILIES 登记表（参数校验在协议层 validateArgs 做完）。
  */
 import { Value } from 'typebox/value';
@@ -19,13 +20,16 @@ export function decodeSetting(key: string, raw: string | null | undefined): unkn
   if (raw == null) return null;
   const schema = settingSchema(key);
   if (!schema) return null;
-  if (Value.Check(schema, raw)) return raw;
+  // 先按 JSON：数字、布尔、数组对象，以及值 schema 不限类型的（reader_placement 等存的是 JSON 对象）
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Value.Check(schema, parsed) ? parsed : null;
+    parsed = JSON.parse(raw);
   } catch {
-    return null;
+    parsed = undefined;
   }
+  if (parsed !== undefined && Value.Check(schema, parsed)) return parsed;
+  // 再按裸文本：字符串类的值原样存
+  return Value.Check(schema, raw) ? raw : null;
 }
 
 /** 值 → 表里的原文 */

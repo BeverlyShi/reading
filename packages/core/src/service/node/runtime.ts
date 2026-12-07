@@ -19,6 +19,9 @@ import {
   writeChapterPhase1,
 } from '../../commands/index.js';
 import { backfillChunkFts, searchChunksFts } from '../../fts/index.js';
+import { migrate } from '../../db/migrate.js';
+import { latestSchemaVersion } from '../../db/node.js';
+import type { SqlExecutor } from '../../db/types.js';
 import { getAppDataDir } from '../../paths.js';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/index.js';
 import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
@@ -47,6 +50,34 @@ export interface KnowledgeServiceOptions {
    * 不给就不记（测试）。
    */
   diag?: DiagLog;
+  /** 启动时把库的 schema 迁到最新（默认 true）。迁完才接待客户端，界面的 getDb() 再迁就是空跑 */
+  migrate?: boolean;
+}
+
+async function schemaVersion(ex: SqlExecutor): Promise<number> {
+  const rows = await ex
+    .select<Array<{ version: number }>>('SELECT version FROM schema_version LIMIT 1')
+    .catch(() => [] as Array<{ version: number }>);
+  return Number(rows[0]?.version ?? 0);
+}
+
+/**
+ * schema 迁移搬进服务：以前由界面在 getDb() 里推进，服务先起来接待了界面的设置读取，库还没建表就会读失败
+ * （新装第一次启动）。库比本份 core 认识的新（跑着更新的 app 又退回旧版）时只记一笔、不动，和 openAppDb 同口径。
+ */
+async function migrateSchema(repo: Repository, note: (r: DiagRecord) => void): Promise<void> {
+  await repo.exclusive(async (ex) => {
+    const from = await schemaVersion(ex);
+    const latest = latestSchemaVersion();
+    if (from > latest) {
+      note({ kind: 'schema-newer', from, latest });
+      return;
+    }
+    if (from === latest) return;
+    const t0 = performance.now();
+    await migrate(ex);
+    note({ kind: 'schema-migrated', from, to: await schemaVersion(ex), ms: Math.round(performance.now() - t0) });
+  });
 }
 
 export interface KnowledgeService {
@@ -202,6 +233,7 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
     },
   });
 
+  if (opts.migrate !== false) await migrateSchema(repo, note);
   // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
   const outcomes = await intents.recover();
   for (const o of outcomes) note({ kind: 'intent-recovered', ...o });

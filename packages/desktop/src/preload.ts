@@ -25,7 +25,9 @@ function on(channel: string, handler: Handler): () => void {
 
 // ── 知识库服务：端口留在预加载脚本（隔离世界）里，界面只拿到下面几个函数 ──
 // 主进程只在这里撮合一次（窗口加载 / 刷新 / 服务重启时推一个新端口），之后每条消息都直连服务进程。
-const service = createPortApiClient({ origin: 'ui', connectTimeoutMs: 30_000 });
+/** 等服务握手的上限：服务启动时先跑 schema 迁移，老库大版本升级可能要好几分钟，宁可等也别报错 */
+const CONNECT_TIMEOUT_MS = 10 * 60_000;
+const service = createPortApiClient({ origin: 'ui', connectTimeoutMs: CONNECT_TIMEOUT_MS });
 ipcRenderer.on('wenji:service-port', e => {
   const port = e.ports[0];
   if (port) service.attach(fromMessagePort(port));

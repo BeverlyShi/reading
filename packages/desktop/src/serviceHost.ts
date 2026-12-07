@@ -22,7 +22,9 @@ let stopping = false;
 let restarts = 0;
 let restartTimer: ReturnType<typeof setTimeout> | null = null;
 
-const shellClient = createPortApiClient({ origin: 'service', connectTimeoutMs: 30_000 });
+/** 等服务握手的上限：服务启动时先跑 schema 迁移，老库大版本升级可能要好几分钟 */
+const CONNECT_TIMEOUT_MS = 10 * 60_000;
+const shellClient = createPortApiClient({ origin: 'service', connectTimeoutMs: CONNECT_TIMEOUT_MS });
 
 /** 主进程外壳连服务的客户端（origin = service） */
 export function serviceClient(): PortApiClient {

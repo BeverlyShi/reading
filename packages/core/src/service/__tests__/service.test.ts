@@ -5,7 +5,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
 import { ChangeBus, validateArgs, type ChangeMessage } from '../../api/index.js';
 import { ApiError } from '../../api/protocol.js';
-import { migrate } from '../../db/migrate.js';
 import { createBridgeApiClient } from '../bridgeClient.js';
 import { toEnvelope } from '../envelope.js';
 import { memoryEndpointPair } from '../endpoint.js';
@@ -15,6 +14,7 @@ import { decodeSetting, encodeSetting } from '../settings.js';
 import { startKnowledgeService, type KnowledgeService } from '../node/runtime.js';
 import { openRepository, rewritePlaceholders } from '../node/repository.js';
 import { DiagLog } from '../node/diagLog.js';
+import { latestSchemaVersion } from '../../db/node.js';
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
@@ -25,7 +25,6 @@ let diag: DiagLog;
 async function start(): Promise<KnowledgeService> {
   diag = new DiagLog({ dir: path.join(dataDir, 'logs') });
   const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: ':memory:', diag });
-  await s.repo.exclusive((ex) => migrate(ex));
   return s;
 }
 
@@ -106,7 +105,8 @@ describe('握手与调用', () => {
     expect(encodeSetting(16)).toBe('16');
     expect(encodeSetting(true)).toBe('true');
     expect(encodeSetting('flat')).toBe('flat');
-    expect(decodeSetting('reader_font_family', '"Georgia"')).toBe('"Georgia"');
+    expect(decodeSetting('reader_font_family', '16')).toBe('16');
+    expect(decodeSetting('reader_placement', '{"mode":"float"}')).toEqual({ mode: 'float' });
   });
 
   it('角色与参数校验在服务端：mcp 不能写设置，未登记的键 invalid_args', async () => {
@@ -121,7 +121,11 @@ describe('握手与调用', () => {
     const client = connect(svc);
     const info = await client.call('system.info', {});
     expect(info).toMatchObject({ apiVersion: '1.0.0', appVersion: '9.9.9', wikiRoot: null, uiLanguage: 'zh', ready: true });
-    expect(info.dbVersion).toBeGreaterThan(0);
+    expect(info.dbVersion).toBe(latestSchemaVersion());
+    // 启动时迁好了：记了一笔
+    await diag.flush();
+    const text = (await Promise.all((await diag.list()).map((n) => fs.readFile(path.join(diag.dir, n), 'utf8')))).join('');
+    expect(text).toContain('"kind":"schema-migrated","from":0');
   });
 
   it('版本不兼容：握手被拒，排着的调用收到 version_mismatch', async () => {
