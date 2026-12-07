@@ -18,7 +18,7 @@ import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installMeters, launchFresh, longTasksSince, now, prepareGolden, REPO, dismissOnboarding, electronBinary, startTrace, keyBusyFromTrace } from './app.mjs';
+import { installMeters, launchFresh, longTasksSince, now, paths, prepareGolden, REPO, dismissOnboarding, electronBinary, startTrace, keyBusyFromTrace } from './app.mjs';
 import { BIG_PAGE, BIG_SECTIONS, BIG_TOPIC, PDF_TITLE } from './fixture.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -52,6 +52,9 @@ export const BUDGETS = {
   openPdf: { label: '打开 500 页 PDF（点击到第一页画出）', budget: 500 },
   coldStart: { label: '冷启动（启动到可操作）', budget: 1500 },
   longTasks: { label: '日常操作中超过 50ms 的长任务（次数）', budget: 0 },
+  // 任务 9b：助手直接写盘连写 20 页（界面开着这个主题），界面只收服务推来的批次
+  agentWrites: { label: '助手连写 20 页：界面超过 50ms 的长任务（次数/轮）', budget: 0 },
+  agentWritesVisible: { label: '助手连写 20 页：第一页落盘到 20 页都进文件树', budget: null },
   // 固定场景，暂无预算（另有任务专门处理），只记数字
   openBigPage: { label: '打开 200 节大页面（点击到整页挂上）', budget: null },
   // 知识库服务的 wiki 索引（任务 9a），不起界面：service-index.ts
@@ -177,6 +180,31 @@ async function appRound(round, out) {
     out.openPdf.push(await clickAndMeasure(page, treeItem(page, PDF_TITLE), PDF_READY));
     await page.waitForTimeout(1500);
     out.longTasks.openPdf.push(...(await longTasksSince(page, since)));
+
+    // 助手连写 20 页（任务 9b）：像助手子进程那样直接写盘（不经 app 的写盘命令，算外部改动），
+    // 每页链到大主题的一页（反链跟着变），间隔 150ms（一次工具调用的量级）。界面开着这个主题，
+    // 量第一页落盘到 20 页都出现在文件树里的时间，以及这段时间里界面的长任务。
+    // 文件树是虚拟列表，第 20 页在视口外不画：每次检查前把文件树滚到底，再找这一行
+    await page.waitForTimeout(1000);
+    since = await now(page);
+    const topicDir = path.join(paths(WORK).work, 'wiki', BIG_TOPIC);
+    const agentPage = i => `助手连写 ${String(i).padStart(2, '0')}`;
+    const AGENT_WAIT_MS = 180_000;
+    // 先打点再开始等：until 从上一次 mark 起算，顺序反了会拿上个场景的时间点算超时
+    await page.evaluate(() => /** @type {any} */ (window).__perf.mark());
+    const lastVisible = page
+      .evaluate(([src, ms]) => /** @type {any} */ (window).__perf.until(src, ms), [`(() => { const t = document.querySelector('[aria-label="主题文件"]'); const sc = t && [t, ...t.querySelectorAll('*')].find(e => e.clientHeight > 50 && e.scrollHeight > e.clientHeight + 4); if (sc) sc.scrollTop = sc.scrollHeight; return !!t && [...t.querySelectorAll('*')].some(e => e.childElementCount === 0 && e.textContent === ${JSON.stringify(agentPage(20))}); })()`, AGENT_WAIT_MS])
+      .catch(e => {
+        out.notes.add(`第 ${round + 1} 轮：助手连写的 20 页 ${AGENT_WAIT_MS / 1000} 秒内没有全部出现在文件树里，按 ${AGENT_WAIT_MS / 1000} 秒记（${String(e?.message ?? e).slice(0, 80)}）`);
+        return AGENT_WAIT_MS;
+      });
+    for (let i = 1; i <= 20; i++) {
+      await fs.writeFile(path.join(topicDir, `${agentPage(i)}.md`), `---\ntopic: ${BIG_TOPIC}\n---\n助手写的第 ${i} 页，参见 [[${BIG_TOPIC} 页面 ${(i % 19) + 1}]]。\n\n${'正文一段。'.repeat(40)}\n`);
+      await new Promise(r => setTimeout(r, 150));
+    }
+    out.agentWritesVisible.push(await lastVisible);
+    await page.waitForTimeout(1500);
+    out.longTasks.agentWrites.push(...(await longTasksSince(page, since)));
   } catch (e) {
     const shot = path.join(HERE, '.results', `fail-${Date.now()}.png`);
     await fs.mkdir(path.dirname(shot), { recursive: true });
@@ -258,8 +286,11 @@ function summarize(out) {
     agentStream: agent20.length ? { value: r1(median(agent20.map(a => a.avg))), p95: r1(median(agent20.map(a => a.p95))), detail: out.agent } : null,
     openPdf: out.openPdf.length ? { ...stats(out.openPdf), value: r1(median(out.openPdf)) } : null,
     coldStart: out.coldStart.length ? { ...stats(out.coldStart), value: r1(median(out.coldStart)), rendererMedian: r1(median(out.coldStartRenderer)) } : null,
-    longTasks: out.rounds ? { value: r1(Object.values(out.longTasks).reduce((a, v) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
+    // 助手连写单列一行（agentWrites），不并进这个总数：和任务 9b 之前的基线保持同一口径
+    longTasks: out.rounds ? { value: r1(Object.entries(out.longTasks).filter(([k]) => k !== 'agentWrites').reduce((a, [, v]) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
     openBigPage: out.openBigPage.length ? { ...stats(out.openBigPage), value: r1(median(out.openBigPage)), } : null,
+    agentWrites: out.rounds ? { value: r1(out.longTasks.agentWrites.length / out.rounds), max: out.longTasks.agentWrites.length ? Math.max(...out.longTasks.agentWrites.map(e => e.duration)) : 0 } : null,
+    agentWritesVisible: out.agentWritesVisible.length ? { ...stats(out.agentWritesVisible), value: r1(median(out.agentWritesVisible)) } : null,
     ...serviceIndexSummary(out.serviceIndex),
   };
   return res;
@@ -283,12 +314,12 @@ function serviceIndexSummary(si) {
 }
 
 async function main() {
-  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage'];
+  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage', 'agentWrites', 'agentWritesVisible'];
   if (!flag('skip-build') && (appScenarios.some(want) || want('agentStream'))) build();
   const out = {
     rounds: 0,
-    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], agent: [],
-    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [] },
+    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], agent: [], agentWritesVisible: [],
+    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], agentWrites: [] },
     serviceIndex: null,
     notes: new Set(),
   };
