@@ -52,7 +52,7 @@
 | `settings.*` | 正式实现（`core/service/settings.ts`）。表里存文本：字符串原样、其余 JSON（与老写法同形，不用迁移）；读到不合登记 schema 的当没设过 |
 | `system.info`、`system.backup` | 正式实现 |
 | `jobs.list / cancel` | 正式实现（架构 v2 任务 B3，见第 14 节） |
-| `photos.*`、`progress.saveChapterRead` | 正式实现（架构 v2 任务 B3，契约 1.6.0，`core/service/photos.ts`、`library.ts`）：照片集的库读写与阅读计时，原界面 photoService / bookAnalysisService 的裸 SQL 原样搬来；没有服务进程时界面进程内跑同一份。清点、导入、删照片文件仍在主进程 |
+| `photos.*`、`progress.saveChapterRead` | 正式实现（架构 v2 任务 B3，契约 1.7.0，`core/service/photos.ts`、`library.ts`）：照片集的库读写与阅读计时，原界面 photoService / bookAnalysisService 的裸 SQL 原样搬来；没有服务进程时界面进程内跑同一份。清点、导入、删照片文件仍在主进程 |
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节） |
 | `pages.write / create / markReviewed / relationMap`、`topics.*` 写、`files.mkdir / move / rename / delete / addAliases / removeAliases` | 正式实现（任务 14a，见第 11 节） |
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/sourceHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
@@ -290,6 +290,21 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 - **git**：命令收尾提交一次；`commit: false` 的写（编辑器自动保存）停笔 6 秒同一个根统一提交。
 - **自动保存**（`useWikiAutoSave`）：带着基线（编辑器知道的盘上那一版）走 `pages.write`；撞写转成 `noteExternalWrite`，
   编辑器挂撞写提示条、暂停自动保存；「保留我的」= `forceNextWikiWrite`，下一笔 baseHash 为 null。没有服务（测试、浏览器预览）照旧直写。
+- **内置助手的 write / edit**（架构 v2 · 助手写入经服务 W1，`packages/agent/src/tools/wikiWriter.ts`）：改 wiki 页面、主题介绍、
+  速递、组件页、根 CLAUDE.md（`wikiFileKind` 认得的 .md）时，经助手自己的服务端口（origin agent）先 `system.info` 核对根没换、
+  再 `pages.write`（`commit: false`，停笔统一提交）。会话记「读过的版本」（read 读 wiki 页面、edit 读原文、写成功各记一笔）：
+  edit 带它这次读到的指纹；write 覆盖已有页面必须读过、带表里的指纹，没读过就拒绝；新建不带指纹，发出前确认盘上没有
+  （服务那边 null 是明知覆盖）。格式检查与速递规范化在落盘前做，只写一次。服务重启拿到 unavailable 等 1 秒重试一次，
+  不退回直写；断线前其实已写进去的当写成。命令行、评测台没有服务端口，直写，但同样守指纹。bash 的挪 / 删仍直接动盘，事后对账（下一条）。
+- **外部改动对账 `files.reconcile`**（架构 v2 · W2）：访达、助手 bash、外部客户端直接动了盘之后，盘与库那一侧的收尾在服务里
+  一个事务做完——认改动（`core/wikiWrite/externalChanges.ts` 的 planExternalChanges，原在界面）、状态改键 / 原文位置 / 写死路径的
+  引用（Planner.relocate `onDisk`）、`[[旧名]]` 改新名、主题文件夹改名 / 删除 / 新冒出来的收养、主题介绍状态同步、原文指纹
+  （`core/wikiWrite/externalReconcile.ts` 规划，`core/service/node/externalReconcile.ts` 端口与 ReconciledMemory）。
+  「改动之前」的索引：服务监听每批先记下应用前的索引（保留 30 秒，`WikiIndexService.indexBefore`），调用方另给它知道的文件与文件夹。
+  两个调用方：助手每条 bash 前后各列一遍 wiki 目录（跳过隐藏目录，超过 2 万条不列），有变化就调，结果摘要附在命令结果后告诉模型
+  （`packages/agent/src/tools/bashReconcile.ts`）；界面监听收到 wikiFs 批次也调，再只做界面自己那份（界面状态改键、刷新树、
+  通知开着的页、导入新放进来的原文、提示文件不见了）。同一批改动先后被两方对账只做一次（ReconciledMemory 记 60 秒）。
+  编辑者归属仍由监听按指纹判（没人认领的改动算 AI），「没人认领的算用户」要等 W3 有了每轮边界再做。
 - **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
   动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。
 - **从界面搬来的纯规则**（界面原位置再导出，一份代码）：审查引擎 `core/review/`、名字解析 `wikiIndex/names.ts`、

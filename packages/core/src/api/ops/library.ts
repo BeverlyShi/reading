@@ -79,7 +79,7 @@ export const LIBRARY = {
     { callers: ['ui'], emits: ['progress'] },
   ),
   'progress.saveChapterRead': command(
-    '1.6：记一章的有效阅读秒数与是否算读过（阅读计时，按书 + 章覆盖写）',
+    '1.7：记一章的有效阅读秒数与是否算读过（阅读计时，按书 + 章覆盖写）',
     Type.Object({
       bookId: Id,
       chapterHref: Type.String({ minLength: 1 }),

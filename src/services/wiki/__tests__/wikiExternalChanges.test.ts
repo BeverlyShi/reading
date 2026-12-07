@@ -1,18 +1,18 @@
 /**
  * 文件监听报上来的外部改动：认挪动（原文按指纹、页面按文件名 / 内容、文件夹按前缀）、新增原文自动导入、
  * 原文被删置空位置、页面改动刷新，主题与链接收尾（新建 / 删除 / 改名主题、页面改名、主题介绍改了），
- * 以及执行顺序（改键、改链接在刷新索引之前）。
+ * 以及界面那份收尾的顺序（盘与库那一侧在服务的 files.reconcile 里，测试见 core/service/__tests__/externalReconcile.test.ts）。
  */
 import { describe, expect, it, vi } from 'vitest';
 import {
-  applyExternalChanges,
+  applyReconcileResult,
   planExternalChanges,
   shouldAutoImport,
-  type ApplyPorts,
   type ExternalChangeContext,
-  type ExternalChangePlan,
   type KnownBook,
   type PlanPorts,
+  type ReconcileResult,
+  type UiApplyPorts,
 } from '../wikiExternalChanges';
 
 /** 盘面（变化之后的）：rel → 文件内容（文件夹用 null） */
@@ -316,125 +316,63 @@ describe('shouldAutoImport', () => {
   });
 });
 
-describe('applyExternalChanges', () => {
-  function applyPorts() {
+describe('applyReconcileResult', () => {
+  function uiPorts() {
     const calls: string[] = [];
-    const ports: ApplyPorts = {
-      rekey: vi.fn(async (moves: Array<{ from: string; to: string }>) => { calls.push(`rekey ${moves.map(m => `${m.from}>${m.to}`).join(',')}`); }),
-      clearBookLocations: vi.fn(async rels => { calls.push(`clear ${rels.join(',')}`); }),
-      setBookLocation: vi.fn(async (id, rel) => { calls.push(`hash ${id} ${rel}`); }),
+    const ports: UiApplyPorts = {
+      rekey: vi.fn(async moves => { calls.push(`rekey ${moves.map((m: { from: string; to: string }) => `${m.from}>${m.to}`).join(',')}`); }),
+      forget: vi.fn(async rels => { calls.push(`forget ${rels.join(',')}`); }),
+      reloadBooks: vi.fn(async () => { calls.push('books'); }),
       refreshTree: vi.fn(async () => { calls.push('tree'); }),
-      refreshIndex: vi.fn(async () => { calls.push('index'); }),
       refreshPage: vi.fn(async rel => { calls.push(`page ${rel}`); }),
       noteExternalWrite: vi.fn(rel => { calls.push(`reread ${rel}`); }),
       importInPlace: vi.fn(async rel => { calls.push(`import ${rel}`); }),
       notifyMissing: vi.fn(titles => { calls.push(`missing ${titles.join(',')}`); }),
-      rewriteRefs: vi.fn(async (moves, renames) => {
-        calls.push(`refs ${moves.length}/${renames.length}`);
-        return renames.length ? ['写作/引用方.md'] : [];
-      }),
-      finishTopicRename: vi.fn(async rename => { calls.push(`topic rename ${rename.from}>${rename.to}`); }),
-      finishTopicRemoval: vi.fn(async dir => { calls.push(`topic removal ${dir}`); }),
-      adoptTopic: vi.fn(async (dir, hasPage) => { calls.push(`adopt ${dir} ${hasPage}`); }),
-      syncIntroStatuses: vi.fn(async () => { calls.push('intro'); return ['AI/主题.md']; }),
-      commit: vi.fn(async () => { calls.push('commit'); }),
     };
     return { ports, calls };
   }
 
-  const empty: ExternalChangePlan = {
-    moves: [], imports: [], missingBooks: [], removed: [], modifiedPages: [], addedPages: [], rehash: [], structural: false,
-    renames: [], newTopics: [], removedTopics: [], introChanged: false,
+  const empty: ReconcileResult = {
+    moves: [], renames: [], imports: [], missingBooks: [], removed: [], modifiedPages: [], addedPages: [],
+    newTopics: [], removedTopics: [], rewritten: [], structural: false,
   };
 
-  it('改键在刷新之前，导入与提示在刷新之后', async () => {
-    const { ports, calls } = applyPorts();
-    await applyExternalChanges({
+  it('改键、摘掉删了的、书库重读在刷新树之前；服务改写过的页通知重读；导入与提示在最后', async () => {
+    const { ports, calls } = uiPorts();
+    await applyReconcileResult({
       ...empty,
       moves: [{ from: 'AI/a.md', to: '写作/a.md' }],
       missingBooks: [{ id: 'b1', title: 'MemGPT', rel: 'AI/x.pdf' }],
       removed: ['AI/x.pdf'],
       imports: ['AI/new.pdf'],
       modifiedPages: ['AI/b.md'],
+      rewritten: ['写作/引用方.md'],
       structural: true,
     }, ports);
     expect(calls).toEqual([
       'rekey AI/a.md>写作/a.md',
-      'clear AI/x.pdf',
-      'refs 1/0',
+      'forget AI/x.pdf',
+      'books',
       'tree',
-      'index',
       'reread AI/b.md',
+      'reread 写作/引用方.md',
       'import AI/new.pdf',
       'missing MemGPT',
     ]);
   });
 
-  it('主题与链接收尾：改链接、主题改名 / 删除 / 新建、主题介绍同步都在刷新之前，写过盘提交一次，改写过的页通知重读', async () => {
-    const { ports, calls } = applyPorts();
-    await applyExternalChanges({
-      ...empty,
-      moves: [{ from: 'AI', to: '人工智能' }, { from: '写作/旧.md', to: '写作/新.md' }],
-      renames: [{ from: 'AI/主题.md', to: '人工智能/主题.md' }, { from: '写作/旧.md', to: '写作/新.md' }],
-      removedTopics: ['随笔'],
-      newTopics: [{ dir: '新主题', hasPage: false }],
-      introChanged: true,
-      structural: true,
-    }, ports);
-    expect(calls).toEqual([
-      'rekey AI>人工智能,写作/旧.md>写作/新.md',
-      'refs 2/2',
-      'topic rename AI/主题.md>人工智能/主题.md',
-      'topic removal 随笔',
-      'adopt 新主题 false',
-      'intro',
-      'commit',
-      'tree',
-      'index',
-      'reread 写作/引用方.md',
-      'reread AI/主题.md',
-    ]);
-  });
-
-  it('只改了主题介绍：状态同步改了的主题页逐页刷新并通知重读；没写盘不提交', async () => {
-    const { ports, calls } = applyPorts();
-    await applyExternalChanges({ ...empty, modifiedPages: ['主题介绍.md'], introChanged: true }, ports);
-    expect(calls).toEqual(['intro', 'commit', 'page 主题介绍.md', 'page AI/主题.md', 'reread 主题介绍.md', 'reread AI/主题.md']);
-
-    const quiet = applyPorts();
-    quiet.ports.syncIntroStatuses = vi.fn(async () => []);
-    await applyExternalChanges({ ...empty, modifiedPages: ['主题介绍.md'], introChanged: true }, quiet.ports);
-    expect(quiet.calls).toEqual(['page 主题介绍.md', 'reread 主题介绍.md']);
-  });
-
-  it('收尾某一步失败只记日志，照样刷新树与索引', async () => {
-    const { ports, calls } = applyPorts();
-    ports.rewriteRefs = vi.fn(async () => { throw new Error('disk busy'); });
-    ports.adoptTopic = vi.fn(async () => { throw new Error('exists'); });
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await applyExternalChanges({
-      ...empty,
-      moves: [{ from: 'a.md', to: 'b.md' }],
-      renames: [{ from: 'a.md', to: 'b.md' }],
-      newTopics: [{ dir: '新主题', hasPage: true }],
-      structural: true,
-    }, ports);
-    expect(calls).toEqual(['rekey a.md>b.md', 'commit', 'tree', 'index']);
-    warn.mockRestore();
-  });
-
-  it('只改了页面：逐页增量刷新，不全量重建', async () => {
-    const { ports, calls } = applyPorts();
-    await applyExternalChanges({ ...empty, modifiedPages: ['AI/b.md'] }, ports);
-    expect(calls).toEqual(['page AI/b.md', 'reread AI/b.md']);
+  it('只改了页面（含服务同步过状态的主题页）：逐页刷新并通知重读，不刷树、不重读书库', async () => {
+    const { ports, calls } = uiPorts();
+    await applyReconcileResult({ ...empty, modifiedPages: ['主题介绍.md'], rewritten: ['AI/主题.md'] }, ports);
+    expect(calls).toEqual(['page 主题介绍.md', 'page AI/主题.md', 'reread 主题介绍.md', 'reread AI/主题.md']);
   });
 
   it('某一步失败不拦后面的', async () => {
-    const { ports, calls } = applyPorts();
+    const { ports, calls } = uiPorts();
     ports.rekey = vi.fn(async () => { throw new Error('db busy'); });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await applyExternalChanges({ ...empty, moves: [{ from: 'a.md', to: 'b.md' }], structural: true }, ports);
-    expect(calls).toEqual(['refs 1/0', 'tree', 'index']);
+    await applyReconcileResult({ ...empty, moves: [{ from: 'a.md', to: 'b.md' }], structural: true }, ports);
+    expect(calls).toEqual(['books', 'tree']);
     warn.mockRestore();
   });
 });

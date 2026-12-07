@@ -50,6 +50,8 @@ const SERVICE_OPS: ReadonlySet<string> = new Set([
   'files.delete',
   'files.addAliases',
   'files.removeAliases',
+  // 架构 v2 · W2：外部改动的对账在服务里做
+  'files.reconcile',
   // 任务 14b：订阅工具要的主题介绍、研究主题、主题总结取服务里的索引；tools.call 只是界面执行工具时的兜底（正常由调用方直连服务）
   'topics.list',
   'topics.intro',

@@ -164,7 +164,7 @@ function topicOutputs(index: WikiIndex, topicRel: string): WikiPage[] {
  * 名字按规划开始时的索引解析；引用方自己也被挪了的，读写落在新位置。同界面 renameTopic.rewriteRenamedReferrers。
  * 返回改写了的页数
  */
-async function rewriteRenamedReferrers(p: Planner, oldRel: string, newRel: string, kind: WriteKind): Promise<number> {
+export async function rewriteRenamedReferrers(p: Planner, oldRel: string, newRel: string, kind: WriteKind): Promise<number> {
   const index = p.ctx.index;
   const names = buildNameIndex(index);
   const old = index.byRel.get(oldRel);
@@ -188,7 +188,7 @@ async function rewriteRenamedReferrers(p: Planner, oldRel: string, newRel: strin
 }
 
 /** 根目录那两份不进索引的文件（待办、主题介绍）里的 [[旧名]] 跟着改（app 改写，盘上变了就跳过） */
-async function rewriteRootTopicLinks(p: Planner, oldRel: string, newRel: string): Promise<void> {
+export async function rewriteRootTopicLinks(p: Planner, oldRel: string, newRel: string): Promise<void> {
   const names = buildNameIndex(p.ctx.index);
   for (const rel of [TODO_FILE_REL, TOPIC_INTRO_REL]) {
     const text = await p.read(rel);

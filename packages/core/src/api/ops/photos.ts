@@ -1,5 +1,5 @@
 /**
- * 照片集（1.6，架构 v2 任务 B3）：照片集是 books 里 format = photos 的一行；照片在 photos 表，随照片导进来的视频
+ * 照片集（1.7，架构 v2 任务 B3）：照片集是 books 里 format = photos 的一行；照片在 photos 表，随照片导进来的视频
  * 各自是独立的音视频资料，在 photo_album_videos 里登记归属。
  * 清点、导入（缩略图、EXIF）、删照片文件要碰磁盘与图片库，留在主进程（scan_import_paths / import_photos / delete_photos）；
  * 这里只有库里的读写。
