@@ -16,8 +16,12 @@ const state = vi.hoisted(() => ({
   editorMounts: 0,
 }));
 vi.mock('sonner', () => ({ toast: state.toast }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).createDataHooksMock(() => ({ index: state.index })));
 vi.mock('@/stores/wikiIndexStore', () => ({
   useWikiIndex: () => ({ index: state.index, updatePageSoon: state.updatePageSoon, refreshSoon: state.refreshSoon }),
+  useWikiIndexStore: (select: (s: unknown) => unknown) => select({ index: state.index, updatePageSoon: state.updatePageSoon, refreshSoon: state.refreshSoon }),
+  useWikiIndexLoader: () => {},
 }));
 vi.mock('@/services/output/outputService', async importOriginal => ({
   ...(await importOriginal<typeof import('@/services/output/outputService')>()), readOutputDoc: state.readOutputDoc,

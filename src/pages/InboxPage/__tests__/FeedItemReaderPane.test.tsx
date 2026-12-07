@@ -44,6 +44,8 @@ vi.mock('@/stores/inboxStore', () => {
   });
   return { useInboxStore: Object.assign((select: (s: unknown) => unknown) => select(snapshot()), { getState: snapshot }) };
 });
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: Object.assign(
     (select: (s: unknown) => unknown) => select({ books: [] }),

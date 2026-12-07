@@ -613,7 +613,8 @@ function App() {
         <OnboardingKeyDialog onOpenSettings={() => setApiSettingsOpen(true)} />
       </Fragment>
       <ModuleLibraryDialog />
-      <Toaster />
+      {/* dir 写死：不写的话 sonner 每次渲染都 getComputedStyle(documentElement)，大页面上会强制整页样式重算（实测一次 90ms） */}
+      <Toaster dir="ltr" />
       {/* 老布局整理成主题即文件夹：征得同意才跑（见 useWikiLayoutMigration） */}
       <WikiLayoutMigrationPrompt />
       {/* 任何页面 ⌘F 页内查找 */}

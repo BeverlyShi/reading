@@ -3,6 +3,7 @@ import i18n from '@/i18n';
 import { outputTopicRels, topicMaterialBookIds, topicOutputs } from '@/services/topics/topicStats';
 import { buildBookTopicIndex } from '@/services/wiki/topicBookIndex';
 import type { WikiIndex, WikiPage } from '@/services/wiki/wikiIndex';
+import { getProgress } from '@/stores/entityCache';
 
 export type ReferenceTarget = { target: string; title: string; bookId?: string; type: WikiPage['type'] | 'book' };
 export type ReferenceLibrary = { books: Book[]; index: WikiIndex };
@@ -49,7 +50,9 @@ export function inferTopicRel(index: WikiIndex, currentRel: string | undefined):
 
 /** 书的最近时间：最近阅读 / 首次打开 / 加入书库里最晚的那个 */
 export function bookRecent(book: Book): number {
-  return Math.max(book.progress?.lastReadAt ?? 0, book.firstOpenedAt ?? 0, book.createdAt ?? 0);
+  // 进度走 progress 实体（Book.progress 只是书库加载那一刻的快照）
+  const lastReadAt = getProgress(book.id)?.lastReadAt ?? book.progress?.lastReadAt ?? 0;
+  return Math.max(lastReadAt, book.firstOpenedAt ?? 0, book.createdAt ?? 0);
 }
 
 /** 生成「类型 · 挂在哪」要查的表：书库按 id、书 → 收下它的主题 */

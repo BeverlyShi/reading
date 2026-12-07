@@ -29,6 +29,8 @@ vi.mock('@/services/photoService', () => ({
 vi.mock('@/services/fileService', () => ({ pickImportPaths: vi.fn(async () => ['/src/秋天']) }));
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
+// 窄订阅 hook 向本文件 mock 的 store 取数据（见 hooks/data/testing）
+vi.mock('@/hooks/data', async () => (await import('@/hooks/data/testing')).fromMockedStores());
 vi.mock('@/stores/bookStore', () => ({
   useBookStore: (select: (s: unknown) => unknown) => select({ books: state.books }),
 }));

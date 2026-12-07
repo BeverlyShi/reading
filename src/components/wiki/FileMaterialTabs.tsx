@@ -18,11 +18,11 @@ import { resolveBookPath } from '@/services/sources/bookFolders';
 import { fileInfo, imagePreview, openFileExternally, type FileInfo } from '@/services/sources/fileAccess';
 import { TOPIC_FILE } from '@/services/wiki/wikiLayout';
 import { useBookStore } from '@/stores/bookStore';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
 import { bookTabRel } from './DocCard';
+import { useBook, useWikiStructure } from '@/hooks/data';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -153,8 +153,8 @@ export function BookOtherTopicsNote({ bookId, topicRel, onOpenTopic }: {
   onOpenTopic: (rel: string) => void;
 }) {
   const { t } = useTranslation('page');
-  const book = useBookStore(s => s.books.find(item => item.id === bookId));
-  const index = useWikiIndexStore(s => s.index);
+  const book = useBook(bookId);
+  const index = useWikiStructure();
   if (!book || !topicRel) return null;
   const dirs = otherTopicDirsOfBook(book, index, topicRel.split('/')[0]);
   if (dirs.length === 0) return null;

@@ -27,15 +27,23 @@ export interface OpSpec<A extends TSchema = TSchema, R extends TSchema = TSchema
   job?: true;
   /** 这个命令可能产生哪些实体的变更（文档用，也供测试核对） */
   emits?: readonly ChangeEntity[];
+  /**
+   * 流式操作：处理过程中服务先推若干 chunk 消息（同一请求 id，形状见这里），最后照常回一个 reply。
+   * 客户端经 CallOptions.onChunk 收；没给 onChunk 的调用方只拿最终结果。取消照常走 cancel。
+   */
+  chunk?: TSchema;
 }
 
 const ALL: readonly Origin[] = ['ui', 'agent', 'mcp', 'relay', 'service', 'watcher'];
 const WRITERS: readonly Origin[] = ['ui', 'agent', 'service'];
 
-type Extra = Partial<Pick<OpSpec, 'callers' | 'atomic' | 'job' | 'emits'>>;
+type Extra = Partial<Pick<OpSpec, 'callers' | 'atomic' | 'job' | 'emits' | 'chunk'>>;
 
-export const query = <A extends TSchema, R extends TSchema>(summary: string, args: A, result: R, extra: Extra = {}) =>
-  ({ kind: 'query', summary, args, result, callers: ALL, ...extra }) as OpSpec<A, R>;
+/** 流式操作保留 chunk 的具体 schema 类型（ChunkOf 靠它推导每片的类型） */
+type WithChunk<E> = E extends { chunk: infer C extends TSchema } ? { chunk: C } : unknown;
 
-export const command = <A extends TSchema, R extends TSchema>(summary: string, args: A, result: R, extra: Extra = {}) =>
-  ({ kind: 'command', summary, args, result, callers: WRITERS, ...extra }) as OpSpec<A, R>;
+export const query = <A extends TSchema, R extends TSchema, E extends Extra = Extra>(summary: string, args: A, result: R, extra: E = {} as E) =>
+  ({ kind: 'query', summary, args, result, callers: ALL, ...extra }) as OpSpec<A, R> & WithChunk<E>;
+
+export const command = <A extends TSchema, R extends TSchema, E extends Extra = Extra>(summary: string, args: A, result: R, extra: E = {} as E) =>
+  ({ kind: 'command', summary, args, result, callers: WRITERS, ...extra }) as OpSpec<A, R> & WithChunk<E>;

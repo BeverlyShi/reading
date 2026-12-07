@@ -9,7 +9,7 @@
  *   · 后台整理，成功不提示；迁失败的主题只记日志、本次会话不再重试（页面照旧读老数据），下次打开 app 再迁。
  */
 
-import { useEffect } from 'react';
+import { useWikiWatch } from '@/hooks/data';
 import { LEGACY_PLAN_DATA, PLAN_REGISTRY_DATA, topicDataRel } from '@reading/core/wikiModuleSpec';
 import { migrateLegacyPlan, reconcilePlanFolders } from '@/services/topics/migrateLearningPlans';
 import { statPaths, type WikiEntry } from '@/services/wiki/wikiService';
@@ -67,13 +67,9 @@ export async function runLearningPlanMigration(): Promise<void> {
 }
 
 export function useLearningPlanMigration() {
-  const root = useWikiStore(s => s.root);
-  const tree = useWikiStore(s => s.tree);
-  const indexedRoot = useWikiIndexStore(s => s.indexedRoot);
-  const loading = useWikiIndexStore(s => s.loading);
-
-  useEffect(() => {
+  // 不订阅进 App 的渲染：状态变了在 store 外看一眼（见 useWikiWatch）
+  useWikiWatch(['root', 'tree', 'indexedRoot', 'loading'], ({ root, indexedRoot, loading }) => {
     if (!root || indexedRoot !== root || loading) return;
     void runLearningPlanMigration();
-  }, [root, tree, indexedRoot, loading]);
+  });
 }

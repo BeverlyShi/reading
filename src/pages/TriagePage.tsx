@@ -16,8 +16,6 @@ import { useMemo, useState } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
-import { useWikiIndexStore } from '@/stores/wikiIndexStore';
-import { useBookStore } from '@/stores/bookStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
@@ -37,6 +35,7 @@ import { BTN_SM_GHOST, MaterialMenu } from '@/components/materials/MaterialActio
 import { createTopicWithMaterials, moveMaterials } from '@/components/materials/moveMaterials';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
+import { useBooks, useWikiStructure } from '@/hooks/data';
 
 /** 表头与行共用的列宽 */
 const COL_TOPIC = 'w-[240px] shrink-0 max-[760px]:hidden';
@@ -51,8 +50,8 @@ export function TriagePage({ onOpenBook }: {
   const root = useWikiStore(s => s.root);
   // 主题即文件夹：原文文件找不到（rel_path 为空）的标「文件不见了」
   const folderLayout = isWikiLayoutV2(root);
-  const index = useWikiIndexStore(s => s.index);
-  const allBooks = useBookStore(s => s.books);
+  const index = useWikiStructure();
+  const allBooks = useBooks();
   /** 就绪前是空表：免得开机索引还没建好时整库都闪进来 */
   const books = useUnclassifiedBooks();
   const [query, setQuery] = useState('');
