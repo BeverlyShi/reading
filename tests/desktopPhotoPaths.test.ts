@@ -1,19 +1,25 @@
 // @vitest-environment node
 /**
  * 照片集落进 wiki 相册文件夹（主题即文件夹 · 批 2b）：照片用原文件名、同名加「 2」，非法字符清掉；
- * 相册文件夹按 books.rel_path + settings.wiki_root 算，越出 wiki 根的不认。
+ * 相册文件夹按照片集的 relPath + wiki_root 设置算，越出 wiki 根的不认。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ rows: new Map<string, unknown[]>() }));
-vi.mock('../packages/desktop/src/db', () => ({
-  dbSelect: async (sql: string) => h.rows.get(sql.includes('settings') ? 'settings' : 'books') ?? [],
+const h = vi.hoisted(() => ({ root: null as string | null, relPath: null as string | null }));
+// 主进程经服务的契约取 wiki 根（settings.get）与照片集的 relPath（books.get）
+vi.mock('../packages/desktop/src/shell', () => ({
+  serviceApi: () => ({
+    call: async (op: string) => (op === 'settings.get' ? h.root : h.relPath === null ? null : { relPath: h.relPath }),
+  }),
 }));
 vi.mock('@reading/core/paths', () => ({ getAppDataDir: () => '/data' }));
 
 import { albumWikiDir, freePhotoName } from '../packages/desktop/src/photos/paths';
 
-beforeEach(() => h.rows.clear());
+beforeEach(() => {
+  h.root = null;
+  h.relPath = null;
+});
 
 describe('freePhotoName', () => {
   it('原文件名 + 扩展名；本批已用或盘上已有的依次加序号；不分大小写；非法字符换空格', async () => {
@@ -30,10 +36,10 @@ describe('freePhotoName', () => {
 describe('albumWikiDir', () => {
   it('有 rel_path 与 wiki 根才有；越出 wiki 根的不认', async () => {
     expect(await albumWikiDir('p')).toBeNull();
-    h.rows.set('books', [{ rel_path: '待整理/旅行' }]);
-    h.rows.set('settings', [{ value: '/wiki' }]);
+    h.relPath = '待整理/旅行';
+    h.root = '/wiki';
     expect(await albumWikiDir('p')).toBe('/wiki/待整理/旅行');
-    h.rows.set('books', [{ rel_path: '../外面' }]);
+    h.relPath = '../外面';
     expect(await albumWikiDir('p')).toBeNull();
   });
 });

@@ -102,16 +102,16 @@ describe('schema 迁移前备份', () => {
     expect(await schemaVersionOf(dbFile())).toBe(from);
   });
 
-  it('停住的服务：system.info 报未就绪，裸 SQL 回备份失败的原因', async () => {
+  it('停住的服务：system.info 报未就绪，主进程的内部操作回备份失败的原因', async () => {
     const blocked = startBlockedService({ appVersion: '9.9.9', reason: '升级数据库前备份失败' });
     const [a, b] = memoryEndpointPair();
-    blocked.server.connect(a, 'ui');
-    const client = createPortApiClient({ origin: 'ui', connectTimeoutMs: 500, validate: validateArgs });
+    blocked.server.connect(a, 'service');
+    const client = createPortApiClient({ origin: 'service', connectTimeoutMs: 500, validate: validateArgs });
     client.attach(b);
     try {
       expect((await client.call('system.info', {})).ready).toBe(false);
       await expect(client.call('settings.get', { key: 'reader_font_size' })).rejects.toMatchObject({ code: 'unavailable' });
-      await expect(client.request('x.sql.select', { sql: 'SELECT 1' })).rejects.toMatchObject({
+      await expect(client.request('x.shell.photos.scanState', {})).rejects.toMatchObject({
         code: 'unavailable',
         message: expect.stringContaining('备份失败'),
       });

@@ -15,4 +15,3 @@ export * from './translations.js';
 export * from './system.js';
 export * from './models.js';
 export * from './modelUsage.js';
-export * from './legacy.js';

@@ -31,8 +31,9 @@ afterEach(async () => {
   await fs.rm(dataDir, { recursive: true, force: true });
 });
 
-const sql = (s: string, params: unknown[] = []) => client.request('x.sql.execute', { sql: s, params });
-const select = <T>(s: string, params: unknown[] = []) => client.request('x.sql.select', { sql: s, params }) as Promise<T>;
+/** 造数据、查结果：直接用服务的库 */
+const sql = (s: string, params: unknown[] = []) => svc.repo.db.execute(s, params);
+const select = <T>(s: string, params: unknown[] = []) => svc.repo.db.select<T>(s, params);
 
 async function addPhoto(id: string, albumId: string, takenAt: number | null, thumb: string | null = `/t/${id}.jpg`) {
   await sql(

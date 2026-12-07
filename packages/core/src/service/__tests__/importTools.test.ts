@@ -1,7 +1,7 @@
 /**
  * 任务 15 端到端：导入类工具在知识库服务里执行。
  *
- * - 导入一本书：照界面导入管线的写法（裸 SQL 建书行 + 原文、x.cmd 写章节分块与向量、索引状态）经界面连接写进服务，
+ * - 导入一本书：用 core 的写入函数把书行 + 原文、章节分块与向量、索引状态直接写进服务的库，
  *   再按界面 importDeps 的接法（经服务的 books.* / search.library / chunks.*）跑 search_library → read_source_context
  *   两件工具，断言检索命中带 chunk_id、能接力读上下文、原文与章节读得到。
  * - 转写一段音频：transcribe.start 在服务里跑完 抽音频 → 上传 → 提交 → 轮询 → 取结果 → 落库 → 清洗，
@@ -48,7 +48,8 @@ async function start(transcribe: KnowledgeServiceOptions['transcribe'] = {}): Pr
   await client.ready();
 }
 
-const sql = (s: string, params: unknown[] = []) => client.request('x.sql.execute', { sql: s, params });
+/** 造数据：直接写服务的库（界面没有裸 SQL 通道了） */
+const sql = (s: string, params: unknown[] = []) => svc.repo.db.execute(s, params);
 
 beforeEach(async () => {
   dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'svc-import-'));
@@ -74,7 +75,7 @@ function serviceDeps(): McpToolDeps {
   };
   return {
     uiLanguage: async () => 'zh',
-    listBooks: async () => (await call<Array<{ id: string; title: string }>>('x.sql.select', { sql: 'SELECT id, title FROM books' }))
+    listBooks: async () => (await svc.repo.db.select<Array<{ id: string; title: string }>>('SELECT id, title FROM books'))
       .map(b => ({ id: b.id, title: b.title, format: 'epub', createdAt: 0, topicId: null })),
     listIndexStatus: () => call('books.indexStatus', {}),
     searchBooks: input => call('search.library', { query: input.action.query, bookIds: input.searchableBookIds, limit: 200 }),
@@ -276,7 +277,7 @@ describe('转写一段音频，在服务里跑', () => {
     expect(res).toMatchObject({ started: true });
     await svc.transcribe.idle();
     expect(fetchLog).not.toContain('https://oss.example.com');
-    const rows = await client.request('x.sql.select', { sql: 'SELECT media_path FROM books WHERE id = ?', params: ['p1'] }) as Array<{ media_path: string }>;
+    const rows = await svc.repo.db.select<Array<{ media_path: string }>>('SELECT media_path FROM books WHERE id = ?', ['p1']);
     expect(rows[0].media_path).toMatch(/audio\.mp3$/);
     expect(await fs.readFile(rows[0].media_path)).toEqual(Buffer.from([1, 2, 3, 4]));
     expect(await client.request('books.transcript', { id: 'p1' })).toHaveLength(2);

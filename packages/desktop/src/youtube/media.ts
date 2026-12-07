@@ -11,7 +11,7 @@ import { readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
-import { dbExecute } from '../db';
+import { shellOp } from '../shell';
 import { progress, sha1Short, workDir, writeSegments } from '../transcribe';
 import { baseYtDlpArgs, runYtDlpWithLogin, watchUrlOf, type StreamFailure } from './stream';
 import { isVideoId } from './streamUtils';
@@ -171,7 +171,7 @@ function downloadAudio(bookId: string, videoId: string, allowChromeLogin: boolea
       file = await findAudio(dir);
       if (!file) fail('no-format');
     }
-    if (bookId) await dbExecute('UPDATE books SET media_path = ? WHERE id = ?', [file, bookId]);
+    if (bookId) await shellOp('x.shell.setMediaPath', { bookId, mediaPath: file });
     return file;
   })();
   audioDownloads.set(videoId, job);

@@ -400,9 +400,12 @@ agent 与老对话层那一族（14 张 `agent_*` + `ai_conversations` / `chat_e
 在画布退役后无调用方，2026-09-02 连同 `src-tauri/src/canvas_media.rs` 整个模块一并摘除；
 `$APPDATA/canvas_media/blocks/` 下的存量文件原样保留（asset 协议仍放行 `canvas_media`，见 build-release.md）。
 
-## 前端 SQL vs 主进程命令的分界
+## 谁能发 SQL
 
-前端（经平台层 `openDatabase` 直接发 SQL，原 tauri-plugin-sql 口径）：单表读写、简单聚合。走主进程命令的判据：**多表事务、向量/BLOB 编解码、Keychain/WebView 跨进程、破坏性级联、异步后台任务**。注意：前端逐条发的 SQL 不保证落在同一个事务里，手动 BEGIN/COMMIT 不可靠（见 canvasService 注记）——**新的跨表多步写一律做成主进程命令**（`packages/core/src/commands`）（BEV-298 教训，先例 `move_book_to_topic`）。
+只有知识库服务（架构 v2 任务 B5 起）：界面与主进程都没有数据库连接，也没有裸 SQL 通道。界面经契约操作（`@reading/core/api`），
+主进程外壳经契约与服务内部操作 `x.shell.*`（语句写死在 `core/service/node/shellOps.ts`）。新的读写在契约里加操作、服务里实现；
+跨表多步写在服务里用 `repo.exclusive` / `executeBatch` 收成一个事务（`packages/core/src/commands` 的写法，BEV-298 教训）。
+界面侧有 eslint 规则 `local/no-raw-sql` 全禁 getDb / openDatabase / `window.wenji.db`。
 
 ## 设计原则
 

@@ -11,10 +11,10 @@
 
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { downloadMedia, writeSegments as writeSegmentsWith, type Segment } from '@reading/core/service/node/transcribe/dashscope';
+import { downloadMedia, type Segment } from '@reading/core/service/node/transcribe/dashscope';
 import { cacheRoot, mediaFingerprint, probeMp3Truncation, sha1Short, validateMediaPath, workDir } from '@reading/core/service/node/transcribe/media';
 import { registerCommand } from './commands';
-import { dbExecute, executeBatch } from './db';
+import { shellOp } from './shell';
 import { emit } from './ipc';
 import { allowMediaFile } from './protocol';
 
@@ -26,7 +26,7 @@ export function progress(phase: string, bookId: string, extra: Record<string, un
 }
 
 export async function writeSegments(bookId: string, segments: Segment[]): Promise<void> {
-  await writeSegmentsWith({ writeBatch: statements => executeBatch(statements) }, bookId, segments);
+  await shellOp('x.shell.writeSegments', { bookId, segments });
 }
 
 /** 导入播客后后台调：只下载、不转写（未转写也能播放） */
@@ -37,7 +37,9 @@ registerCommand('download_media', async a => {
     {
       bookId: id,
       progress: (phase, extra) => progress(phase, id, extra),
-      setMediaPath: p => dbExecute('UPDATE books SET media_path = ? WHERE id = ?', [p, id]),
+      setMediaPath: async p => {
+        await shellOp('x.shell.setMediaPath', { bookId: id, mediaPath: p });
+      },
     },
     String(audioUrl),
   );
@@ -49,12 +51,7 @@ registerCommand('download_media', async a => {
 registerCommand('write_transcript_cleanup', async a => {
   const updates: Array<{ idx: number; cleanText: string; paragraph: number }> = a.updates ?? [];
   if (updates.length === 0) return;
-  await executeBatch(
-    updates.map(u => ({
-      sql: 'UPDATE transcript_segments SET clean_text = ?, paragraph = ? WHERE book_id = ? AND idx = ?',
-      params: [u.cleanText, u.paragraph, a.bookId, u.idx],
-    })),
-  );
+  await shellOp('x.shell.transcriptCleanup', { bookId: a.bookId, updates });
 });
 
 /**

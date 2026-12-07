@@ -1,14 +1,12 @@
 /**
  * electron/commands.ts — 原 Tauri 命令在 Electron 主进程里的实现，命令名和参数原样沿用
- * （界面经平台层 invoke(cmd, args) 调过来）。纯数据命令（SERVICE_COMMANDS）已搬进知识库服务进程：
- * 界面调它们时预加载脚本直接发给服务，不经这里；这里只留一份转发，给主进程里别的模块用。
+ * （界面经平台层 invoke(cmd, args) 调过来）。数据读写都在知识库服务进程里（界面经契约直连，主进程经 shell.ts）。
  */
 
 import { getApiKey, setApiKey } from '@reading/core/keychain';
-import { OCR_AUTO_MAX_PAGES, ocrBookPagesStatements, ocrLimitReason, ocrPdfFile, pdfFileSize } from '@reading/core/deepseek/pdfOcr';
-import { bookTextSourceFromDb, type ScannedPdfOcr } from '@reading/core/tools/bookText';
+import { OCR_AUTO_MAX_PAGES, mergeOcrIntoPages, ocrLimitReason, ocrPdfFile, pdfFileSize } from '@reading/core/deepseek/pdfOcr';
+import type { BookTextSource, ScannedPdfOcr } from '@reading/core/tools/bookText';
 import { isUiEn, setUiLanguage, tr } from '@reading/core/uiLang';
-import { SERVICE_COMMANDS } from '@reading/core/service';
 import {
   deleteComponent,
   listBookTextIds,
@@ -38,7 +36,7 @@ import {
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
-import { dbSelect, executeBatch, serviceCommand } from './db';
+import { serviceApi, shellOp } from './shell';
 import { refreshServiceKeys } from './serviceHost';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -68,10 +66,6 @@ registerCommand('set_api_key', a => {
   refreshServiceKeys();
 });
 registerCommand('set_ui_language', a => setUiLanguage(a.lang));
-
-// ── 数据（在知识库服务里执行）────────────────────────────────────────────
-
-for (const cmd of SERVICE_COMMANDS) registerCommand(cmd, a => serviceCommand(cmd, a));
 
 // ── wiki 目录 ────────────────────────────────────────────────────────────
 
@@ -140,7 +134,9 @@ function importOcr(root: string): ScannedPdfOcr {
         return null;
       }
       const result = await withOcrSlot(() => ocrPdfFile(file, { apiKey, lang }));
-      if (result.some(page => page.text.trim())) await executeBatch(ocrBookPagesStatements(book.id, pages, result));
+      if (result.some(page => page.text.trim())) {
+        await serviceApi().call('books.savePages', { id: book.id, pages: mergeOcrIntoPages(pages, result) });
+      }
       return result;
     } catch (err) {
       console.warn('[bookOcr]', book.id, err);
@@ -149,13 +145,21 @@ function importOcr(root: string): ScannedPdfOcr {
   };
 }
 
+/** 文字版取数：一件一件问知识库服务（x.shell.bookText，语句在服务里） */
+const bookTextSourceFromService: BookTextSource = {
+  book: bookId => shellOp('x.shell.bookText', { method: 'book', bookId }),
+  pages: bookId => shellOp('x.shell.bookText', { method: 'pages', bookId }),
+  chapters: bookId => shellOp('x.shell.bookText', { method: 'chapters', bookId }),
+  transcript: (bookId, lang) => shellOp('x.shell.bookText', { method: 'transcript', bookId, lang }),
+};
+
 // PDF / EPUB / 转写稿的文字版（.reading/texts/<id>.md）：取数一条条问知识库服务，写盘在这边。
 // EPUB 的章节由界面从文件现解析后带过来（chapters），其余格式查库。
 // ocr：导入时才带（界面只在导入 PDF 后传），扫描版在这里识字；存量补齐、逐页补抽之后的刷新不带，扫描版照旧跳过
 registerCommand('book_text_refresh', a =>
   refreshBookText(
     a.root,
-    bookTextSourceFromDb({ select: dbSelect }),
+    bookTextSourceFromService,
     String(a.bookId ?? ''),
     {
       lang: isUiEn() ? 'en' : 'zh',

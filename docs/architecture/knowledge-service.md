@@ -8,12 +8,12 @@
 ```
 界面（渲染进程，每个窗口一个）
    │  预加载脚本持有 MessagePort（隔离世界，界面里的脚本摸不到端口）
-   │  window.wenji.api / db.* / invoke(SERVICE_COMMANDS)   ── 直连 ──┐
+   │  window.wenji.api（契约）/ invoke 的少数服务内部操作  ── 直连 ──┐
    │                                                                 │
 主进程外壳：窗口、菜单、权限、外网代理、对话框、更新器                    │
    │  serviceHost.ts：起停服务、崩溃退避重启、给每个客户端撮合一对端口   │
-   │  serviceClient()（origin = service）：转写、照片导入、中转等      │
-   │  还没搬进服务的后台活，经它访问数据库                              │
+   │  serviceClient()（origin = service）：照片导入、字幕回写、中转等   │
+   │  还没搬进服务的后台活，经它调契约与 x.shell.*（没有裸 SQL）         │
    ▼                                                                 ▼
 知识库服务（utilityProcess，dist/service.cjs）
    协议服务端（core/service/server.ts）→ 领域处理函数 → 仓储（SQLite）/ 意图日志
@@ -60,14 +60,14 @@
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/sourceHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |
 | `transcribe.start / state` | 正式实现（任务 15，见第 10 节） |
 | `models.*` | 正式实现（`core/service/models.ts`，任务 11b）：模型网关在服务里跑，Key 由主进程交来（父进程消息 `{ type: 'keys' }`）。界面与助手都经它；助手经主进程给的另一条端口（origin = agent）连服务 |
-| `books.list / get / findBySourceUrl / cover / toc / patch`、`progress.get / list / save` | 正式实现（`core/service/library.ts`，任务 16b），写入发 `book` / `progress` 批次。`progress.save` 按资料合并排队中的写入、值没变不写；`BookMeta.version` 是服务实例内计数（表里没有版本列）；`firstOpenedAt` 只记第一次。`books.delete / moveToTopic` 要连 wiki 文件一起动，归任务 14；正文、逐页、转写等读取归任务 15。删书时全文检索行与订阅条目的「已收录」指向在 `delete_book_with_degrade` 的同一事务里清 |
+| `books.list / get / findBySourceUrl / cover / toc / patch`、`progress.get / list / save` | 正式实现（`core/service/library.ts`，任务 16b），写入发 `book` / `progress` 批次。`progress.save` 按资料合并排队中的写入、值没变不写；`BookMeta.version` 是服务实例内计数（表里没有版本列）；`firstOpenedAt` 只记第一次。`books.delete`（1.11，架构 v2 任务 B5）只删库里那部分：`deleteBookWithDegrade` 一条独占事务（全文检索行、订阅条目的「已收录」指向、画布书锚降级），原文文件、图片等库外文件界面清；`moveToTopic` 仍未实现 |
 | `feeds.*`、`digests.*` | 正式实现（架构 v2 任务 B2，见第 13 节）。`feeds.directory`、`feeds.fetchFullContent` 例外，仍在界面进程内（不碰数据；目录跟界面语言、全文要 DOM） |
 | 其余契约操作 | 回 `unavailable`，界面仍走进程内适配器 |
-| `x.sql.load / select / execute` | 过渡期：界面的裸 SQL（任务 16 删） |
-| `x.cmd` | 过渡期：`SERVICE_COMMANDS` 里的 11 个原 Tauri 数据命令（批写、备份、分块写入、向量与全文检索、带降级的删除、资料归主题） |
+| `settings.legacyGet / legacySet / legacyRemove` | 1.11（架构 v2 任务 B5）：不进登记表的老行（一次性修复标记、API Key 历史明文行、知识地图 v4），键白名单在 `core/service/legacyRows.ts`，只给界面 |
+| `x.shell.*` | 主进程外壳的库读写（架构 v2 任务 B5，`core/service/node/shellOps.ts`）：照片插入 / 文件位置 / 改位置 / 删除 / 清点 / 按源文件夹找集、字幕与清洗回写、音频位置、文字版取数。语句写死在服务里，只给 `service`。过渡期的 `x.sql.*` / `x.cmd` 已删，界面与主进程都没有裸 SQL |
 | `x.backup.list / restore`、`x.doctor.report`、`x.models.usageByDay` | 设置页「数据」一节用（任务 A3 / B6，见 §5.2、§6b）。界面经 `invoke('backup_list' / 'backup_restore' / 'doctor_report' / 'model_usage_by_day')`，预加载脚本直接转给服务。契约放宽（C3）后可收进 `system.*` / `models.*` |
 
-`x.*` 不进契约、不做 schema 校验，只按调用方放行（`ui`、`service`）。
+`x.*` 不进契约、不做 schema 校验，只按调用方放行（`x.shell.*` 只给 `service`，其余 `ui`、`service`）。
 
 ## 5. 仓储与队列
 
@@ -89,8 +89,8 @@
 | `backups/daily/` | 启动 2 分钟后、30 秒没有请求时看今天有没有，没有就备一份；之后每小时再看 | 最近 7 天各一份 + 再往前 4 周各一份（≤ 11） |
 
 迁移前备份失败：`startKnowledgeService` 抛 `MigrationBackupError`、一条迁移都不跑；进程入口（desktop `service/entry.ts`）
-不退出，改起 `startBlockedService`：`system.info` 报 `ready: false`，其余契约操作回 unavailable，`x.sql.*` / `x.cmd`
-回备份失败的原因——界面的 `getDb()` 因此也迁不了这个库（它的迁移不备份）。用户腾出空间后重启再来。
+不退出，改起 `startBlockedService`：`system.info` 报 `ready: false`，其余契约操作回 unavailable，主进程的 `x.shell.*`
+回备份失败的原因。用户腾出空间后重启再来。
 
 ### 5.2 从备份恢复（任务 B6，`core/service/node/restore.ts`）
 
@@ -161,8 +161,7 @@ schema 迁移之后（新装不算）、内容迁移改了页面之后、每周�
 
 写入流水（任务 B6，`core/service/node/writeLog.ts`）：每个写操作一条 `write`——操作名、发起方（ui / agent / mcp / relay / service）、
 结局（ok、错误码）、耗时，以及从参数里挑出的路径（只看 path、from、to、rel 这类字段名，最多 10 个）；不记正文。范围是契约里的
-command（`models.*` 除外，它们有 `model-call`）、`x.cmd`（记成 `x.cmd:<命令名>`）、`x.backup.restore`；过渡期的裸 SQL 写量大，
-按「动词 + 表名 × 发起方」每分钟并成一条（`via: 'sql'`、`n`、`failed`）。
+command（`models.*` 除外，它们有 `model-call`）、主进程外壳的 `x.shell.*` 写操作、`x.backup.restore`。
 
 模型用量（任务 B6，`core/service/modelUsage.ts`）：计量器每条记录按「本地日期 × 任务 × 服务商 × 模型」累加进 `model_usage_daily`
 （schema v115），`models.usage` 的总计 / 按任务 / 按模型从表里算（全部历史，重启不清零），`recent` 明细仍是本次启动的内存。
@@ -199,9 +198,8 @@ command（`models.*` 除外，它们有 `model-call`）、`x.cmd`（记成 `x.cm
   （`applyWikiIndexUpdates`）；有文件夹挪动 / 删除、主题新建 / 删除 → 列一次树按 mtime 对账，只读变了的。
   之后把新旧两份元数据逐页比，变了的发 `page upsert / remove`、反链集合变了的发 `backlinks upsert`（完整列表）、
   主题变了的发 `topic upsert / remove`，一批 `origin = watcher`。
-- **过渡期的库写入**：界面还经裸 SQL / 老命令写 `books`、`topics`、`wiki_page_state`。服务在 `x.sql.execute`、
-  `db_execute_batch` 与动书 / 主题的老命令之后通知索引（合批 50ms）：原文位置、主题 id 重查，状态行按语句参数里的
-  页 rel 重读那几页。任务 16 去掉裸 SQL 后这条旁路一起删。
+- **库写入之后**：书库的写（`libraryDb` 包的 books.* / photos.*、`books.delete`、主进程的 `x.shell.*`）之后通知索引
+  （`noteDbWrite`，合批 50ms）：原文位置、主题 id 重查，状态行按语句参数里的页 rel 重读那几页。
 - **和界面的口径差异**：原生主题文档的正文，界面用编辑器的 `docToMarkdown`（逐字节保真），服务用 core 的轻量转写
   （`nativeDoc.ts`），只保证链接与摘要算出来一样（`wikiIndexCoreParity.test.ts` 对拍）。审查状态服务按「正文与快照
   在去掉块 id、行尾空白、多余空行后是否相同」判，界面的 reviewEngine 再细一层（按块 diff），审查引擎随任务 14 搬进
@@ -250,7 +248,7 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 
 界面跟随这些批次（标签、最近、固定主题按 move 换键）随任务 14b 一起做；界面的树与索引照旧
 跟着服务批次更新。老数据改名 `.bak` 时，正开着那个计划模块的界面可能把它当外部删除出一张批注卡（启动时迁移先于打开页面，实际很少遇到）。
-一次性标记（`src/services/api/legacySettingsRows.ts`）还有布局整理、原文补存、主题介绍升级等界面里的修复在用，随它们搬进服务再收。
+一次性标记还有布局整理、原文补存、主题介绍升级等界面里的修复在用，经 `settings.legacy*` 读写（`src/services/api/legacySettingsRows.ts`），随它们搬进服务再收。
 
 新增一个迁移：在 `migrations/` 里写一个 `ContentMigration`（版本号取下一个整数，`run` 必须幂等），加进 `CONTENT_MIGRATIONS`，
 测试照 `__tests__/contentMigrations.test.ts`（只改内容）或 `structuralMigrations.test.ts`（挪文件）用老库样本起服务验证。

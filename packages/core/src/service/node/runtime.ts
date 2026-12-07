@@ -12,7 +12,7 @@ import path from 'node:path';
 import { ChangeBus, type PartialHandlers } from '../../api/client.js';
 import { ApiError } from '../../api/protocol.js';
 import { API_VERSION } from '../../api/version.js';
-import { deleteBookWithDegrade, deleteTopicWithDegrade, moveBookToTopic } from '../../commands/index.js';
+import { deleteBookWithDegrade } from '../../commands/index.js';
 import { acquireDataDirLock } from '../../db/lock.js';
 import { migrate } from '../../db/migrate.js';
 import { dbPath as defaultDbPath } from '../../paths.js';
@@ -24,7 +24,6 @@ import type { ProviderInfo } from '../../gateway/providers/index.js';
 import type { UsageMeter } from '../../gateway/usage.js';
 import { dailyBackupsDir, getAppDataDir, preMigrationBackupsDir } from '../../paths.js';
 import { gitCommitsIdle } from '../../wiki/index.js';
-import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
 import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createModelService } from '../models.js';
 import { createUsageStore } from '../modelUsage.js';
@@ -36,10 +35,11 @@ import { createTranslationHandlers } from '../translations.js';
 import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { DailyBackup, prunePreMigrationBackups, vacuumBackup } from './backups.js';
-import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
+import { type DiagLog, type DiagRecord } from './diagLog.js';
 import { DataDoctor } from './doctor/index.js';
 import { IntentLog } from './intentLog.js';
-import { openRepository, type BatchStatement, type Repository } from './repository.js';
+import { openRepository, type Repository } from './repository.js';
+import { createShellOps, SHELL_OPS } from './shellOps.js';
 import { applyPendingRestore, lastRestore, listAllBackups, prepareRestore, RestoreError } from './restore.js';
 import { WriteLog } from './writeLog.js';
 import { createWikiHandlers } from './wikiHandlers.js';
@@ -57,7 +57,7 @@ import { createCheckpointHandlers, TurnTracker } from './checkpoints.js';
 
 export { DataDirLockedError, describeHolder, type LockHolder } from '../../db/lock.js';
 
-/** 数据库请求（裸 SQL）慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
+/** 契约操作慢于这个记一笔：单队列，慢一条卡全部，阈值低 */
 export const SLOW_DB_MS = 200;
 /** 其余调用慢于这个记一笔 */
 export const SLOW_CALL_MS = 1000;
@@ -214,105 +214,10 @@ export interface KnowledgeService {
   close(): void;
 }
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-type Args = Record<string, any>;
-
-/** 原 Tauri 命令在服务里的实现：名字与参数沿用 electron 主进程时的写法 */
-/** 过渡期界面经裸 SQL / 老命令写了库：告诉依赖这些表的内存状态（wiki 索引）对一下 */
-type DbWriteHook = (sql: string, params?: readonly unknown[]) => void;
-
-/** 这些老命令动了 books / topics（原文位置、主题归属） */
-const BOOK_TOPIC_COMMANDS = new Set<ServiceCommand>(['delete_book_with_degrade', 'delete_topic_with_degrade', 'move_book_to_topic']);
-
-function legacyCommands(repo: Repository, onWrite: DbWriteHook): Record<ServiceCommand, (a: Args) => Promise<unknown>> {
-  const x = repo.exclusive;
-  return {
-    db_execute_batch: async (a) => {
-      const statements = (a.statements ?? []) as BatchStatement[];
-      const out = await repo.executeBatch(statements);
-      for (const st of statements) onWrite(st.sql, st.params);
-      return out;
-    },
-    db_backup: () => repo.backup(),
-    delete_book_with_degrade: (a) => x((ex) => deleteBookWithDegrade(ex, a.input.bookId)),
-    delete_topic_with_degrade: (a) => x((ex) => deleteTopicWithDegrade(ex, a.topicId)),
-    move_book_to_topic: (a) => x((ex) => moveBookToTopic(ex, a.input.bookId, a.input.topicId ?? null, a.input.source)),
-  };
-}
-
-function legacyExtensions(
-  repo: Repository,
-  note: (r: DiagRecord) => void,
-  diag: DiagLog | undefined,
-  onWrite: DbWriteHook,
-  writes: WriteLog,
-): ExtensionOps {
-  const commands = legacyCommands(repo, onWrite);
-  const sqlArgs = (a: unknown) => {
-    const { sql, params } = (a ?? {}) as { sql?: unknown; params?: unknown };
-    if (typeof sql !== 'string') throw new ApiError('invalid_args', 'sql 必须是字符串');
-    if (params != null && !Array.isArray(params)) throw new ApiError('invalid_args', 'params 必须是数组');
-    return { sql, params: (params ?? undefined) as unknown[] | undefined };
-  };
-  // 主进程外壳（转写、照片导入等还没搬进服务的后台活）；界面那头的通道已删（预加载不再暴露，架构 v2 任务 B5），
-  // 服务这边随主进程的裸 SQL 一起删（B5 第 3 步）
+/** 诊断日志的写入口（契约之外的内部操作）：主进程与界面送来的记录 */
+function diagExtensions(diag: DiagLog | undefined): ExtensionOps {
   const callers = ['ui', 'service'] as const;
-  /** 裸 SQL 计时：慢于阈值记「动词 + 表名」与耗时（含排队，正是调用方等的时间） */
-  const timedSql = async <T>(sql: string, fn: () => Promise<T>): Promise<T> => {
-    const t0 = performance.now();
-    let ok = true;
-    try {
-      return await fn();
-    } catch (e) {
-      ok = false;
-      throw e;
-    } finally {
-      const ms = performance.now() - t0;
-      if (ms >= SLOW_DB_MS) note({ kind: 'slow-command', via: 'db', name: sqlShape(sql), ms: Math.round(ms), ok });
-    }
-  };
   return {
-    'x.sql.load': {
-      callers,
-      handler: async (a) => {
-        const url = (a as { url?: unknown } | null)?.url;
-        if (url !== APP_DB_URL) throw new ApiError('invalid_args', `未知数据库：${String(url)}`);
-        return true;
-      },
-    },
-    'x.sql.select': {
-      callers,
-      handler: async (a) => {
-        const { sql, params } = sqlArgs(a);
-        return timedSql(sql, () => repo.db.select(sql, params));
-      },
-    },
-    'x.sql.execute': {
-      callers,
-      handler: async (a, ctx) => {
-        const { sql, params } = sqlArgs(a);
-        let out: unknown;
-        try {
-          out = await timedSql(sql, () => repo.db.execute(sql, params));
-        } catch (e) {
-          writes.noteSql(sql, ctx.origin, false);
-          throw e;
-        }
-        writes.noteSql(sql, ctx.origin, true);
-        onWrite(sql, params);
-        return out;
-      },
-    },
-    'x.cmd': {
-      callers,
-      handler: async (a) => {
-        const { cmd, args } = (a ?? {}) as { cmd?: unknown; args?: unknown };
-        if (typeof cmd !== 'string' || !isServiceCommand(cmd)) throw new ApiError('unknown_op', `服务不接待这个命令：${String(cmd)}`);
-        const out = await commands[cmd]((args ?? {}) as Args);
-        if (BOOK_TOPIC_COMMANDS.has(cmd)) onWrite('UPDATE books, topics', []);
-        return out;
-      },
-    },
     /** 统一诊断日志的写入口：主进程与界面送来的记录。界面连接送来的 src 一律记 renderer，不信自报 */
     'x.diag.write': {
       callers,
@@ -429,7 +334,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
 
   /**
    * 书库的写（books.patch / create 改原文位置、旧分组表……）要让 wiki 索引知道：原文位置、主题 id 是索引里资料那一侧的数据。
-   * 过渡期界面的裸 SQL 经 x.sql 时也是这样通知的（见下面 legacyExtensions），搬成契约操作后照旧
+   * 主进程外壳的 x.shell.* 写了 books / photos 也这样通知（shellOps.ts）
    */
   const libraryDb: SqlExecutor = {
     select: (sql, params) => repo.db.select(sql, params),
@@ -465,7 +370,11 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
 
   // 写入流水（任务 B6）：每个写操作记操作名、发起方、路径、结局，不记正文
   const writes = new WriteLog(note);
-  const extensions = legacyExtensions(repo, note, opts.diag, (sql, params) => wiki?.noteDbWrite(sql, params), writes);
+  const extensions: ExtensionOps = {
+    ...diagExtensions(opts.diag),
+    // 主进程外壳的库读写（照片、字幕回写、下音频、文字版取数），语句写死在服务里（架构 v2 任务 B5）
+    ...createShellOps(repo, (sql, params) => wiki?.noteDbWrite(sql, params)),
+  };
   const server = new ServiceServer({
     handlers,
     bus,
@@ -498,8 +407,6 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
       if ((r.queueMs ?? 0) >= QUEUED_CALL_MS) {
         note({ kind: 'call-queued', name: r.op, origin: r.origin, ms: r.ms, queueMs: r.queueMs, dbMs: r.dbMs });
       }
-      // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
-      if (r.op.startsWith('x.sql.')) return;
       if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict' && !r.op.startsWith('x.')) {
         note({ kind: 'call-failed', name: r.op, origin: r.origin, ms: r.ms, code: r.error });
       } else if (r.ms >= SLOW_CALL_MS || (!r.op.startsWith('x.') && r.ms >= SLOW_DB_MS)) {
@@ -722,8 +629,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
 
 /**
  * 迁移前备份失败后，进程入口起的「停住的服务」：不开库，契约操作回「服务还在启动」（system.info 回 ready: false），
- * 裸 SQL 与老命令回这句原因。不退出是因为退出会被主进程按退避反复拉起，界面只看到一直在启动、看不到原因；
- * 界面的 getDb() 也就迁不了这个库（它的迁移不备份）。用户腾出空间后重启 app 再来一次。
+ * 主进程外壳的 x.shell.* 回这句原因。不退出是因为退出会被主进程按退避反复拉起，界面只看到一直在启动、看不到原因。
+ * 用户腾出空间后重启 app 再来一次。
  */
 export function startBlockedService(opts: { appVersion: string; reason: string }): Pick<KnowledgeService, 'server' | 'bus' | 'isReady' | 'close'> {
   const bus = new ChangeBus(randomUUID());
@@ -743,7 +650,7 @@ export function startBlockedService(opts: { appVersion: string; reason: string }
     },
     bus,
     extensions: Object.fromEntries(
-      ['x.sql.load', 'x.sql.select', 'x.sql.execute', 'x.cmd'].map((op) => [op, { callers: ['ui', 'service'] as const, handler: async () => blocked() }]),
+      SHELL_OPS.map((op) => [op, { callers: ['service'] as const, handler: async () => blocked() }]),
     ) as ExtensionOps,
     isReady: () => false,
   });

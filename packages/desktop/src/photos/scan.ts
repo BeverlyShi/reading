@@ -13,7 +13,7 @@ import path from 'node:path';
 import { buildFilesPlan, buildScanPlan, type ScanEntry, type ScanExisting, type ScanPlan, type ScanPlatform } from '@reading/core/photos/scanPlan';
 import { tr } from '@reading/core/uiLang';
 import { registerCommand } from '../commands';
-import { dbSelect } from '../db';
+import { shellOp } from '../shell';
 
 export interface ScanResult {
   plan: ScanPlan;
@@ -76,14 +76,14 @@ function todayName(): string {
 }
 
 async function loadExisting(): Promise<ScanExisting> {
-  const [photos, books] = await Promise.all([
-    dbSelect<Array<{ source_path: string; file_name: string; size_bytes: number }>>('SELECT source_path, file_name, size_bytes FROM photos'),
-    dbSelect<Array<{ file_path: string }>>('SELECT file_path FROM books'),
-  ]);
+  const { photos, bookPaths } = await shellOp<{
+    photos: Array<{ sourcePath: string; fileName: string; sizeBytes: number }>;
+    bookPaths: string[];
+  }>('x.shell.photos.scanState');
   return {
-    sourcePaths: new Set(photos.map(p => p.source_path)),
-    nameSizeKeys: new Set(photos.map(p => `${p.file_name}\u0000${p.size_bytes}`)),
-    bookPaths: new Set(books.map(b => b.file_path)),
+    sourcePaths: new Set(photos.map(p => p.sourcePath)),
+    nameSizeKeys: new Set(photos.map(p => `${p.fileName}\u0000${p.sizeBytes}`)),
+    bookPaths: new Set(bookPaths),
   };
 }
 
@@ -126,10 +126,7 @@ export async function scanImportPaths(paths: string[], mode: ScanMode = 'album')
 
   let existingAlbumId: string | null = null;
   if (roots.length > 0) {
-    const rows = await dbSelect<Array<{ id: string }>>("SELECT id FROM books WHERE format = 'photos' AND file_path = ? LIMIT 1", [
-      roots[0],
-    ]);
-    existingAlbumId = rows[0]?.id ?? null;
+    existingAlbumId = await shellOp<string | null>('x.shell.photos.albumByDir', { dir: roots[0] });
   }
 
   return {
