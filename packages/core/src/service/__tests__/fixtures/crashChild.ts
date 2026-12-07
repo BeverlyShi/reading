@@ -9,10 +9,10 @@ import { startKnowledgeService } from '../../node/runtime.js';
 import { connect, serviceOptions } from './library.js';
 
 async function main(): Promise<void> {
-  const { dataDir, op, args } = JSON.parse(process.argv[2] ?? '{}') as { dataDir: string; op: string; args: unknown };
+  const { dataDir, op, args, origin } = JSON.parse(process.argv[2] ?? '{}') as { dataDir: string; op: string; args: unknown; origin?: 'ui' | 'agent' };
   const s = await startKnowledgeService(serviceOptions(dataDir));
   await s.wiki.ready;
-  const client = connect(s);
+  const client = connect(s, origin ?? 'ui');
   const out = await client.request(op, args);
   process.stdout.write(`COMPLETED ${JSON.stringify(out)}\n`);
   client.close();

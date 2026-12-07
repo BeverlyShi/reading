@@ -178,11 +178,10 @@ async function applyMapRemap(db: SqlExecutor, root: string, moves: readonly RelM
 async function deleteBook(deps: WikiTxnDeps, root: string, bookId: string): Promise<void> {
   const db = deps.repo.db;
   const exists = await db.select<Array<{ id: string }>>('SELECT id FROM books WHERE id = ?', [bookId]);
-  if (exists.length > 0) {
-    await deps.repo.exclusive(ex => deleteBookWithDegrade(ex, bookId));
-    await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [bookId]).catch(() => {});
-    await db.execute('UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?', [bookId]).catch(() => {});
-  }
+  if (exists.length > 0) await deps.repo.exclusive(ex => deleteBookWithDegrade(ex, bookId));
+  // 这两句不看书在不在、每次都跑：崩在删书之后、这两句之前，恢复重做时书已经没了，也得把全文检索行与收录标记清掉（幂等）
+  await db.execute('DELETE FROM chunk_fts WHERE book_id = ?', [bookId]).catch(() => {});
+  await db.execute('UPDATE feed_items SET saved_book_id = NULL WHERE saved_book_id = ?', [bookId]).catch(() => {});
   await removeBookText(root, bookId).catch(() => {});
   await deps.afterDeleteBook?.(bookId);
 }
