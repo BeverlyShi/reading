@@ -7,7 +7,8 @@
  * 这里只是转一道：服务回的 precondition_failed + reason=tool 还原成 McpToolError（给模型看的话原样带回）。
  * 还在界面的：listBooks / listTopics / findBookBySourceUrl（书库读写归任务 16b）、看图与 PDF 无字页画图
  * （图片交主进程转 JPEG，PDF 页在界面用 pdf.js 画——服务进程没有 canvas）、开转写（YouTube 与没下载的播客要先在
- * 界面 / 主进程备好音频，见 bookStore.runTranscription）、importInto（写页面等任务 14a 的写入命令）。
+ * 界面 / 主进程备好音频，见 bookStore.runTranscription）、importInto 的导入管线本身（解析、分块在界面；
+ * 撞重复时挪原文、放替身已改经服务的 files.move / files.addAliases）。
  */
 
 import { ApiError, type ArgsOf, type ResultOf, type ServiceOpName, type ServiceOps } from '@reading/core/api';

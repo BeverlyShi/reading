@@ -316,7 +316,7 @@ export async function importIntoFolder(
   destDir: string,
   options: FolderImportOptions = {},
 ): Promise<FolderImportOutcome[]> {
-  const [{ scanImportPaths }, { importSubDir }, refs, { moveBooksToFolder, refreshWikiViews }, { getAllBooks }, { useWikiStore }, { useWikiIndexStore }] =
+  const [{ scanImportPaths }, { importSubDir }, refs, { refreshWikiViews }, { getAllBooks }, { useWikiStore }, { useWikiIndexStore }, { getApi }] =
     await Promise.all([
       import('./photoService'),
       import('./fileService'),
@@ -325,6 +325,7 @@ export async function importIntoFolder(
       import('./bookService'),
       import('@/stores/wikiStore'),
       import('@/stores/wikiIndexStore'),
+      import('./api'),
     ]);
   const dir = destDir.replace(/^\/+|\/+$/g, '');
   const outcomes: FolderImportOutcome[] = [];
@@ -369,17 +370,26 @@ export async function importIntoFolder(
     const index = useWikiIndexStore.getState().index;
     const place = handled.has(book.id) ? 'same' : refs.classifyDuplicate(book, target, index);
     handled.add(book.id);
+    // 挪原文、放替身走知识库服务的写入命令（任务 14a）：挪动、改引用、删目标主题里多余的替身、git 提交在服务里一个事务
     if (isNew || place === 'inbox') {
-      const moves = await moveBooksToFolder(root, [book.id], target, { index });
-      touched ||= moves.length > 0;
-      return { ...base, status: 'imported', ...((moves[0]?.to ?? book.relPath) ? { rel: moves[0]?.to ?? book.relPath! } : {}), ...(isNew ? {} : { movedFromInbox: true }) };
+      let to = book.relPath;
+      if (book.relPath) {
+        const [moved] = await getApi().call('files.move', { entries: [{ kind: 'book', rel: book.relPath, bookId: book.id }], targetDir: target });
+        if (moved?.status === 'failed') throw new Error(moved.reason ?? i18n.t('import:chat.unknownReason'));
+        if (moved?.status === 'moved') {
+          touched = true;
+          to = moved.to ?? to;
+        }
+      }
+      return { ...base, status: 'imported', ...(to ? { rel: to } : {}), ...(isNew ? {} : { movedFromInbox: true }) };
     }
     if (place === 'same') {
       return { ...base, status: 'skipped', ...(book.relPath ? { rel: book.relPath, existingTopic: firstSegment(book.relPath) } : {}) };
     }
-    const rel = await refs.addBookRef(root, book, target);
+    const [alias] = await getApi().call('files.addAliases', { bookIds: [book.id], destDir: target });
+    if (!alias || alias.status === 'failed' || !alias.rel) throw new Error(alias?.reason ?? i18n.t('import:chat.unknownReason'));
     touched = true;
-    return { ...base, status: 'aliased', rel, ...(book.relPath ? { existingTopic: firstSegment(book.relPath) } : {}) };
+    return { ...base, status: 'aliased', rel: alias.rel, ...(book.relPath ? { existingTopic: firstSegment(book.relPath) } : {}) };
   };
 
   for (const [i, outcome] of imported.entries()) {
