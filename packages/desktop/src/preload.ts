@@ -43,10 +43,12 @@ function legacy(op: string, args: unknown): Promise<unknown> {
 
 const cancels = new Map<number, AbortController>();
 const api: ServiceBridge & { serveUi(handlers: UiHandlers): void } = {
-  call(op, args, callId) {
+  call(op, args, callId, onChunk) {
     const ctrl = new AbortController();
     cancels.set(callId, ctrl);
-    return toEnvelope(service.request(op, args, { signal: ctrl.signal })).finally(() => cancels.delete(callId));
+    // 流式操作的片经界面传来的回调送回（函数过 contextBridge 是代理，调用会跨回界面世界）
+    const opts = typeof onChunk === 'function' ? { signal: ctrl.signal, onChunk } : { signal: ctrl.signal };
+    return toEnvelope(service.request(op, args, opts)).finally(() => cancels.delete(callId));
   },
   cancel: callId => cancels.get(callId)?.abort(),
   onChange: (handler: (msg: ChangeMessage) => void) => service.onChange(handler),

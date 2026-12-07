@@ -25,9 +25,10 @@ vi.mock('../src/services/db', () => ({
   getDb: async () => ({ execute: dbExecute, select: dbSelect }),
 }));
 
+// Key 现在由模型网关（测试里跑进程内）经 apiKeyStore 读，不再经 translationService
 const mockGetApiKey = vi.fn();
-vi.mock('../src/services/translationService', () => ({
-  getApiKey: () => mockGetApiKey(),
+vi.mock('../src/services/apiKeyStore', () => ({
+  getKeychainKey: () => mockGetApiKey(),
 }));
 
 const mockAppFetch = vi.fn();

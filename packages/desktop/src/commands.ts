@@ -39,6 +39,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import path from 'node:path';
 import { dbSelect, executeBatch, serviceCommand } from './db';
+import { refreshServiceKeys } from './serviceHost';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Args = Record<string, any>;
@@ -61,7 +62,11 @@ export async function runCommand(name: string, args: Args = {}): Promise<unknown
 // ── 钥匙串、界面语言 ─────────────────────────────────────────────────────
 
 registerCommand('get_api_key', a => getApiKey(a.provider));
-registerCommand('set_api_key', a => setApiKey(a.provider, a.key ?? ''));
+registerCommand('set_api_key', a => {
+  setApiKey(a.provider, a.key ?? '');
+  // 模型网关在服务里：改了 Key 交一份新的过去
+  refreshServiceKeys();
+});
 registerCommand('set_ui_language', a => setUiLanguage(a.lang));
 
 // ── 数据（在知识库服务里执行）────────────────────────────────────────────
