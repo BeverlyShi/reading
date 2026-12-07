@@ -11,6 +11,7 @@
     "dev:branch": "bash scripts/dev-branch.sh",
     "sw": "bash scripts/dev-view.sh",
     "test": "vitest run && pnpm test:packages",
+    "lint": "eslint --no-warn-ignored src packages",
     "test:packages": "pnpm --filter @reading/core test && pnpm --filter @reading/agent test",
     "test:watch": "vitest",
     "prepare": "git config core.hooksPath .githooks || true",

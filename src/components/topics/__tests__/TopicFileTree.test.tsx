@@ -460,3 +460,25 @@ describe('TopicFileTree 混排与拖动排序', () => {
     await waitFor(() => expect(visible().slice(-1)).toEqual(['00 先读']));
   });
 });
+
+describe('TopicFileTree 虚拟列表', () => {
+  const many = Array.from({ length: 600 }, (_, i) => page(`页${String(i).padStart(3, '0')}`));
+
+  it('只挂视野附近的行，按下标绝对定位（步长 29）', () => {
+    setup({ nodes: many });
+    const rows = screen.getAllByRole('treeitem');
+    expect(rows.length).toBeGreaterThan(10);
+    expect(rows.length).toBeLessThan(100);
+    const third = rowOf('页002').parentElement as HTMLElement;
+    expect(third.style.position).toBe('absolute');
+    expect(third.style.top).toBe('58px');
+  });
+
+  it('打开的文件在视野外：滚到那一行并挂上它', () => {
+    setup({ nodes: many, activeRel: 't/页500.md' });
+    const tree = screen.getByRole('tree');
+    expect(tree.scrollTop).toBeGreaterThan(500 * 29 - 2000);
+    act(() => { fireEvent.scroll(tree); });
+    expect(rowOf('页500').getAttribute('aria-selected')).toBe('true');
+  });
+});
