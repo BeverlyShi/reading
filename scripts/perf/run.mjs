@@ -60,6 +60,9 @@ export const BUDGETS = {
   // 知识库服务的 wiki 索引（任务 9a），不起界面：service-index.ts
   serviceIndexCold: { label: '服务冷启动建好索引（无头，固定测试库 117 页）', budget: 500 },
   serviceIndexChange: { label: '外部改一页到变更批次到达（含 300ms 防抖，p95）', budget: 400 },
+  // 服务排队（任务 B1），不起界面：service-queue.ts。预算：交互请求排队等待 p95 ≤ 50ms（小请求本身毫秒级，延迟 ≈ 排队）
+  searchOpenPage: { label: '全库检索中打开一页（请求延迟 p95）', budget: 50 },
+  backupSaveProgress: { label: '每日备份中存进度（请求延迟 p95）', budget: 50 },
 };
 
 // ── 小工具 ──
@@ -274,6 +277,37 @@ async function serviceIndexScenario(out) {
   out.serviceIndex = JSON.parse(last);
 }
 
+/** 服务排队场景：tsx 跑 service-queue.ts（合成真实库大小的书库，直接起服务，界面一侧在 worker 线程里） */
+async function serviceQueueScenario(out) {
+  log('知识库服务排队场景…');
+  const res = spawnSync('pnpm', ['--filter', '@reading/core', 'exec', 'tsx', path.join(HERE, 'service-queue.ts'), '--rounds', String(ROUNDS), '--work', path.join(WORK, 'queue')], {
+    cwd: REPO,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (res.status !== 0) throw new Error(`service-queue.ts 失败：${res.stderr}`);
+  const last = res.stdout.trim().split('\n').pop();
+  out.serviceQueue = JSON.parse(last);
+}
+
+function serviceQueueSummary(sq) {
+  if (!sq) return {};
+  const pick = (k) => sq.rounds.map(r => r[k]).filter(x => x && !x.skipped);
+  const one = (k) => {
+    const xs = pick(k);
+    if (!xs.length) return null;
+    return {
+      value: r1(median(xs.map(x => x.lat.p95))),
+      max: r1(Math.max(...xs.map(x => x.lat.max))),
+      loopMax: r1(Math.max(...xs.map(x => x.loopMax))),
+      taskMax: r1(Math.max(...xs.map(x => x.taskMax))),
+      workMs: r1(median(xs.map(x => x.workMs))),
+      dbMB: sq.rounds[0]?.dbMB,
+    };
+  };
+  return { searchOpenPage: one('search'), backupSaveProgress: one('daily'), backupManualSaveProgress: one('manual'), queueIdle: one('idle') };
+}
+
 // ── 汇总 ──
 function summarize(out) {
   const lt = Object.fromEntries(Object.entries(out.longTasks).map(([k, v]) => [k, { count: v.length, perRound: r1(v.length / Math.max(1, out.rounds)), max: v.length ? Math.max(...v.map(e => e.duration)) : 0 }]));
@@ -292,6 +326,7 @@ function summarize(out) {
     agentWrites: out.rounds ? { value: r1(out.longTasks.agentWrites.length / out.rounds), max: out.longTasks.agentWrites.length ? Math.max(...out.longTasks.agentWrites.map(e => e.duration)) : 0 } : null,
     agentWritesVisible: out.agentWritesVisible.length ? { ...stats(out.agentWritesVisible), value: r1(median(out.agentWritesVisible)) } : null,
     ...serviceIndexSummary(out.serviceIndex),
+    ...serviceQueueSummary(out.serviceQueue),
   };
   return res;
 }
@@ -321,6 +356,7 @@ async function main() {
     coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], agent: [], agentWritesVisible: [],
     longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], agentWrites: [] },
     serviceIndex: null,
+    serviceQueue: null,
     notes: new Set(),
   };
   if (appScenarios.some(want)) {
@@ -334,6 +370,7 @@ async function main() {
   }
   if (want('agentStream')) await agentScenario(out);
   if (want('serviceIndexCold') || want('serviceIndexChange')) await serviceIndexScenario(out);
+  if (want('searchOpenPage') || want('backupSaveProgress')) await serviceQueueScenario(out);
 
   const res = summarize(out);
   const meta = {

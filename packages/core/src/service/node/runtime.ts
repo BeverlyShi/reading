@@ -52,6 +52,8 @@ import { startServiceFeeds } from './feedService.js';
 import { createSourceHandlers } from './sourceHandlers.js';
 import { TranscribeService, createTranscribeHandlers, type TranscribeServiceDeps } from './transcribe/service.js';
 import { WikiIndexService } from './wikiIndex.js';
+import { interactiveCall, runBackground, runInCall } from './callContext.js';
+import { ServiceProbe, type ServiceProbeOptions } from './probe.js';
 import { registerWikiTxn } from './wikiTxn.js';
 import { createToolHandlers } from './toolHandlers.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
@@ -111,11 +113,22 @@ export interface KnowledgeServiceOptions {
    */
   doctor?: boolean;
   /**
+   * 服务探针（任务 B1，默认开）：事件循环延迟、请求排队等待、占着队列的大活，写诊断日志。
+   * false 关掉（测试）；给对象改窗口 / 门槛，timers: false 不起定时器（手动 probe.flush）
+   */
+  probe?: false | Omit<ServiceProbeOptions, 'note'>;
+  /**
    * 从备份恢复（任务 B6）：x.backup.restore 备好之后调它让宿主重启服务（换库文件在下次启动、开库之前做）。
    * 不给（测试、无头）就只落待办，下次启动时生效。
    */
   requestRestart?: () => void;
 }
+
+/** 界面发起、但一次要跑一串仓储任务的大请求：仓储里按后台排（任务 B1） */
+export const BULK_OPS: ReadonlySet<string> = new Set(['search.library', 'system.backup']);
+
+/** 请求在仓储里排队超过这个，单独记一笔（带排队与执行的拆分） */
+export const QUEUED_CALL_MS = 100;
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
   const rows = await ex
@@ -191,6 +204,8 @@ export interface KnowledgeService {
   dailyBackup: DailyBackup;
   /** 数据体检（任务 A3） */
   doctor: DataDoctor;
+  /** 服务探针（任务 B1）；probe: false 时为 null */
+  probe: ServiceProbe | null;
   isReady(): boolean;
   /**
    * 等后台活都停下：内容迁移（含重跑）、体检、欠着的停笔提交（现在就提交）、所有在途的 git 提交。
@@ -368,10 +383,15 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
 
 async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise<KnowledgeService> {
   const note = (r: DiagRecord) => void opts.diag?.write({ src: 'service', ...r });
+  const probe = opts.probe === false ? null : new ServiceProbe({ note, ...opts.probe });
   // 上次在设置页选了「从备份恢复」：开库之前换库文件（任务 B6，见 restore.ts）
   const restored = opts.dbFile === ':memory:' ? null : await applyPendingRestore(dataDir, opts.dbFile ?? defaultDbPath(dataDir));
   if (restored) note({ kind: restored.ok ? 'restore' : 'restore-failed', backupKind: restored.kind, backup: restored.name, preRestore: restored.preRestore, ...(restored.error ? { error: restored.error } : {}) });
-  const repo = openRepository({ dataDir, ...(opts.dbFile ? { file: opts.dbFile } : {}) });
+  const repo = openRepository({
+    dataDir,
+    ...(opts.dbFile ? { file: opts.dbFile } : {}),
+    ...(probe ? { onTask: (r: Parameters<ServiceProbe['task']>[0]) => probe.task(r) } : {}),
+  });
   const bus = new ChangeBus(randomUUID());
   const intents = new IntentLog({
     dir: path.join(dataDir, 'service', 'intents'),
@@ -433,16 +453,39 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     bus,
     extensions,
     isReady: () => ready,
+    // 每个请求一个交互上下文：仓储里排在后台活前面，排队等待与执行时间记到它名下（任务 B1）
+    callScope: (op) => {
+      // 大批量的请求（全库检索、整库备份）虽是界面发起，按后台排：别让开页、存进度这类小请求排在它们一串任务后面
+      const stats = BULK_OPS.has(op) ? { ...interactiveCall(op), lane: 'background' as const } : interactiveCall(op);
+      return {
+        run: async (fn) => {
+          // 诊断日志自己的写入不进统计（量的是用户在等的请求）
+          const token = probe && !op.startsWith('x.diag.') ? probe.begin(op) : 0;
+          const t0 = performance.now();
+          try {
+            return await runInCall(stats, fn);
+          } finally {
+            if (token) probe!.end(token, stats.queueMs, performance.now() - t0, stats.lane);
+          }
+        },
+        measures: () => ({ queueMs: Math.round(stats.queueMs), dbMs: Math.round(stats.dbMs) }),
+      };
+    },
     onCall: (r) => {
       lastActivity = Date.now();
       doctor?.noteActivity();
       writes.noteCall(r);
+      if (r.op.startsWith('x.diag.')) return;
+      // 在仓储里排了很久的（被备份、检索这类大活堵住）：单独记，带排队与执行的拆分
+      if ((r.queueMs ?? 0) >= QUEUED_CALL_MS) {
+        note({ kind: 'call-queued', name: r.op, origin: r.origin, ms: r.ms, queueMs: r.queueMs, dbMs: r.dbMs });
+      }
       // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
-      if (r.op.startsWith('x.sql.') || r.op.startsWith('x.diag.')) return;
+      if (r.op.startsWith('x.sql.')) return;
       if (r.error && r.error !== 'cancelled' && r.error !== 'not_found' && r.error !== 'conflict' && !r.op.startsWith('x.')) {
         note({ kind: 'call-failed', name: r.op, origin: r.origin, ms: r.ms, code: r.error });
       } else if (r.ms >= SLOW_CALL_MS || (!r.op.startsWith('x.') && r.ms >= SLOW_DB_MS)) {
-        note({ kind: 'slow-command', via: 'service', name: r.op, origin: r.origin, ms: r.ms, ok: !r.error });
+        note({ kind: 'slow-command', via: 'service', name: r.op, origin: r.origin, ms: r.ms, ok: !r.error, queueMs: r.queueMs, dbMs: r.dbMs });
       }
     },
   });
@@ -493,7 +536,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   const transcribe = new TranscribeService({
     db: repo.db,
     bus,
-    writeBatch: statements => repo.executeBatch(statements),
+    // 转写由请求发起、在后台跑完：写库按后台排队
+    writeBatch: statements => runBackground('transcribe.write', () => repo.executeBatch(statements)),
     note,
     ...opts.transcribe,
   });
@@ -515,7 +559,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   doctor = dataDoctor;
   const autoDoctor = opts.doctor !== false;
   const runDoctor = (reason: 'recovery' | 'schema-migration' | 'content-migration' | 'restore') => {
-    if (autoDoctor) void dataDoctor.run(reason).catch((e: unknown) => note({ kind: 'doctor-failed', reason, error: String(e) }));
+    if (autoDoctor) void runBackground(`doctor.${reason}`, () => dataDoctor.run(reason)).catch((e: unknown) => note({ kind: 'doctor-failed', reason, error: String(e) }));
   };
   // 内部查询口（设置页那一行由任务 B6 接）：给上一份报告；run 为真时现跑一次
   extensions['x.doctor.report'] = {
@@ -590,8 +634,9 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   let unsubscribePaths = () => {};
   if (opts.contentMigrations !== false) {
     // 内容迁移改了页面（含挪文件的事务）：对一次账
+    // 换根由 settings.set 请求触发，但迁移本身是后台活
     const migrate = () =>
-      void migrator.schedule().then(() => {
+      void runBackground('content-migration', () => migrator.schedule()).then(() => {
         const r = migrator.lastResult;
         if (r && (r.changed.length > 0 || r.planned > 0)) runDoctor('content-migration');
       });
@@ -618,6 +663,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     transcribe,
     dailyBackup: daily,
     doctor: dataDoctor,
+    probe,
     isReady: () => ready,
     async settle() {
       // 迁移跑完可能触发体检、体检可能补提交：转两圈，直到都静下来
@@ -630,6 +676,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     },
     close() {
       ready = false;
+      probe?.close();
       writes.close();
       daily.close();
       dataDoctor.close();

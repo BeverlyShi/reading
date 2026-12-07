@@ -30,10 +30,23 @@ export type ExtensionOps = Record<string, ExtensionOp>;
 export interface CallRecord {
   op: string;
   origin: Origin;
+  /** 从服务收到请求到回执发出 */
   ms: number;
   error?: string;
+  /**
+   * callScope 给的：在仓储队列里等了多久、仓储执行了多久（多条语句累加）。
+   * 不含「进门前」的等待：服务事件循环被一段同步活占着时请求在端口里等，那段由事件循环延迟探针记（node/probe.ts）
+   */
+  queueMs?: number;
+  dbMs?: number;
   /** 原样的参数：接收方只许挑路径这类元信息记，不许把参数整个落盘（会带正文） */
   args?: unknown;
+}
+
+/** 一次调用的上下文（服务进程用 AsyncLocalStorage 实现，见 node/callContext.ts） */
+export interface CallScope {
+  run<T>(fn: () => Promise<T>): Promise<T>;
+  measures(): { queueMs: number; dbMs: number };
 }
 
 export interface ServiceServerOptions {
@@ -45,6 +58,8 @@ export interface ServiceServerOptions {
   /** 服务未就绪时契约操作回 unavailable（system.info 例外，用来查就绪状态） */
   isReady?: () => boolean;
   onCall?: (record: CallRecord) => void;
+  /** 每个请求开一个上下文（排队分级与计时用）；不给就直接跑 */
+  callScope?: (op: string, origin: Origin) => CallScope;
 }
 
 interface Pending {
@@ -170,6 +185,7 @@ export class ServerConnection {
 
   private async dispatch(id: number, op: string, args: unknown): Promise<void> {
     const started = Date.now();
+    const scope = this.server.options.callScope?.(op, this.origin);
     const ctrl = new AbortController();
     this.inflight.set(id, ctrl);
     const ctx: HandlerContext = { origin: this.origin, requestId: id, signal: ctrl.signal };
@@ -177,7 +193,7 @@ export class ServerConnection {
     if (isStreamOp(op)) ctx.emit = (data) => !ctrl.signal.aborted && this.post({ type: 'chunk', id, data });
     let error: string | undefined;
     try {
-      const result = await this.server.run(op, args, ctx);
+      const result = scope ? await scope.run(() => this.server.run(op, args, ctx)) : await this.server.run(op, args, ctx);
       if (ctrl.signal.aborted) throw new ApiError('cancelled', '已取消');
       this.post({ type: 'reply', id, ok: true, result: result === undefined ? null : result });
     } catch (e) {
@@ -186,7 +202,14 @@ export class ServerConnection {
       this.post({ type: 'reply', id, ok: false, error: err.toShape() });
     } finally {
       this.inflight.delete(id);
-      this.server.options.onCall?.({ op, origin: this.origin, ms: Date.now() - started, args, ...(error ? { error } : {}) });
+      this.server.options.onCall?.({
+        op,
+        origin: this.origin,
+        ms: Date.now() - started,
+        args,
+        ...(error ? { error } : {}),
+        ...(scope ? scope.measures() : {}),
+      });
     }
   }
 }

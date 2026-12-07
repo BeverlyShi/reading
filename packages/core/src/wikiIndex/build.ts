@@ -717,7 +717,16 @@ export function rebindBookLocations(prev: WikiIndex, bookLocations: ReadonlyMap<
  */
 export async function buildWikiIndex(
   ports: WikiIndexPorts,
-  opts: { bookLocations?: ReadonlyMap<string, string>; parser?: IndexParser } = {},
+  opts: {
+    bookLocations?: ReadonlyMap<string, string>;
+    parser?: IndexParser;
+    /**
+     * 解析每满这么多页让出一次（调 yieldNow），别一口气占着线程（知识库服务的冷启动用，任务 B1）。
+     * 不给就不让出。
+     */
+    yieldEvery?: number;
+    yieldNow?: () => Promise<void>;
+  } = {},
 ): Promise<WikiIndex> {
   const p = opts.parser ?? DEFAULT_INDEX_PARSER;
   // 列目录失败不能伪装成空库：地图会依据完整索引清理已删除节点的坐标。
@@ -738,8 +747,14 @@ export async function buildWikiIndex(
     }
   }));
 
-  return assembleWikiIndex(texts.map(({ rel, mtimeMs, text }) =>
-    text === null ? { rel, failed: true } : seedFromText(rel, text, mtimeMs, ctx, p)), opts.bookLocations);
+  const seeds: PageSeed[] = [];
+  const every = opts.yieldNow && opts.yieldEvery && opts.yieldEvery > 0 ? opts.yieldEvery : 0;
+  for (let i = 0; i < texts.length; i++) {
+    if (every && i > 0 && i % every === 0) await opts.yieldNow!();
+    const { rel, mtimeMs, text } = texts[i];
+    seeds.push(text === null ? { rel, failed: true } : seedFromText(rel, text, mtimeMs, ctx, p));
+  }
+  return assembleWikiIndex(seeds, opts.bookLocations);
 }
 
 /**
