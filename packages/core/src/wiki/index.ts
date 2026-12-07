@@ -681,6 +681,12 @@ const GITIGNORE_TEXTS_COMMENT = '# 以下由深读 app 维护：PDF、EPUB、转
 /** 文字版目录（见 bookTexts.ts）：派生数据，不进版本历史 */
 export const GITIGNORE_TEXTS_PATTERNS = ['.reading/texts/'];
 
+// i18n-exception: 写进用户 wiki 的 .gitignore 注释（落盘数据）
+const GITIGNORE_TEMP_COMMENT = '# 以下由深读 app 维护：原子写的临时文件，写完即改名，不进 git';
+
+/** 原子写的临时文件（`.page-write-*.tmp`、`.topic-write-*.tmp`）：停笔提交的 git add -A 撞上写到一半的也不收 */
+export const GITIGNORE_TEMP_PATTERNS = ['.*.tmp'];
+
 /** 一段由 app 维护的规则：已有的行不重复写，缺的连同注释（注释也缺时）追加 */
 function missingSection(have: Set<string>, comment: string, patterns: string[]): string[] {
   const missing = patterns.filter(line => !have.has(line));
@@ -702,6 +708,7 @@ async function ensureGitignoreAt(rootC: string): Promise<boolean> {
     ...missingSection(have, GITIGNORE_COMMENT, GITIGNORE_PATTERNS),
     ...missingSection(have, GITIGNORE_ASSETS_COMMENT, GITIGNORE_ASSET_PATTERNS),
     ...missingSection(have, GITIGNORE_TEXTS_COMMENT, GITIGNORE_TEXTS_PATTERNS),
+    ...missingSection(have, GITIGNORE_TEMP_COMMENT, GITIGNORE_TEMP_PATTERNS),
   ];
   if (lines.length === 0) return false;
   const lead = existing === '' ? '' : existing.endsWith('\n') ? '\n' : '\n\n';

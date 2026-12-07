@@ -71,6 +71,14 @@ describe('迁移前回滚点', () => {
     expect(git('show', 'pre-content-migration-v3-2:页.md')).toBe('迁了一半');
   });
 
+  it('写到一半的临时文件不进 git：.gitignore 排除 .*.tmp', async () => {
+    await fs.writeFile(path.join(root, '页.md'), 'x');
+    await fs.writeFile(path.join(root, '.page-write-1-abc.tmp'), '半截');
+    await wikiSnapshotTag(root, 'snap', 'wiki: 回滚点');
+    expect(git('ls-files')).not.toContain('.page-write');
+    expect(await fs.readFile(path.join(root, '.gitignore'), 'utf8')).toContain('.*.tmp');
+  });
+
   it('标签名不合法直接拒绝', async () => {
     await expect(wikiSnapshotTag(root, '../坏名', 'x')).rejects.toThrow();
   });
