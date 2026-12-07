@@ -5,6 +5,7 @@
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import noLayoutTransition from './eslint-rules/no-layout-transition.js';
+import noRawSql from './eslint-rules/no-raw-sql.js';
 
 export default [
   { ignores: ['**/node_modules/**', '**/dist/**', '**/dist-electron/**', '**/.vite-cache/**', '**/.claude/**', '_preview/**', 'perf-lag/**', 'src-tauri/**'] },
@@ -15,9 +16,57 @@ export default [
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
     // react-hooks / @typescript-eslint 只登记不开规则：源码里已有的 eslint-disable 注释点名了它们，不登记会报「找不到规则」
-    plugins: { local: { rules: { 'no-layout-transition': noLayoutTransition } }, 'react-hooks': reactHooks, '@typescript-eslint': tseslint.plugin },
+    plugins: { local: { rules: { 'no-layout-transition': noLayoutTransition, 'no-raw-sql': noRawSql } }, 'react-hooks': reactHooks, '@typescript-eslint': tseslint.plugin },
     linterOptions: { reportUnusedDisableDirectives: 'off' },
     rules: { 'local/no-layout-transition': 'error' },
+  },
+  {
+    // 界面不许新增裸 SQL（架构方案 v2 任务 A4）：数据读写走知识库服务接口。测试文件不管（要 mock getDb）。
+    files: ['src/**/*.{ts,tsx}'],
+    ignores: ['src/**/*.test.{ts,tsx}', 'src/**/__tests__/**', 'src/test-setup.ts'],
+    rules: { 'local/no-raw-sql': 'error' },
+  },
+  {
+    // 裸 SQL 存量白名单（2026-12-07 main 33a16ec 时还直接拿连接的 28 个文件，加上连接本身与平台层）。
+    // 只减不加：文件整份搬进服务后从这里删掉（B2 订阅、B3 后台流水线、B4 书库零散读写），B5 白名单清零、规则改全禁。
+    // 新代码要读写数据，在契约里加操作、服务里实现，不要往这里加文件。
+    files: [
+      // 连接本身与平台层（getDb / executeBatchAtomic 的定义，openDatabase 的分发）
+      'src/services/db.ts',
+      'src/platform/index.ts',
+      // 过渡桥与开发工具
+      'src/services/api/index.ts',
+      'src/services/api/legacySettingsRows.ts',
+      'src/devtools/rechunk.ts',
+      // 订阅（B2）
+      'src/services/feed/feedRepo.ts',
+      // 后台流水线（B3）
+      'src/services/indexingService.ts',
+      'src/services/embeddingService.ts',
+      'src/services/semanticSearchService.ts',
+      'src/services/bookAnalysisService.ts',
+      'src/services/photoService.ts',
+      // 书库与其余零散读写（B4）
+      'src/services/bookService.ts',
+      'src/services/bookLocationService.ts',
+      'src/services/bookTextService.ts',
+      'src/services/contentRawService.ts',
+      'src/services/contextAnnotationService.ts',
+      'src/services/deepParse/chapterExtractor.ts',
+      'src/services/lightweightAiService.ts',
+      'src/services/pdfPagesBackfill.ts',
+      'src/services/readSectionService.ts',
+      'src/services/readingStatsService.ts',
+      'src/services/search/coverageBooks.ts',
+      'src/services/sources/sourceFiles.ts',
+      'src/services/transcriptIndexService.ts',
+      'src/services/transcriptReadService.ts',
+      'src/services/transcriptionService.ts',
+      'src/services/translationService.ts',
+      'src/services/wiki/pageAttribution.ts',
+      'src/services/youtubeArticleRepair.ts',
+    ],
+    rules: { 'local/no-raw-sql': 'off' },
   },
   {
     // React Compiler 的规则（eslint-plugin-react-hooks 7 的 recommended 里编译器那几条）：违反的组件 / hook 编译器会整个跳过，

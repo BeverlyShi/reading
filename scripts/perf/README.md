@@ -1,6 +1,7 @@
 # 性能预算脚本
 
-用**正式构建的真 app**（Electron 主进程 + vite 正式构建的界面）跑 7 个场景，和预算对比。
+用**正式构建的真 app**（Electron 主进程 + vite 正式构建的界面）跑 9 个场景、11 项指标（见下表），和预算对比。
+其中两个服务索引场景不起界面，无头起知识库服务。main 上每晚自动跑一次，见下「每晚报告」。
 每次合入前后各跑一次，把两组数字贴进 PR，防止卡顿一边修一边长回来。
 
 ```bash
@@ -75,6 +76,15 @@ xvfb-run -a pnpm perf          # Linux 无显示器（云端容器）
 依赖：`playwright-core`（只用它驱动 Electron，不下载浏览器）和 `packages/desktop` 里的 `electron`。
 云端容器里 electron 的二进制可能没下载下来，手动把
 `electron-v<版本>-linux-x64.zip` 解压到 `packages/desktop/node_modules/electron/dist/` 并写 `path.txt`（内容 `electron`）即可。
+
+## 每晚报告
+
+`.github/workflows/perf-nightly.yml` 在 main 上每晚（新加坡时间凌晨 3 点）跑一次 `xvfb-run -a pnpm perf`，也可以在 Actions 页面手动触发。
+结果写进运行摘要，并存成产物 `perf-result`（保留 90 天）。每个指标和前 7 次成功运行的中位数比，慢 20% 以上标 🔴、
+在运行页上打一条警告（`.github/scripts/perf-nightly-report.mjs`）。
+历史只取同一分支上的运行：每晚的都在 main 上，手动在别的分支上跑只和那个分支以前的运行比，不混进 main 的历史。只报告、不拦合入，指标变慢不会让运行变红。
+历史不到 3 次只列数字不标红：托管机器噪声很大（同一份代码前后两次，打开 PDF 365→667ms），一两次的中位数不可靠。
+GitHub 托管机器（2 核）比上表的基线机器慢，CPU 型号也不固定：同型号历史够 3 次只和同型号比，绝对值不要和上表比。
 
 ## 和诊断日志的关系
 
