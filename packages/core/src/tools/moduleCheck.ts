@@ -9,7 +9,7 @@
  * 路径与导出靠 sucrase 的词法结果判（getFormattedTokens 是公开 API，表格第一列是每个 token 的行列），
  * 不用正则扫源码：字符串、注释、JSX 文本里的 `import(` 不能误报。
  *
- * sucrase 按需动态加载：app 启动时就会引入工具层（mcpBridgeService），静态引用会把它打进入口包。
+ * sucrase 按需动态加载：工具层会被 app 的入口引入，静态引用会把它打进入口包。
  */
 
 import type { Options } from 'sucrase';

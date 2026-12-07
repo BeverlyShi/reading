@@ -1,5 +1,5 @@
 /**
- * 主题与页面那四件工具在服务里执行（任务 14b，tools.call）：写入走服务的写入命令、按发起方记 AI 改动并发批次；
+ * 工具在服务里执行（任务 14b 起主题四件，架构 v2 任务 B5 起全部，tools.call）：写入走服务的写入命令、按发起方记 AI 改动并发批次；
  * 撞写防护（模型读过之后用户改了，整页重写被拒、定点替换照常）；工具层面的失败还原成 McpToolError；
  * 导入经反向调用交给界面。用真的临时目录（监听关掉：写入命令自己把改动推进索引）。
  */
@@ -92,13 +92,16 @@ const tool = (client: ReturnType<typeof connect>, name: string, args: Record<str
   callServiceTool(client, name, args) as Promise<Record<string, unknown>>;
 
 describe('选路', () => {
-  it('主题与页面四件在服务执行，写速递与别的工具不在', () => {
+  it('对外的工具全部在服务执行，不认识的工具名不在', () => {
     expect(runsInService('browse_topics', { action: 'read' })).toBe(true);
     expect(runsInService('manage_files', { action: 'import' })).toBe(true);
     expect(runsInService('edit_page', { action: 'edit', title: 'x' })).toBe(true);
-    expect(runsInService('edit_page', { action: 'create', kind: '速递' })).toBe(false);
-    expect(runsInService('check_feeds', {})).toBe(false);
-    expect(runsInService('get_app_context', {})).toBe(false);
+    expect(runsInService('edit_page', { action: 'create', kind: '速递' })).toBe(true);
+    expect(runsInService('check_feeds', {})).toBe(true);
+    expect(runsInService('manage_feeds', {})).toBe(true);
+    expect(runsInService('transcribe_media', {})).toBe(true);
+    expect(runsInService('get_app_context', {})).toBe(true);
+    expect(runsInService('no_such_tool', {})).toBe(false);
   });
 });
 
@@ -166,13 +169,13 @@ describe('tools.call', () => {
     expect(await read(rel)).not.toContain('用户补了一句');
   });
 
-  it('工具层面的失败还原成 McpToolError；不在服务执行的工具回 unknown_op', async () => {
+  it('工具层面的失败还原成 McpToolError；不认识的工具回 unknown_op', async () => {
     const s = await prepared();
     const mcp = connect(s, 'mcp');
     await expect(tool(mcp, 'edit_page', { action: 'edit', title: '没有这一页', old_text: 'a', new_text: 'b' }))
       .rejects.toBeInstanceOf(McpToolError);
     await expect(tool(mcp, 'manage_topics', { action: 'create', name: '认知科学' })).rejects.toBeInstanceOf(McpToolError);
-    const err = await mcp.call('tools.call', { name: 'check_feeds', args: {} }).catch(e => e as ApiError);
+    const err = await mcp.call('tools.call', { name: 'no_such_tool', args: {} }).catch(e => e as ApiError);
     expect((err as ApiError).code).toBe('unknown_op');
   });
 
@@ -194,5 +197,55 @@ describe('tools.call', () => {
     const result = await tool(agent, 'manage_files', { action: 'import', items: ['https://example.com/a'], to: '认知科学' });
     expect(asked).toEqual([{ sources: [{ kind: 'url', value: 'https://example.com/a' }], destDir: '认知科学' }]);
     expect(JSON.stringify(result)).toContain('文章 A');
+  });
+
+  it('订阅：manage_feeds / check_feeds 在服务里读库，不再回界面', async () => {
+    const s = await prepared();
+    const mcp = connect(s, 'mcp');
+    await s.repo.db.execute(
+      "INSERT INTO feeds (id, title, url, interval_min, enabled, created_at) VALUES ('f1', '某博客', 'https://example.com/feed', 60, 1, 0)",
+    );
+    expect(JSON.stringify(await tool(mcp, 'manage_feeds', { action: 'list' }))).toContain('某博客');
+    expect(await tool(mcp, 'check_feeds', { action: 'list' })).toBeTruthy();
+  });
+
+  it('现场：界面没开回「app 没开」；界面开着反问界面（带 full）', async () => {
+    const s = await prepared();
+    const mcp = connect(s, 'mcp');
+    expect(await tool(mcp, 'get_app_context', {})).toBeTruthy();
+
+    const ui = connect(s, 'ui');
+    const asked: unknown[] = [];
+    ui.serveUi({
+      'ui.appContext': async args => {
+        asked.push(args);
+        return { page: '认知科学/主题.md' };
+      },
+    });
+    await ui.ready();
+    expect(await tool(mcp, 'get_app_context', { full: true })).toEqual({ page: '认知科学/主题.md' });
+    expect(asked).toEqual([{ full: true }]);
+  });
+
+  it('开转写：界面没开如实报错；开着交给界面', async () => {
+    const s = await prepared();
+    await s.repo.db.execute(
+      "INSERT INTO books (id, file_path, title, created_at, format, rel_path) VALUES ('b2', '/x/播客.m4a', '播客', 0, 'transcript', '认知科学/播客.md')",
+    );
+    const agent = connect(s, 'agent');
+    await expect(tool(agent, 'transcribe_media', { book_id: 'b2' })).rejects.toThrow(/窗口开着/);
+
+    const ui = connect(s, 'ui');
+    const asked: unknown[] = [];
+    ui.serveUi({
+      'ui.startTranscription': async args => {
+        asked.push(args);
+        return { started: true };
+      },
+      'ui.transcribeState': async () => ({ state: 'idle', label: null }),
+    });
+    await ui.ready();
+    await tool(agent, 'transcribe_media', { book_id: 'b2' });
+    expect(asked).toEqual([{ bookId: 'b2', force: false }]);
   });
 });

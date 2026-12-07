@@ -88,7 +88,6 @@ vi.mock('@/stores/inboxStore', () => {
 });
 vi.mock('@/lib/nativeDialog', () => ({ confirmDialog: state.confirm }));
 vi.mock('@/services/extensionImportService', () => ({ initExtensionImportListener: vi.fn() }));
-vi.mock('@/services/mcpBridgeService', () => ({ initMcpBridgeListener: vi.fn() }));
 // 内容总结迁移有自己的测试（migrateSourcePages），导航测试里的假 wikiStore 没有文件树
 vi.mock('@/hooks/useTopicIntroUpgrade', () => ({ useTopicIntroUpgrade: vi.fn() }));
 vi.mock('@/services/output/outputService', () => ({

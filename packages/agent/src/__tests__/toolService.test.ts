@@ -1,4 +1,4 @@
-/** 助手的主题工具交给知识库服务执行（任务 14b）：接上服务端口就走 tools.call，其余照旧交给 app */
+/** 助手的工具交给知识库服务执行（任务 14b 起主题四件，架构 v2 任务 B5 起全部）：接上服务端口就走 tools.call */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@reading/core/api';
 import { McpToolError } from '@reading/core/tools';
@@ -14,7 +14,7 @@ describe('routeToolCalls', () => {
     expect(callApp).toHaveBeenCalledWith('edit_page', { action: 'edit' });
   });
 
-  it('接上服务：主题四件走 tools.call，速递与别的工具照旧交给 app', async () => {
+  it('接上服务：对外的工具全部走 tools.call，不认识的工具名交给 app 报错', async () => {
     const call = vi.fn().mockResolvedValue({ ok: 1 });
     setToolServiceClient({ call } as never);
     const callApp = vi.fn().mockResolvedValue('app');
@@ -22,9 +22,11 @@ describe('routeToolCalls', () => {
 
     await expect(route('browse_topics', { action: 'read', title: 'x' })).resolves.toEqual({ ok: 1 });
     expect(call).toHaveBeenCalledWith('tools.call', { name: 'browse_topics', args: { action: 'read', title: 'x' } }, undefined);
-    await expect(route('edit_page', { action: 'create', kind: '速递' })).resolves.toBe('app');
-    await expect(route('check_feeds', {})).resolves.toBe('app');
-    expect(call).toHaveBeenCalledTimes(1);
+    await expect(route('edit_page', { action: 'create', kind: '速递' })).resolves.toEqual({ ok: 1 });
+    await expect(route('check_feeds', {})).resolves.toEqual({ ok: 1 });
+    await expect(route('get_app_context', {})).resolves.toEqual({ ok: 1 });
+    await expect(route('no_such_tool', {})).resolves.toBe('app');
+    expect(call).toHaveBeenCalledTimes(4);
   });
 
   it('服务回的工具层面失败还原成 McpToolError（文字原样给模型）', async () => {

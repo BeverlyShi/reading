@@ -1,5 +1,6 @@
 /**
- * tools.call（任务 14b）：主题与页面那四件工具（browse_topics / manage_topics / manage_files / edit_page）在服务里执行。
+ * tools.call：对外的全部工具在服务里执行（任务 14b 起主题与页面四件，架构 v2 任务 B5 起订阅、速递、转写、现场也进来，
+ * 工具不再回界面执行）。
  *
  * 工具语义仍是 core/tools 那一份，这里只给它们接服务里的依赖：
  * - 读：书库、订阅、原文从库里取（无头侧那套 createNodeToolDeps）；页面索引、关系地图取服务里的索引。
@@ -10,8 +11,10 @@
  *     browse_topics 读到（或上次自己写成）的指纹——用户在那之后改过就拒绝，免得拿旧稿盖掉用户刚写的。
  *   · 定点替换、追加：改动落在当前内容上，base = 这次调用里工具自己刚读的那一版（防的是读写之间被人插了一笔）。
  *   都没读过（建页之后接着写）不拦。模型看过的指纹按发起方分开记。
- * - 看图、画 PDF 无字页、导入（importInto）服务做不了（没有 canvas、导入管线在界面），反向调用界面（ui.*）；界面没开时
- *   看图 / 画页按「app 没开」降级，导入如实报错。
+ * - 订阅与速递：调服务自己的 feeds.* / digests.* 命令（变更批次照常发，订阅页跟着刷新）。
+ * - 看图、画 PDF 无字页、导入（importInto）、转写的准备步骤、现场（get_app_context）、订阅内置目录与现抓全文服务做不了
+ *   （没有 canvas / DOM、导入管线与播放器在界面），反向调用界面（ui.*）；界面没开时看图 / 画页 / 目录 / 现抓全文降级，
+ *   现场回「app 没开」，导入与开转写如实报错。
  *
  * 工具层面的失败（McpToolError）回 precondition_failed + details.reason='tool'，调用方经 callServiceTool 还原。
  */
@@ -19,16 +22,18 @@ import type { HandlerContext, PartialHandlers } from '../../api/client.js';
 import { ApiError } from '../../api/protocol.js';
 import type { SqlExecutor } from '../../db/types.js';
 import { createNodeToolDeps } from '../../node/deps.js';
-import { browseTopics } from '../../tools/browseTopics.js';
-import { editPage } from '../../tools/editPage.js';
-import { manageFiles } from '../../tools/manageFiles.js';
-import { manageTopics } from '../../tools/manageTopics.js';
+import { headlessAppContext } from '../../tools/appContext.js';
+import { isDigestDate } from '../../tools/digest.js';
+import { runMcpTool } from '../../tools/run.js';
 import { runsInService, TOOL_ERROR_REASON } from '../../tools/serviceRoute.js';
 import {
   McpToolError,
+  type McpDirectoryFeed,
   type McpImagePreview,
   type McpPlacedImport,
+  type McpStartTranscriptionResult,
   type McpToolDeps,
+  type McpTranscribeState,
   type McpWikiPage,
 } from '../../tools/types.js';
 import { wikiReadFile } from '../../wiki/index.js';
@@ -40,6 +45,8 @@ import type { WikiIndexService } from './wikiIndex.js';
 const IMPORT_TIMEOUT_MS = 220_000;
 /** 看图、画一页 PDF */
 const RENDER_TIMEOUT_MS = 30_000;
+/** 现抓一篇全文 */
+const FETCH_TIMEOUT_MS = 30_000;
 
 export interface ToolHandlerDeps {
   db: SqlExecutor;
@@ -89,6 +96,16 @@ export function createToolHandlers(deps: ToolHandlerDeps): PartialHandlers {
     const render = async (op: 'ui.imagePreview' | 'ui.renderPdfPage', args: Record<string, unknown>): Promise<McpImagePreview | null> => {
       try {
         return (await callUi(op, args, RENDER_TIMEOUT_MS)) as McpImagePreview | null;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === 'unavailable') return null;
+        throw e;
+      }
+    };
+
+    /** 问界面；界面没开（unavailable）回 null，由各依赖自己降级 */
+    const askUi = async <T>(op: string, args: Record<string, unknown>, timeoutMs: number): Promise<T | null> => {
+      try {
+        return (await callUi(op, args, timeoutMs)) as T;
       } catch (e) {
         if (e instanceof ApiError && e.code === 'unavailable') return null;
         throw e;
@@ -167,6 +184,83 @@ export function createToolHandlers(deps: ToolHandlerDeps): PartialHandlers {
         }
       },
 
+      // ── 订阅与速递：服务自己的命令（同界面 feedDeps 那一份口径，变更批次照常发） ──
+      listFeeds: () => call('feeds.list', {}),
+      listFeedItems: query => call('feeds.items', query),
+      countFeedUpdates: (todayStart, todayEnd) => call('feeds.counts', { todayStart, todayEnd }),
+      findFeedItemsByIdPrefix: prefix => call('feeds.itemsByIdPrefix', { prefix }),
+      countFeedItems: feedId => call('feeds.countItems', { feedId }),
+      setFeedItemStatus: async (itemId, status) => {
+        await call('feeds.setItemsStatus', { itemIds: [itemId], status });
+      },
+      updateFeedItemContent: async (itemId, contentHtml) => {
+        await call('feeds.setItemContent', { itemId, contentHtml });
+      },
+      listFeedFolders: () => call('feeds.folders', {}),
+      listFeedItemsFetchedBetween: (start, end) => call('feeds.items', { since: start, until: end, byFetchedAt: true }),
+      latestFeedItemFetchedAt: () => call('feeds.latestFetchedAt', {}),
+      listDigests: () => call('digests.list', {}),
+      readDigest: date => call('digests.read', { date }),
+      writeDigest: async (date, text) => {
+        if (!isDigestDate(date)) throw new McpToolError(`速递日期「${date}」不是 YYYY-MM-DD。`);
+        await call('digests.write', { date, text });
+      },
+      readTopicIntro: () => call('topics.intro', {}),
+      listResearchTopics: async () => (await call<Array<{ name: string }>>('topics.list', {})).map(topic => topic.name),
+      listTopicSummaries: () => call('topics.summaries', {}),
+      // 限时拉新：拉不完就按库里现有的答
+      refreshDueFeeds: async timeoutMs => {
+        await call('feeds.refreshDue', { timeoutMs });
+      },
+      discoverFeed: target => call('feeds.discover', { target }),
+      followFeed: (url, folderId) => call('feeds.follow', { url, ...(folderId !== undefined ? { folderId } : {}) }),
+      unfollowFeed: async feedId => {
+        await call('feeds.unfollow', { feedId });
+      },
+      updateFeeds: async (feedIds, patch) => {
+        await call('feeds.update', { feedIds, patch });
+      },
+      createFeedFolder: name => call('feeds.createFolder', { name }),
+      renameFeedFolder: async (folderId, name) => {
+        await call('feeds.renameFolder', { folderId, name });
+      },
+      deleteFeedFolder: async folderId => {
+        await call('feeds.deleteFolder', { folderId });
+      },
+      setFeedItemsStatus: async (itemIds, status) => {
+        if (!itemIds.length) return;
+        await call('feeds.setItemsStatus', { itemIds, status });
+      },
+      // 内置目录与现抓全文在界面（目录跟界面语言、正文解析要 DOM）；界面没开时目录为空、全文抓不动
+      listFeedDirectory: async () => (await askUi<McpDirectoryFeed[]>('ui.feedDirectory', {}, RENDER_TIMEOUT_MS)) ?? [],
+      fetchFullContent: async url => (await askUi<string | null>('ui.fetchFullContent', { url }, FETCH_TIMEOUT_MS)) ?? null,
+
+      // ── 转写：状态以服务在跑的任务为准；取字幕、解析直链这些准备步骤还在界面，界面的状态也算 ──
+      getTranscribeState: async bookId => {
+        const ui = await askUi<{ state: McpTranscribeState; label: string | null }>('ui.transcribeState', { bookId }, RENDER_TIMEOUT_MS);
+        if (ui?.state === 'transcribing') return 'transcribing';
+        const { state } = await call<{ state: McpTranscribeState }>('transcribe.state', { bookId });
+        if (state !== 'idle') return state;
+        return ui?.state ?? 'idle';
+      },
+      getTranscribeProgress: async bookId => {
+        const { label } = await call<{ label: string | null }>('transcribe.state', { bookId });
+        if (label) return label;
+        return (await askUi<{ label: string | null }>('ui.transcribeState', { bookId }, RENDER_TIMEOUT_MS))?.label ?? null;
+      },
+      startTranscription: async (bookId, opts) => {
+        try {
+          return (await callUi('ui.startTranscription', { bookId, ...opts }, RENDER_TIMEOUT_MS)) as McpStartTranscriptionResult;
+        } catch (e) {
+          if (e instanceof ApiError && e.code === 'unavailable') {
+            throw new McpToolError((await base.uiLanguage()) === 'en'
+              ? 'Transcribing needs the Reading window open. Ask the user to open the app and try again.'
+              : '开转写要 Reading 的窗口开着。请用户打开 app 后再试。');
+          }
+          throw e;
+        }
+      },
+
       // ── 界面才做得了的 ──
       readImagePreview: (bookId, maxEdge) => render('ui.imagePreview', { bookId, maxEdge }),
       renderPdfPage: (bookId, page, maxEdge) => render('ui.renderPdfPage', { bookId, page, maxEdge }),
@@ -190,12 +284,13 @@ export function createToolHandlers(deps: ToolHandlerDeps): PartialHandlers {
     };
   }
 
-  const run = (name: string, args: Record<string, unknown>, deps: McpToolDeps): Promise<unknown> => {
-    switch (name) {
-      case 'browse_topics': return browseTopics(args, deps);
-      case 'manage_topics': return manageTopics(args, deps);
-      case 'manage_files': return manageFiles(args, deps);
-      default: return editPage(args, deps);
+  /** 现场：界面状态，问界面；界面没开回「app 没开、没有现场」（同无头侧） */
+  const appContext = async (args: Record<string, unknown>): Promise<unknown> => {
+    try {
+      return await callUi('ui.appContext', args.full === true ? { full: true } : {}, RENDER_TIMEOUT_MS);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'unavailable') return headlessAppContext(await base.uiLanguage());
+      throw e;
     }
   };
 
@@ -203,7 +298,7 @@ export function createToolHandlers(deps: ToolHandlerDeps): PartialHandlers {
     'tools.call': async ({ name, args }, ctx) => {
       if (!runsInService(name, args)) throw new ApiError('unknown_op', `工具「${name}」不在服务里执行`);
       try {
-        return await run(name, args, toolDeps(ctx, name, args));
+        return await runMcpTool(name, args, toolDeps(ctx, name, args), appContext);
       } catch (e) {
         if (e instanceof McpToolError) throw new ApiError('precondition_failed', e.message, { reason: TOOL_ERROR_REASON });
         throw e;

@@ -147,9 +147,6 @@ function App() {
   // 收到正文即走既有文章导入链路入库，与当前在哪一屏无关。
   useEffect(() => { void import('@/services/extensionImportService').then(m => m.initExtensionImportListener()); }, []);
 
-  // MCP 工具调用：同上，全局只挂一次监听（模块级防重，见 mcpBridgeService），
-  // 收到调用即执行对应工具并把结果回传 Rust，由它写回薄桥的 HTTP 应答。
-  useEffect(() => { void import('@/services/mcpBridgeService').then(m => m.initMcpBridgeListener()); }, []);
   // MCP 的 get_app_context 要知道用户停在哪一屏：栈顶一变就发布出去（见 appContextService）
   // 诊断日志与长任务探针也要知道当前在哪类页面（只记页面类型，不记文件名）
   useEffect(() => { publishAppView(view); setDiagView(view); }, [view]);

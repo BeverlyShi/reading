@@ -98,7 +98,7 @@ export function buildRelationMap<F extends string = string>(
       const bookId = `book:${rawBookId}`;
       nodes.set(bookId, {
         id: bookId, type: 'book',
-        // i18n-exception: 节点标题与说明同时经 mcpBridgeService 返回给 Claude，保持与 packages/core 同一中文口径
+        // i18n-exception: 节点标题与说明同时经工具返回给 Claude，保持与 packages/core 同一中文口径
         title: book?.title || `原书已不可用（${rawBookId}）`,
         summary: book ? '' : '这本书已不在书库中，仍保留来源关系。', // i18n-exception: 同上，MCP 共用
         bookId: rawBookId, bookFormat: book?.format, available: !!book, outputCitations: 0,

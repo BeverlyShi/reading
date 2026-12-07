@@ -20,8 +20,8 @@ Worker（relay/src/index.ts，mcp.readingwiki.com）
                                   DeviceRelay DO（一台 app 一个，deviceRelay.ts + mcp.ts）
                                       │  Hibernation WebSocket
                                       ▼
-深读 app：packages/desktop/src/relay.ts ─→ toolBridge.ts（主题与页面四件交给知识库服务执行，见 knowledge-service.md 第 12 节；其余交给界面）
-          ─→ emit `mcp-tool-call` ─→ mcpBridgeService.handleMcpToolCall（执行）─→ mcp_tool_result 回执
+深读 app：packages/desktop/src/relay.ts ─→ toolDispatch.ts ─→ 知识库服务 tools.call（全部工具在服务里执行，见 knowledge-service.md 第 12 节；
+          tools/list 由主进程按界面语言直接给）
 ```
 
 app 侧与本地端口（.mcpb 薄桥走的 `127.0.0.1:17872–17876/mcp/call`）共用同一套「登记 → emit → 等回执」，
@@ -52,7 +52,7 @@ app 侧与本地端口（.mcpb 薄桥走的 `127.0.0.1:17872–17876/mcp/call`�
 
 | 层 | 短档 | 长档（manage_topics） | 位置 |
 | --- | --- | --- | --- |
-| app 执行方（本地端口与中转共用） | 120s | 225s | `packages/desktop/src/toolBridge.ts` `CALL_TIMEOUT_MS` / `IMPORT_TIMEOUT_MS` |
+| app 执行方（本地端口与中转共用） | 120s | 225s | `packages/desktop/src/toolDispatch.ts` `CALL_TIMEOUT_MS` / `IMPORT_TIMEOUT_MS` |
 | 中转 | 230s（不分档） | 230s | `relay/src/mcp.ts` `TOOLS_CALL_TIMEOUT_MS` |
 | .mcpb 薄桥 | 125s | 230s | `mcpb-bridge/bridge.js` |
 | reading-mcp（stdio） | 125s | 230s | `packages/mcp/src/appBridge.ts` |

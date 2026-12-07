@@ -676,7 +676,7 @@ export async function planDeleteTopic(
 
 // ── 建页面 ───────────────────────────────────────────────────────────────────
 
-/** 建页之后把正文接在页头后面（同界面 mcpBridge fillNewPage） */
+/** 建页之后把正文接在页头后面 */
 function withBody(head: string, body: string): string {
   if (!body.trim()) return head;
   return `${head.replace(/\s*$/, '\n')}\n${body.trim()}\n`;

@@ -19,7 +19,7 @@ import { extensionTokenPath } from '@reading/core/paths';
 import { isUiEn, tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { emit } from './ipc';
-import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage } from './toolBridge';
+import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage } from './toolDispatch';
 
 export const PORT_CANDIDATES = [17872, 17873, 17874, 17875, 17876];
 const MAX_BODY_BYTES = 10 * 1024 * 1024;
@@ -156,7 +156,7 @@ async function handleCall(req: http.IncomingMessage, res: http.ServerResponse): 
     if (e instanceof DispatchError && e.kind === 'timeout') {
       respond(res, 200, { ok: false, error: timeoutMessage(tool, timeout) });
     } else {
-      respond(res, 500, { ok: false, error: 'EMIT_FAILED' });
+      respond(res, 500, { ok: false, error: 'SERVICE_UNAVAILABLE' });
     }
   }
 }

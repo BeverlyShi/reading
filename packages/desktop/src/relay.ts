@@ -1,7 +1,7 @@
 /**
  * relay.ts — 连 MCP 云端中转（原 src-tauri/src/relay_client.rs）。
  *
- * Claude 云端 → 中转（mcp.readingwiki.com）→ 这里的 WebSocket → 交给界面执行（toolBridge）→ 结果回中转。
+ * Claude 云端 → 中转（mcp.readingwiki.com）→ 这里的 WebSocket → 交给知识库服务执行（toolDispatch）→ 结果回中转。
  * 设备协议见 relay/README.md。
  *
  * - 设备身份：数据目录下 relay_device.json（和 Tauri 版同一个文件，换壳不用重新配对）；读坏了重生成。
@@ -22,7 +22,7 @@ import { tr } from '@reading/core/uiLang';
 import { registerCommand } from './commands';
 import { dbSelect } from './db';
 import { emit } from './ipc';
-import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage, type ToolReply } from './toolBridge';
+import { callTimeoutMs, DispatchError, dispatchTool, timeoutMessage, type ToolReply } from './toolDispatch';
 
 const DEFAULT_RELAY_URL = 'https://mcp.readingwiki.com';
 const IDENTITY_FILE = 'relay_device.json';
@@ -125,7 +125,7 @@ export function planCall(id: unknown, method: string, params: Record<string, unk
 }
 
 /**
- * 界面回执 → 回中转的帧。tools/list 成功原样回、失败是 JSON-RPC 错误；tools/call 成功把结果（拆掉 images 后）JSON 串成
+ * 执行结局 → 回中转的帧。tools/list 成功原样回、失败是 JSON-RPC 错误；tools/call 成功把结果（拆掉 images 后）JSON 串成
  * 一段文字，工具报错与超时回 isError 文字，只有事件发不出去才回 JSON-RPC 错误。
  */
 export function outcomeFrame(
@@ -136,7 +136,7 @@ export function outcomeFrame(
   en: boolean,
 ): OutFrame {
   if (!outcome.ok) {
-    if (outcome.error.kind === 'emit') return rpcError(id, -32603, `Failed to reach the app window: ${outcome.error.message}`);
+    if (outcome.error.kind === 'unavailable') return rpcError(id, -32603, `Failed to reach the knowledge service: ${outcome.error.message}`);
     if (method === 'tools/list') return rpcError(id, -32603, `tools/list timed out after ${LIST_TIMEOUT_MS / 1000}s`);
     return { type: 'result', id, result: textResult(timeoutMessage(tool, callTimeoutMs(tool), en), true) };
   }
@@ -245,7 +245,7 @@ async function handleCall(ws: WebSocket, id: unknown, method: string, params?: R
       const reply = await dispatchTool('relay', plan.method, plan.tool, plan.args as Record<string, unknown>, plan.timeoutMs);
       frame = outcomeFrame(id, plan.method, plan.tool, { ok: true, reply }, langEn);
     } catch (e) {
-      const error = e instanceof DispatchError ? e : new DispatchError('emit', String(e));
+      const error = e instanceof DispatchError ? e : new DispatchError('unavailable', String(e));
       frame = outcomeFrame(id, plan.method, plan.tool, { ok: false, error }, langEn);
     }
   }
