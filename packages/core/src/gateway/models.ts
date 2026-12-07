@@ -1,7 +1,8 @@
 /**
- * llm/models.ts — 「任务 → 服务商 + 模型」单一来源（吸收并取代原 deepseekModels.ts）
+ * gateway/models.ts — 「任务 → 服务商 + 模型」与「助手可选模型 → 服务商 + 模型」的单一来源
  *
- * 换模型 / 换服务商只改这张表；业务服务只声明任务名。
+ * 换模型 / 换服务商只改这里（加服务商再在 providers/ 登记一行）；业务只声明任务名，
+ * 助手只认 AgentModelId。
  * 历史沿革（原 deepseekModels.ts，BEV-129/S2）：
  * - 抽取类任务曾用 pro 底座但关思考——把 token 预算全留给 JSON 正文，
  *   规避「隐藏推理 token 吃额度 → 截断」的头号风险（关思考由各调用点传 thinking:false）。
@@ -26,6 +27,9 @@
  * 效果验证看评测平台「哨兵」页：系统代提交率、review 输出 token 是否回落到 pro 段水平。
  */
 
+import { AGENT_MODEL_IDS, type AgentModelId } from '../agent.js';
+import type { ProviderId } from './providers/index.js';
+
 export type LlmTaskName =
   | 'chat'            // 已退役：内置书籍问答 Agent 的探测轮
   | 'research'        // 已退役：内置书籍问答 Agent 的研究环
@@ -43,7 +47,7 @@ export type LlmTaskName =
   | 'agentResearch';  // 已退役：内置 Agent 的生产循环
 
 export interface TaskModel {
-  provider: 'deepseek';
+  provider: ProviderId;
   model: string;
 }
 
@@ -67,3 +71,33 @@ export const TASK_MODELS: Record<LlmTaskName, TaskModel> = {
   agentResearch:   { provider: 'deepseek', model: FLASH },
 };
 
+
+// ── 助手（packages/agent，经 Pi 的模型目录发请求）──────────────────────────────
+
+export interface AgentModel {
+  provider: ProviderId;
+  /** Pi 模型目录里的模型 id（runtime.getModel(provider, model)） */
+  model: string;
+  /** 助手下拉里的名字 */
+  label: string;
+}
+
+/**
+ * 助手下拉里的模型。界面与会话里存的是 AgentModelId（core/agent.ts），这里把它落到服务商和 Pi 模型 id；
+ * 换服务商只改这张表，助手代码不动。
+ */
+export const AGENT_MODELS: Record<AgentModelId, AgentModel> = {
+  'deepseek-flash': { provider: 'deepseek', model: 'deepseek-flash', label: 'V4.1 Flash' },
+  'deepseek-v4-pro': { provider: 'deepseek', model: 'deepseek-v4-pro', label: 'V4 Pro' },
+};
+
+export const DEFAULT_AGENT_MODEL: AgentModelId = 'deepseek-flash';
+
+export function isAgentModelId(id: string): id is AgentModelId {
+  return (AGENT_MODEL_IDS as readonly string[]).includes(id);
+}
+
+/** 助手用到的服务商（去重），助手启动时逐个把 Key 交给 Pi */
+export function agentProviders(): ProviderId[] {
+  return [...new Set(AGENT_MODEL_IDS.map(id => AGENT_MODELS[id].provider))];
+}

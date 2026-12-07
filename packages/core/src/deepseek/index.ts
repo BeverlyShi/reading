@@ -1,17 +1,20 @@
 /**
  * deepseek — DeepSeek 的三个独立接口（2026-11-13 开放）：联网搜索、读网页、识字（OCR）。
  *
- * 只管发请求、解析、把失败翻成人话（中英两版），Key 由调用方传：这里不读钥匙串。
+ * 只管发请求、解析、把失败翻成人话（中英两版），Key 由调用方传：这里不读钥匙串
+ * （Node 侧取 Key 用 @reading/core/gateway/node 的 readProviderKey）。
  * 鉴权与对话模型同一把 Key（Bearer）。各接口的超时：搜索 20 秒、读网页 30 秒、识字 180 秒
  * （识字的上传要在 120 秒内传完、整次在 180 秒内结束，见官方文档）。
  *
  * 计费口径（官方，2026-11）：搜索、读网页各 $0.75 / 千次成功请求；识字 $0.225 / 千页（按成功识别的页数）。
  */
 
+import { DEEPSEEK_TOOLS_BASE_URL } from '../gateway/providers/deepseek.js';
 import { pick } from '../tools/lang.js';
 import type { McpUiLanguage } from '../tools/types.js';
 
-export const DEEPSEEK_TOOLS_BASE_URL = 'https://api.deepseek.com/v1/tools';
+/** 地址登记在模型网关（gateway/providers/deepseek.ts），与对话接口同一处 */
+export { DEEPSEEK_TOOLS_BASE_URL };
 
 export const DEEPSEEK_SEARCH_TIMEOUT_MS = 20_000;
 export const DEEPSEEK_FETCH_TIMEOUT_MS = 30_000;

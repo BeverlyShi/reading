@@ -4,7 +4,7 @@
  * 模型把 4 个 search_books 调用写成走样 DSML 标记，服务端未解析、当正文流出。
  */
 import { describe, it, expect } from 'vitest';
-import { containsDsml, stripDsml, salvageDsmlToolCalls, DsmlStreamFilter } from '../dsmlGuard';
+import { containsDsml, stripDsml, salvageDsmlToolCalls, DsmlStreamFilter } from '../dsmlGuard.js';
 
 // 线上截图同款（全角双竖线、parameter 带走样的 string="true" 属性）
 const LEAKED = '<｜｜DSML｜｜tool_calls> <｜｜DSML｜｜invoke name="search_books"> '

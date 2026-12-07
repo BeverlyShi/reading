@@ -9,7 +9,7 @@
 import type { DispatchPorts } from '@reading/mcp/dispatch';
 
 import { createWenjiAgent, type ThinkingLevel } from './agent.js';
-import { isModelId, PROVIDER } from './models.js';
+import { isModelId, modelRef } from './models.js';
 import type { ToolOverride } from './tools/tools.js';
 
 interface TraceLike {
@@ -58,7 +58,7 @@ export async function createEvalKernel(args: EvalKernelArgs) {
     }
   });
   return {
-    model: { provider: PROVIDER, id, reasoning: thinkingLevel },
+    model: { provider: modelRef(id).provider, id, reasoning: thinkingLevel },
     tools: agent.tools.map(name => {
       const tool = session.agent.state.tools.find(t => t.name === name);
       return { name, descriptionChars: tool?.description.length ?? 0, rulesChars: 0 };
