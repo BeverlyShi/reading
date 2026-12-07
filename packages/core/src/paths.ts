@@ -50,6 +50,11 @@ export function preMigrationBackupsDir(dataDir?: string): string {
   return join(backupsDir(dataDir), 'pre-migration');
 }
 
+/** 从备份恢复之前，把当时的库备份到这里（「反悔」用，保留最近 5 份，见 service/node/restore.ts）。 */
+export function preRestoreBackupsDir(dataDir?: string): string {
+  return join(backupsDir(dataDir), 'pre-restore');
+}
+
 /** 浏览器插件导入通道的 token 文件。 */
 export function extensionTokenPath(dataDir?: string): string {
   return join(dataDir ?? getAppDataDir(), 'extension_token.txt');

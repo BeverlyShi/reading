@@ -7,10 +7,11 @@
  *
  * 契约合入 main 后冻结：任何改动单独开 PR，只改 packages/core/src/api/ 与对应文档，并按上面的规则升版本。
  */
-export const API_VERSION = '1.3.0';
+export const API_VERSION = '1.3.1';
 
 /*
  * 版本记录
+ * - 1.3.1：只改说明——models.usage 的总计改为全部历史（任务 B6 按天落库）。
  * - 1.3.0：wiki 索引给界面（任务 9b）：pages.refresh；pages.snapshot 结果加 root / sources；变更实体加 source、wikiFs。
  * - 1.2.0：transcribe.start 加可选参数 audioUrl、durationMs（任务 15，转写搬进服务）。
  * - 1.1.0：加流式操作（OpSpec.chunk、协议 chunk 消息、CallOptions.onChunk / HandlerContext.emit）与 models 领域

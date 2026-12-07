@@ -27,6 +27,8 @@ let restartTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** 与 service/entry.ts 的 EXIT_DATA_LOCKED 一致（不从那边 import：那是服务进程的入口，一 import 就会跑起来） */
 const EXIT_DATA_LOCKED = 3;
+/** 与 service/entry.ts 的 EXIT_RESTART 一致：服务要求重启（从备份恢复），马上拉起、不算崩溃 */
+const EXIT_RESTART = 4;
 
 /** 服务因数据目录被别的进程锁着起不来时的回调（main.ts 弹窗）；holder 为 null 是锁文件读不出来 */
 export type DataLockedHandler = (info: { dataDir: string | null; holder: LockHolder | null }) => void;
@@ -117,6 +119,11 @@ function spawn(): void {
       const info = lockedInfo ?? { dataDir: null, holder: null };
       console.error('[service] 数据目录被另一个进程占着，知识库服务不启动');
       onDataLocked?.(info);
+      return;
+    }
+    if (code === EXIT_RESTART) {
+      console.log('[service] 知识库服务要求重启（从备份恢复）');
+      start();
       return;
     }
     console.error(`[service] 知识库服务退出（${code}），准备重启`);
