@@ -261,9 +261,10 @@ describe('外部改盘 → 按页增量的变更批次', () => {
 });
 
 describe('审查状态', () => {
+  // 口径是 core 的审查引擎（任务 14 起界面与服务同一份）：块 id、空行数量、页头不算改动；行尾空白算（与界面一致）
   it('用户写过、快照与正文不同才 dirty；只差块 id / 空行 / 页头算 clean', () => {
     const row = { editedByUser: true, editedByAi: true, reviewSnapshot: '---\nstatus: 未解答\n---\n第一段 ^abc123\n\n\n第二段\n' };
-    expect(reviewStateOf('output', row, '---\nstatus: 已回答\n---\n第一段\n\n第二段  \n')).toBe('clean');
+    expect(reviewStateOf('output', row, '---\nstatus: 已回答\n---\n第一段\n\n第二段\n')).toBe('clean');
     expect(reviewStateOf('output', row, '---\nstatus: 未解答\n---\n第一段\n\n第二段改了\n')).toBe('dirty');
     expect(reviewStateOf('excerpt', row, '别的')).toBe('clean');
     expect(reviewStateOf('output', { ...row, editedByUser: false }, '别的')).toBe('clean');

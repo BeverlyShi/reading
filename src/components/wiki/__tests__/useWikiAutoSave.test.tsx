@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { discardWikiWrites, resumeWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
+import { discardWikiWrites, forceNextWikiWrite, resumeWikiWrites, useWikiAutoSave } from '../useWikiAutoSave';
+import { useWikiStore } from '@/stores/wikiStore';
 
 const { writeFile, commitWiki, markUserEdit } = vi.hoisted(() => ({
   writeFile: vi.fn(), commitWiki: vi.fn(), markUserEdit: vi.fn(),
@@ -47,7 +48,7 @@ describe('地图打开前保存输出草稿', () => {
     expect(result.current.state).toBe('error');
     await act(async () => { saved = await result.current.flush(); });
     expect(saved).toBe(true);
-    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '新的正文', { commit: false });
+    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '新的正文', expect.objectContaining({ commit: false }));
   });
 
   it('旧版本写入失败不会覆盖等待保存的新输入', async () => {
@@ -58,7 +59,7 @@ describe('地图打开前保存输出草稿', () => {
     rerender({ text: '继续编辑后的正文' });
     await act(async () => { fail(new Error('write failed')); });
     await act(async () => { expect(await result.current.flush()).toBe(true); });
-    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '继续编辑后的正文', { commit: false });
+    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '继续编辑后的正文', expect.objectContaining({ commit: false }));
   });
 });
 
@@ -120,7 +121,7 @@ describe('删文件前作废欠着的保存', () => {
 
     other.rerender({ text: '另一篇照常保存' });
     await act(async () => { vi.advanceTimersByTime(800); });
-    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/另一篇.md', '另一篇照常保存', { commit: false });
+    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/另一篇.md', '另一篇照常保存', expect.objectContaining({ commit: false }));
   });
 });
 
@@ -142,7 +143,7 @@ describe('换页时撤掉对新页的作废', () => {
     await act(async () => { await discardWikiWrites('/wiki', '输出/B.md'); });
     rerender({ rel: '输出/B.md', text: '重建后的 B' });
     await act(async () => { vi.advanceTimersByTime(800); });
-    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/B.md', '重建后的 B', { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/B.md', '重建后的 B', expect.objectContaining({ commit: false }));
   });
 
   it('停在 X 时作废 X：rel 没变，之后在 X 上的改动照旧不写', async () => {
@@ -162,7 +163,7 @@ describe('换页时撤掉对新页的作废', () => {
     rerender({ rel: '输出/Y.md', text: 'Y 的正文' });
     await act(async () => { vi.advanceTimersByTime(800); });
     expect(writeFile).toHaveBeenCalledTimes(1);
-    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/Y.md', 'Y 的正文', { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/Y.md', 'Y 的正文', expect.objectContaining({ commit: false }));
   });
 
   it('作废 X 后换到 Y 再换回 X（同名页重建后跳回来）：X 正常落盘', async () => {
@@ -171,7 +172,7 @@ describe('换页时撤掉对新页的作废', () => {
     rerender({ rel: '输出/Y.md', text: '' });
     rerender({ rel: '输出/X.md', text: '新 X 的正文' });
     await act(async () => { vi.advanceTimersByTime(800); });
-    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/X.md', '新 X 的正文', { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/X.md', '新 X 的正文', expect.objectContaining({ commit: false }));
   });
 });
 
@@ -210,6 +211,41 @@ describe('写盘前的关卡与恢复保存', () => {
     resumeWikiWrites('/wiki', REL);
     rerender({ text: '恢复之后' });
     await act(async () => { vi.advanceTimersByTime(800); });
-    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, '恢复之后', { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, '恢复之后', expect.objectContaining({ commit: false }));
+  });
+});
+
+describe('撞写防护（经服务的 pages.write）', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    writeFile.mockReset().mockResolvedValue('service');
+    commitWiki.mockReset().mockResolvedValue(undefined);
+    markUserEdit.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => { vi.useRealTimers(); });
+
+  const conflict = () => Object.assign(new Error('changed'), { name: 'WikiWriteConflictError' });
+
+  it('带着基线写；服务写的不再记归属、不再自己提交 git', async () => {
+    renderHook(() => useWikiAutoSave({ root: '/wiki', rel: '输出/甲.md', text: '新', baseline: '旧', enabled: true, onSaved: vi.fn() }));
+    await act(async () => { vi.advanceTimersByTime(800); });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', '输出/甲.md', '新', { commit: false, base: '旧' });
+    await act(async () => { vi.advanceTimersByTime(7000); });
+    expect(markUserEdit).not.toHaveBeenCalled();
+    expect(commitWiki).not.toHaveBeenCalled();
+  });
+
+  it('撞写：这一笔留着、通知编辑器挂提示条；选「保留我的」后明知覆盖', async () => {
+    writeFile.mockRejectedValueOnce(conflict());
+    const { result } = renderHook(() => useWikiAutoSave({ root: '/wiki', rel: '输出/乙.md', text: '我的', baseline: '旧', enabled: true, onSaved: vi.fn() }));
+    let saved = true;
+    await act(async () => { saved = await result.current.flush(); });
+    expect(saved).toBe(false);
+    expect(result.current.state).toBe('pending');
+    expect(useWikiStore.getState().lastExternalWrite?.rel).toBe('输出/乙.md');
+    forceNextWikiWrite('/wiki', '输出/乙.md');
+    await act(async () => { saved = await result.current.flush(); });
+    expect(saved).toBe(true);
+    expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/乙.md', '我的', { commit: false, base: null });
   });
 });

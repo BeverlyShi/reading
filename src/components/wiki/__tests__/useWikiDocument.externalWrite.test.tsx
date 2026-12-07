@@ -124,7 +124,7 @@ describe('撞写防护', () => {
     expect(result.current.externalChange).toBeNull();
 
     await act(async () => { vi.advanceTimersByTime(800); });
-    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, `${HEAD}我正在写的一段。\n`, { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, `${HEAD}我正在写的一段。\n`, { commit: false, base: null });
   });
 });
 
@@ -149,7 +149,7 @@ describe('待审查不锁页', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(800); });
 
     const saved = `${HEAD}我接着写的一段。\n`;
-    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, saved, { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', REL, saved, expect.objectContaining({ commit: false }));
     expect(review.noteUserSave).toHaveBeenCalledWith(saved);
   });
 });

@@ -22,96 +22,17 @@ import { createFile, listTree, readFile, writeFile } from '@/services/wiki/wikiS
 export { TOPIC_INTRO_REL } from '@reading/core/wikiIndex/topicIntro';
 import { TOPIC_INTRO_REL } from '@reading/core/wikiIndex/topicIntro';
 
-/** 文件不存在时补的开头 */
-// i18n-exception: 写进用户文件的模板正文（下面两行同）
-export const TOPIC_INTRO_HEADER = '# 主题介绍\n\n'
-  // i18n-exception: 模板正文
-  + '每个研究主题一行：研究什么问题、关注什么、不关注什么。新建主题时会自动补一行，之后由你来改；'
-  // i18n-exception: 模板正文
-  + '订阅速递靠它判断新内容和哪个主题有关。\n';
-
 export {
   INTRO_STATUS_LABEL, introEntries, introLine, introOf, introTitles, normalizeIntro, parseIntroStatus, type IntroEntry,
 } from '@reading/core/wikiIndex/topicIntro';
 import {
-  INTRO_ITEM_LINK, INTRO_STATUS_LABEL, introEntries, introEol, introLine, introTitles, scanIntroLines, splitIntroLine, type IntroEntry,
+  introEol, introTitles, scanIntroLines, splitIntroLine,
 } from '@reading/core/wikiIndex/topicIntro';
 
-/** 末尾补一行；文件不存在（null）先补开头。已有这个主题的行就不重复补，原样返回 */
-export function appendIntro(text: string | null, title: string, intro: string, status?: QuestionStatus): string {
-  const base = text ?? TOPIC_INTRO_HEADER;
-  if (text !== null && introTitles(text).includes(title)) return text;
-  const eol = introEol(base);
-  const trimmed = base.replace(/(\r?\n)+$/, '');
-  // 上一行是列表项就紧接着写，不是（开头说明段、标题）就隔一个空行
-  const last = trimmed.split(/\r?\n/).pop() ?? '';
-  const gap = trimmed === '' ? '' : INTRO_ITEM_LINK.test(last) ? eol : eol + eol;
-  return `${trimmed}${gap}${introLine(title, intro, status)}${eol}`;
-}
-
-/**
- * 改这些主题那一行的状态括号（链接写法、简介原样，冒号统一成全角）；没有这一行的在末尾补一行、简介空着。
- * 文件不存在（null）先补开头。没有要改的原样返回。
- */
-export function setIntroStatuses(text: string | null, items: ReadonlyArray<{ title: string; status: QuestionStatus }>): string {
-  const want = new Map(items.map(item => [item.title, item.status]));
-  let next = text;
-  if (text !== null) {
-    const eol = introEol(text);
-    const seen = new Set<string>();
-    const lines = scanIntroLines(text).map(row => {
-      if (row.title === null || seen.has(row.title) || !want.has(row.title)) return row.line;
-      seen.add(row.title);
-      const parts = splitIntroLine(row.line);
-      const status = want.get(row.title)!;
-      if (!parts || parts.status === status) return row.line;
-      return `${parts.head}（${INTRO_STATUS_LABEL[status]}）：${parts.intro}`;
-    });
-    next = lines.join(eol);
-  }
-  const present = new Set(next === null ? [] : introTitles(next));
-  for (const { title, status } of items) {
-    if (present.has(title)) continue;
-    next = appendIntro(next, title, '', status);
-    present.add(title);
-  }
-  return next ?? text ?? '';
-}
-
-/**
- * 一次性升级（topicIntroSync.upgradeTopicIntro）：老格式的行补上当前状态，缺行的主题补一行（简介空着）。
- * 已经写了状态的行不动（以行里写的为准）；不认识的主题名不动。没有主题又没有文件返回 null。
- */
-export function upgradeIntroText(text: string | null, topics: ReadonlyArray<{ title: string; status: QuestionStatus }>): string | null {
-  if (text === null && topics.length === 0) return null;
-  const entries = text === null ? new Map<string, IntroEntry>() : introEntries(text);
-  const missing = topics.filter(topic => {
-    const entry = entries.get(topic.title);
-    return !entry || entry.status === null;
-  });
-  if (missing.length === 0) return text;
-  return setIntroStatuses(text, missing);
-}
-
-export interface RemovedIntro {
-  /** 原来在第几行（0 起），撤销时插回这里 */
-  index: number;
-  line: string;
-  title: string;
-}
-
-/** 删掉这些主题的介绍行；返回新文本与删掉的行（撤销用） */
-export function removeIntros(text: string, titles: string[]): { text: string; removed: RemovedIntro[] } {
-  const drop = new Set(titles);
-  const eol = introEol(text);
-  const removed: RemovedIntro[] = [];
-  const kept: string[] = [];
-  scanIntroLines(text).forEach((row, index) => {
-    if (row.title !== null && drop.has(row.title)) removed.push({ index, line: row.line, title: row.title });
-    else kept.push(row.line);
-  });
-  return removed.length ? { text: kept.join(eol), removed } : { text, removed };
-}
+export {
+  TOPIC_INTRO_HEADER, appendIntro, setIntroStatuses, upgradeIntroText, removeIntros, type RemovedIntro,
+} from '@reading/core/wikiIndex/topicIntro';
+import { appendIntro, removeIntros, setIntroStatuses, type RemovedIntro } from '@reading/core/wikiIndex/topicIntro';
 
 /**
  * 同一个主题写了好几行时，去掉简介空着的那几行（同主题另有写了简介的行才去；都空着留第一行）。

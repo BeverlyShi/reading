@@ -11,11 +11,27 @@
 import fs from 'node:fs/promises';
 
 
-import { startWikiWatch, wikiCanonicalRoot, type WikiWatchHandle } from '@reading/core/wiki';
+import path from 'node:path';
+import { noteSelfWrite, serviceWriteRels, startWikiWatch, wikiCanonicalRoot, type WikiWatchHandle } from '@reading/core/wiki';
 import { registerCommand } from './commands';
 import { emit } from './ipc';
+import { serviceClient } from './serviceHost';
 
-let current: { root: string; handle: WikiWatchHandle | null } | null = null;
+let current: { root: string; rootC: string; handle: WikiWatchHandle | null } | null = null;
+
+/**
+ * 知识库服务写的盘（任务 14：编辑器自动保存、写入命令）在这个进程的监听看来是外部改动。服务每写完一批就推变更批次，
+ * 这里把批次里动过的路径登记成自写，监听在防抖结束时再比一次、丢掉它们（core/wiki/watch 的 flush）。
+ * 界面要的变化由服务的批次给，不再经监听绕一圈。
+ */
+let unsubscribeService: (() => void) | null = null;
+function followServiceWrites(): void {
+  if (unsubscribeService) return;
+  unsubscribeService = serviceClient().onChange(msg => {
+    if (msg.type !== 'changes' || !current) return;
+    for (const { rel, prefix } of serviceWriteRels(msg)) noteSelfWrite(path.join(current.rootC, ...rel.split('/')), { prefix });
+  });
+}
 /** 起停排队：界面连着换两次根时，后一次等前一次的 realpath 回来再动 */
 let queue: Promise<void> = Promise.resolve();
 
@@ -50,7 +66,8 @@ async function watchRoot(root: string | null): Promise<void> {
     },
     log: message => console.warn(message),
   });
-  current = { root, handle };
+  current = { root, rootC, handle };
+  followServiceWrites();
 }
 
 registerCommand('wiki_watch', a => {
@@ -62,4 +79,6 @@ registerCommand('wiki_watch', a => {
 
 export function stopWikiWatcher(): void {
   stop();
+  unsubscribeService?.();
+  unsubscribeService = null;
 }

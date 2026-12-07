@@ -28,7 +28,7 @@ it('并发 flush 都必须等待最新草稿落盘后才能允许地图导航', 
     second = result.current.flush().then(saved => { secondCompleted = true; return saved; });
   });
   await act(async () => { finishOld(); });
-  expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '最新草稿', { commit: false });
+  expect(writeFile).toHaveBeenLastCalledWith('/wiki', '输出/草稿.md', '最新草稿', expect.objectContaining({ commit: false }));
   const allowedBeforeLatestWrite = secondCompleted;
   await act(async () => { finishNew(); await Promise.all([first, second]); });
   expect(allowedBeforeLatestWrite).toBe(false);

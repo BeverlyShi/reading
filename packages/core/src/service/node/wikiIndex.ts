@@ -20,6 +20,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { ChangeBus } from '../../api/client.js';
+import type { Origin } from '../../api/protocol.js';
 import type { Change } from '../../api/changes.js';
 import type { PageMeta, TopicMeta } from '../../api/schema.js';
 import type { SqlExecutor } from '../../db/types.js';
@@ -33,19 +34,16 @@ import {
   indexedRels,
   isFolderTopicRel,
   isIndexableRel,
-  parseNativeTopicEnvelope,
-  parsePage,
-  stripBlockId,
   topicDirOf,
   topicDirsOfTree,
   TOPIC_INTRO_REL,
   introEntries,
-  type DocNode,
   type IndexParser,
   type WikiIndex,
   type WikiIndexUpdate,
   type WikiPage,
 } from '../../wikiIndex/index.js';
+import { isReviewable, pageReviewState } from '../../review/engine.js';
 import { settingsRepo } from '../settings.js';
 import type { DiagRecord } from './diagLog.js';
 
@@ -104,44 +102,61 @@ async function statMtime(abs: string): Promise<number | null | undefined> {
   }
 }
 
-// ── 审查状态（比较口径） ────────────────────────────────────────────────
-
-function stripBlockIds(node: DocNode): unknown {
-  const attrs = node.attrs ? Object.fromEntries(Object.entries(node.attrs).filter(([k]) => k !== 'blockId')) : undefined;
-  return {
-    ...node,
-    ...(attrs ? { attrs } : {}),
-    ...(node.content ? { content: node.content.map(stripBlockIds) } : {}),
-  };
-}
-
-/** 只比正文：页头改动不审；块 id 的有无、行尾空白、空行数量不算改动（与界面 reviewEngine 同一方向的放宽） */
-function reviewComparable(text: string): string {
-  try {
-    const native = parseNativeTopicEnvelope(text);
-    if (native) return JSON.stringify(stripBlockIds(native.doc));
-  } catch {
-    return text;
-  }
-  const body = parsePage(text).body;
-  return body
-    .split(/\r?\n/)
-    .map(line => stripBlockId(line).replace(/[ \t]+$/, ''))
-    .join('\n')
-    .replace(/\n{2,}/g, '\n\n')
-    .trim();
-}
+// ── 审查状态 ────────────────────────────────────────────────────────
 
 /**
- * dirty = 用户在应用里写过这一页、有审查快照、且正文与快照不同（按上面的比较口径）。
- * 界面的 reviewEngine 再细一层（按块 diff，再滤掉只差块 id 的块）；两者在常见情形下一致，
- * 审查引擎随任务 14 搬进 core 后换成同一份。
+ * dirty = 用户在应用里写过这一页、有审查快照、且正文有待审查条目。口径是 core 的审查引擎（@reading/core/review，
+ * 任务 14 从界面搬来，界面与服务同一份）：页头改动不审，块 id、空行数量不算改动。
  */
 export function reviewStateOf(type: WikiPage['type'], row: StateRow | undefined, content: string): 'clean' | 'dirty' {
-  if (type !== 'question' && type !== 'output') return 'clean';
-  if (!row?.editedByUser || row.reviewSnapshot === null) return 'clean';
-  if (row.reviewSnapshot === content) return 'clean';
-  return reviewComparable(row.reviewSnapshot) === reviewComparable(content) ? 'clean' : 'dirty';
+  if (!isReviewable(type)) return 'clean';
+  try {
+    return pageReviewState(row ? { editedByUser: row.editedByUser, reviewSnapshot: row.reviewSnapshot } : null, content);
+  } catch {
+    // 认不出的原生文档：不硬判，只看全文是否一致
+    return row?.reviewSnapshot === content ? 'clean' : 'dirty';
+  }
+}
+
+/** 写入命令把变更批次记在谁名下 */
+export interface WriteMeta {
+  origin: Origin;
+  requestId: number | null;
+  /** 这次写入的挪动（文件或文件夹前缀）：同一页的 remove + upsert 合成 move */
+  moves?: ReadonlyArray<{ from: string; to: string }>;
+  /** 另外要报 entry 变更的路径（文件夹、原文、替身） */
+  entries?: readonly string[];
+}
+
+function movedTo(rel: string, moves: ReadonlyArray<{ from: string; to: string }>): string | null {
+  let cur = rel;
+  for (const { from, to } of moves) {
+    if (cur === from) cur = to;
+    else if (cur.startsWith(`${from}/`)) cur = `${to}${cur.slice(from.length)}`;
+  }
+  return cur === rel ? null : cur;
+}
+
+/** 一批变更里，被挪走的页 / 主题的 remove + 新位置的 upsert 合成一条 move */
+export function foldMoves(changes: Change[], moves: ReadonlyArray<{ from: string; to: string }>): Change[] {
+  if (moves.length === 0) return changes;
+  const out: Change[] = [];
+  const upserts = new Map<string, Change>();
+  for (const c of changes) if ((c.entity === 'page' || c.entity === 'topic') && c.op === 'upsert') upserts.set(`${c.entity}\u0000${c.key}`, c);
+  const folded = new Set<Change>();
+  for (const c of changes) {
+    if ((c.entity === 'page' || c.entity === 'topic') && c.op === 'remove') {
+      const to = movedTo(c.key, moves);
+      const up = to ? upserts.get(`${c.entity}\u0000${to}`) : undefined;
+      if (to && up && up.op === 'upsert') {
+        folded.add(up);
+        out.push({ entity: c.entity, op: 'move', from: c.key, key: to, data: (up as { data: unknown }).data } as Change);
+        continue;
+      }
+    }
+    out.push(c);
+  }
+  return out.filter(c => !folded.has(c));
 }
 
 // ── 服务 ────────────────────────────────────────────────────────────────
@@ -338,6 +353,25 @@ export class WikiIndexService {
     return this.enqueue(() => this.applyPathsNow(rels));
   }
 
+  /**
+   * 服务自己写了盘（写入命令，任务 14）：这些路径立刻对账，变更批次记在发起方名下（origin + requestId，
+   * 编辑器据此认出自己的保存）。挪动把同一页的 remove + upsert 合成 move；不是页面的路径（文件夹、原文、替身）发 entry 变更。
+   * 服务进程里的写盘都登记了自写，自己的监听不会再报一遍。
+   */
+  applyWrite(rels: readonly string[], meta: WriteMeta): Promise<void> {
+    return this.enqueue(() => this.applyPathsNow(rels, meta));
+  }
+
+  /** 当前索引（写入规划用；排在队列里取，拿到的是处理完前面各批之后的） */
+  currentIndex(): Promise<WikiIndex> {
+    return this.ready.then(() => this.enqueue(async () => this.index));
+  }
+
+  /** realpath 过的根（还没就绪为 null） */
+  get canonicalRoot(): string | null {
+    return this.rootC;
+  }
+
   /** 整库重建（监听断开重连、外部要求对账）：发 resync(wiki) */
   rebuild(reason: string): Promise<void> {
     return this.enqueue(async () => {
@@ -499,7 +533,7 @@ export class WikiIndexService {
     }));
   }
 
-  private async applyPathsNow(raw: readonly string[]): Promise<void> {
+  private async applyPathsNow(raw: readonly string[], meta?: WriteMeta): Promise<void> {
     if (!this.rootC) return;
     const rootC = this.rootC;
     const t0 = performance.now();
@@ -546,7 +580,10 @@ export class WikiIndexService {
     const bookLocations = await this.loadBookLocations();
     const locationsChanged = !sameMap(bookLocations, this.index.bookLocations);
     const topicIdsChanged = await this.reloadTopicIds();
-    if (updates.length === 0 && !introChanged && !locationsChanged && !topicIdsChanged && !reconcile) return;
+    if (updates.length === 0 && !introChanged && !locationsChanged && !topicIdsChanged && !reconcile) {
+      if (meta) await this.publishEntries(rels, meta, []);
+      return;
+    }
 
     if (updates.length > 0) await this.loadRows(updates.map(u => u.rel));
     for (const u of updates) {
@@ -564,7 +601,8 @@ export class WikiIndexService {
       if (u.text !== null) this.observe(u.rel, u.text, u.mtimeMs, next.byRel.get(u.rel)?.type ?? null);
     }
     this.index = next;
-    this.bus.publish('watcher', null, this.derive(true));
+    if (meta) await this.publishEntries(rels, meta, foldMoves(this.derive(true), meta.moves ?? []));
+    else this.bus.publish('watcher', null, this.derive(true));
     const ms = Math.round(performance.now() - t0);
     if (ms >= 200) this.note({ kind: 'slow-command', via: 'wiki-index', name: reconcile ? 'reconcile' : 'pages', ms, ok: true, count: updates.length });
   }
@@ -591,6 +629,29 @@ export class WikiIndexService {
       void this.enqueue(() => this.applyPathsNow(rels));
     }, 50);
     this.dbTimer.unref?.();
+  }
+
+  /** 写入命令的批次：页面 / 主题变更之外，补上非页面路径的 entry 变更，整批记在发起方名下 */
+  private async publishEntries(rels: readonly string[], meta: WriteMeta, changes: Change[]): Promise<void> {
+    const rootC = this.rootC;
+    const out = [...changes];
+    const seen = new Set<string>();
+    const moved = new Map((meta.moves ?? []).map(m => [m.to, m.from]));
+    for (const raw of [...rels, ...(meta.entries ?? [])]) {
+      const rel = logicalRel(raw);
+      // 页面（.md）走 page 变更
+      if (!rootC || seen.has(rel) || rel.toLowerCase().endsWith('.md')) continue;
+      seen.add(rel);
+      const st = await fs.stat(path.join(rootC, rel)).catch(() => null);
+      if (st) {
+        const entry = { rel, isDir: st.isDirectory(), size: st.isDirectory() ? null : st.size, mtimeMs: Math.floor(st.mtimeMs) };
+        const from = moved.get(rel);
+        out.push(from ? { entity: 'entry', op: 'move', from, key: rel, data: entry } : { entity: 'entry', op: 'upsert', key: rel, data: entry });
+      } else if (![...moved.values()].includes(rel)) {
+        out.push({ entity: 'entry', op: 'remove', key: rel });
+      }
+    }
+    if (out.length > 0) this.bus.publish(meta.origin, meta.requestId, out);
   }
 
   private pendingDb = new Set<string>();

@@ -16,11 +16,16 @@
  * 之前那次作废针对的是旧文件。
  * 文件没删、只是被应用整份改写（删掉研究笔记）时，写完再 resumeWikiWrites，打开中的实例之后照常保存。
  * 写盘前还可以过一道调用方给的 guard：主题用它挡「研究笔记已删、旧正文迟到写回」。
+ *
+ * 撞写防护（任务 14a）：落盘走知识库服务的 pages.write，带着「写之前盘上那一版」（基线）的指纹；助手或外部编辑器
+ * 在这期间改过这一页，服务拒绝这次写，这里转成 noteExternalWrite——编辑器挂出撞写提示条、暂停自动保存，用户选
+ * 「载入磁盘版本」就作废这一笔，选「保留我的」（forceNextWikiWrite）下一次落盘明知覆盖。编辑者归属与停笔提交由服务记。
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { commitWiki, writeFile } from '@/services/wiki/wikiService';
+import { useWikiStore } from '@/stores/wikiStore';
 
 /** 停笔多久落盘 */
 const WRITE_DELAY_MS = 800;
@@ -33,6 +38,8 @@ interface PendingWrite {
   root: string;
   rel: string;
   text: string;
+  /** 记下这一笔时编辑器知道的盘上那一版（撞写防护按它比）；不知道就不比 */
+  base?: string;
 }
 
 const writeKey = (root: string, rel: string) => `${root}\u0000${rel}`;
@@ -41,6 +48,8 @@ const writeKey = (root: string, rel: string) => `${root}\u0000${rel}`;
 const discarders = new Set<(key: string) => void>();
 /** 各实例的「恢复写这一页」回调 */
 const resumers = new Set<(key: string) => void>();
+/** 撞写后用户选了「保留我的」：这些页下一次落盘明知覆盖 */
+const forcedWrites = new Set<string>();
 const inflightWrites = new Map<string, Set<Promise<void>>>();
 
 /**
@@ -53,6 +62,11 @@ export async function discardWikiWrites(root: string, rel: string): Promise<void
   for (let pending = inflightWrites.get(key); pending?.size; pending = inflightWrites.get(key)) {
     await Promise.allSettled([...pending]);
   }
+}
+
+/** 撞写提示条里选了「保留我的」：这一页下一次落盘不比指纹，直接覆盖盘上那一版 */
+export function forceNextWikiWrite(root: string, rel: string): void {
+  forcedWrites.add(writeKey(root, rel));
 }
 
 /** 撤掉 discardWikiWrites 的「以后不再写」：这一页还在，只是应用刚整份改写过它 */
@@ -123,24 +137,40 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     const task = (async () => {
       try {
         const { guard: allow } = onSavedRef.current;
-        if (allow && !await allow(job)) {
+        if (allow && !await allow({ root: job.root, rel: job.rel, text: job.text })) {
           const current = onSavedRef.current;
           if (current.root === job.root && current.rel === job.rel) setState('saved');
           return;
         }
-        await writeFile(job.root, job.rel, job.text, { commit: false });
-        // 先落归属再扫描，防止自己的保存被对账成外部编辑。
-        await markUserEdit(job.root, job.rel, job.text).catch(() => {});
+        const forced = forcedWrites.has(key);
+        const via = await writeFile(job.root, job.rel, job.text, {
+          commit: false,
+          ...(forced ? { base: null } : job.base !== undefined ? { base: job.base } : {}),
+        });
+        if (forced) forcedWrites.delete(key);
+        // 经服务写的：归属与停笔提交都由服务记。直写的先落归属再扫描，防止自己的保存被对账成外部编辑
+        if (via !== 'service') await markUserEdit(job.root, job.rel, job.text).catch(() => {});
         // 换页期间旧任务仍会完成，但它的正文不能成为新页面的基线。
         const current = onSavedRef.current;
         if (current.root === job.root && current.rel === job.rel) {
           current.onSaved(job.text);
           setState('saved');
         }
-        pendingCommit.current = { root: job.root, rel: job.rel };
-        if (commitTimer.current) clearTimeout(commitTimer.current);
-        commitTimer.current = setTimeout(() => { void doCommit(); }, COMMIT_IDLE_MS);
-      } catch {
+        if (via !== 'service') {
+          pendingCommit.current = { root: job.root, rel: job.rel };
+          if (commitTimer.current) clearTimeout(commitTimer.current);
+          commitTimer.current = setTimeout(() => { void doCommit(); }, COMMIT_IDLE_MS);
+        }
+      } catch (e) {
+        // 撞写（wikiService.WikiWriteConflictError；按名字认，测试里 wikiService 常被整个替身）
+        if ((e as Error | null)?.name === 'WikiWriteConflictError') {
+          // 撞写：这一笔留着（没有更新的就是它），编辑器挂提示条、暂停自动保存，等用户选一边
+          if (!pendingWrite.current) pendingWrite.current = job;
+          const current = onSavedRef.current;
+          if (current.root === job.root && current.rel === job.rel) setState('pending');
+          useWikiStore.getState().noteExternalWrite(job.rel);
+          return;
+        }
         // 保留最新草稿，旧版本写入失败不能覆盖其间的新输入。
         if (!pendingWrite.current) pendingWrite.current = job;
         setState('error');
@@ -162,7 +192,7 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
     if (fresh?.root) {
       const key = writeKey(fresh.root, fresh.rel);
       const job = pendingWrite.current;
-      if (fresh.text !== fresh.baseline) pendingWrite.current = { root: fresh.root, rel: fresh.rel, text: fresh.text };
+      if (fresh.text !== fresh.baseline) pendingWrite.current = { root: fresh.root, rel: fresh.rel, text: fresh.text, base: fresh.baseline };
       else if (job && writeKey(job.root, job.rel) === key) pendingWrite.current = null;
     }
     await doWrite();
@@ -203,7 +233,7 @@ export function useWikiAutoSave({ root, rel, text, baseline, enabled, paused, on
   useEffect(() => {
     if (!enabled || !root || text === baseline || discarded.current.has(writeKey(root, rel))) return;
     // 先记下来再看要不要排闹钟：暂缓期间内容一样记着，flush 时照样写得出去
-    pendingWrite.current = { root, rel, text };
+    pendingWrite.current = { root, rel, text, base: baseline };
     setState('pending');
     if (paused) return;
     if (writeTimer.current) clearTimeout(writeTimer.current);

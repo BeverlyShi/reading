@@ -11,6 +11,7 @@ import {
   isSelfWrite,
   noteSelfWrite,
   SELF_WRITE_TTL_MS,
+  serviceWriteRels,
   startWikiWatch,
   type WatchFn,
 } from '../watch.js';
@@ -129,6 +130,35 @@ describe('startWikiWatch', () => {
     expect(batches).toEqual([['主题A/论文/x.pdf', '待整理/y.epub']]);
     handle!.close();
     expect(fake.closed.value).toBe(true);
+  });
+
+  it('别的进程（知识库服务）写的盘：登记晚于事件到达，防抖结束时再比一次照样丢掉', () => {
+    vi.useFakeTimers();
+    const fake = fakeWatch();
+    const batches: string[][] = [];
+    const handle = startWikiWatch('/w', { onChange: rels => batches.push(rels), watch: fake.watch, log: () => {} });
+    fake.emit('主题A/页.md');
+    fake.emit('主题B/挪走的/x.md');
+    fake.emit('主题A/别人改的.md');
+    vi.advanceTimersByTime(50);
+    // 服务的变更批次到了：页面改写 + 文件夹挪动
+    for (const { rel, prefix } of serviceWriteRels({
+      origin: 'ui',
+      changes: [
+        { entity: 'page', op: 'upsert', key: '主题A/页.md' },
+        { entity: 'entry', op: 'move', from: '主题B/挪走的', key: '主题B/新名' },
+      ],
+    })) noteSelfWrite(`/w/${rel}`, { prefix });
+    vi.advanceTimersByTime(300);
+    expect(batches).toEqual([['主题A/别人改的.md']]);
+    handle!.close();
+  });
+
+  it('文件监听自己报的、服务自己做的批次不登记', () => {
+    expect(serviceWriteRels({ origin: 'watcher', changes: [{ entity: 'page', op: 'upsert', key: 'a.md' }] })).toEqual([]);
+    expect(serviceWriteRels({ origin: 'service', changes: [{ entity: 'page', op: 'upsert', key: 'a.md' }] })).toEqual([]);
+    expect(serviceWriteRels({ origin: 'agent', changes: [{ entity: 'topic', op: 'upsert', key: 'X/主题.md' }] }))
+      .toEqual([{ rel: 'X/主题.md', prefix: false }, { rel: 'X/主题.tiptap.json', prefix: false }]);
   });
 
   it('运行中监听出错：关掉旧的，1 秒后重新接上并通知对账；关掉之后不再重试', () => {

@@ -323,6 +323,6 @@ export function productionSourceFilePorts(): SourceFilePorts {
     readTranscript: readTranscriptParagraphs,
     setLocation: setBookLocation,
     setFilePath: setBookFilePath,
-    writeFile: (root, rel, content) => writeFile(root, rel, content),
+    writeFile: async (root, rel, content) => { await writeFile(root, rel, content); },
   };
 }
