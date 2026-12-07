@@ -351,7 +351,10 @@ describe('WikiPageShell · 标签页', () => {
     expect(screen.getAllByRole('tab')).toHaveLength(3);
     const concept = document.querySelector(`[data-peek="${CONCEPT}"]`)!.parentElement!;
     const question = document.querySelector(`[data-peek="${QUESTION}"]`)!.parentElement!;
-    expect(concept.hidden).toBe(true);
+    // 文档标签藏起来不用 hidden（会丢掉排版结果），打 data-tab-hidden、content-visibility: hidden
+    expect(concept).toHaveAttribute('data-tab-hidden');
+    expect(concept).toHaveAttribute('aria-hidden', 'true');
+    expect(question).not.toHaveAttribute('data-tab-hidden');
     expect(question.hidden).toBe(false);
   });
 
@@ -1130,7 +1133,7 @@ describe('WikiPageShell · 主题工作区', () => {
     expect(within(evicted).queryByTestId('embedded-reader')).not.toBeInTheDocument();
 
     expect(concept.querySelector(`[data-peek="${CONCEPT}"]`)).toBeInTheDocument();
-    expect(concept.hidden).toBe(true);
+    expect(concept).toHaveAttribute('data-tab-hidden');
 
     // 两个阅读器同时挂着，按角色只找得到正在显示的那个
     expect(screen.getByRole('article', { name: '原文' })).toBe(current.firstElementChild!.firstElementChild!.firstElementChild);

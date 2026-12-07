@@ -175,7 +175,7 @@ export async function startTrace(page) {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Tracing.start', {
     transferMode: 'ReturnAsStream',
-    traceConfig: { includedCategories: ['toplevel', 'devtools.timeline'], recordMode: 'recordAsMuchAsPossible' },
+    traceConfig: { includedCategories: (process.env.PERF_TRACE_CATS ?? 'toplevel,devtools.timeline').split(','), recordMode: 'recordAsMuchAsPossible' },
   });
   return async () => {
     const done = new Promise(r => cdp.once('Tracing.tracingComplete', r));

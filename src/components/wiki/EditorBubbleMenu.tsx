@@ -40,6 +40,7 @@ function hasFocus({ view, element }: Parameters<ShouldShow>[0]): boolean {
  */
 const showForText: ShouldShow = props => {
   const { state, from, to } = props;
+  if (!props.editor.isEditable) return false;
   const { selection } = state;
   if (selection instanceof CellSelection || selection instanceof NodeSelection) return false;
   if (selection.empty || !state.doc.textBetween(from, to).length) return false;
@@ -146,7 +147,9 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
     return { placement: 'top-start' as const, shift: boundary ? { boundary, padding: 0 } : true };
   }, [editor]);
 
-  if (!editor || !editor.isEditable) return null;
+  // 只读或还锁着（正文在后台解析）时也照样挂上，靠 shouldShow 不出：挂载会注册插件、重建编辑器全部插件视图，
+  // 等开锁后再挂就落在用户第一下打字上（开锁不派事务，这里要到下一次事务才重渲）
+  if (!editor) return null;
 
   return (
     <BubbleMenu
@@ -227,7 +230,7 @@ function selectedMedia(editor: Editor): 'image' | 'math' | null {
 
 const showForMedia: ShouldShow = props => {
   const { selection } = props.state;
-  return selection instanceof NodeSelection && selection.node.type.name in MEDIA_LABEL && hasFocus(props);
+  return props.editor.isEditable && selection instanceof NodeSelection && selection.node.type.name in MEDIA_LABEL && hasFocus(props);
 };
 
 /**
@@ -245,7 +248,7 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
       return isImageSize(sel.node.attrs.size) ? sel.node.attrs.size : null;
     },
   });
-  if (!editor || !editor.isEditable) return null;
+  if (!editor) return null;
 
   const setSize = (size: ImageSize) => {
     editor.chain().focus().updateAttributes('image', { size }).run();
