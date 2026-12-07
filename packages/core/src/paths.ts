@@ -35,9 +35,19 @@ export function dbPath(dataDir?: string): string {
   return join(dataDir ?? getAppDataDir(), 'reading-sby.db');
 }
 
-/** 数据库备份目录（整理成主题文件夹之前备份一份主库，见 desktop 的 db_backup）。 */
+/** 数据库备份目录：手动备份（system.backup、整理成主题文件夹之前那一份）直接放这里，不自动清理。 */
 export function backupsDir(dataDir?: string): string {
   return join(dataDir ?? getAppDataDir(), 'backups');
+}
+
+/** 每日自动备份（保留 7 日 + 4 周，见 service/node/backups.ts）。 */
+export function dailyBackupsDir(dataDir?: string): string {
+  return join(backupsDir(dataDir), 'daily');
+}
+
+/** schema 迁移前的自动备份（保留最近 3 份，见 service/node/backups.ts）。 */
+export function preMigrationBackupsDir(dataDir?: string): string {
+  return join(backupsDir(dataDir), 'pre-migration');
 }
 
 /** 浏览器插件导入通道的 token 文件。 */

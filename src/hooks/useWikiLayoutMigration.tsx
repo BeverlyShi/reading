@@ -26,12 +26,12 @@ import {
   hasLegacyLayout, migrateWikiLayout, type MigrationStep, type RelMove, type WikiLayoutMigrationPorts,
 } from '@/services/wiki/migrateWikiLayout';
 import { rekeyRelState, rewritePathRefs } from '@/services/wiki/relocate';
+import { isLegacySourceRel } from '@/services/wiki/wikiIndex';
 import { isWikiLayoutV2, loadWikiLayoutV2, markWikiLayoutV2Done } from '@/services/wiki/wikiLayoutFlag';
 import { knowledgeFoldersRetired, markKnowledgeFoldersRetired, retireKnowledgeFolders } from '@/services/wiki/retireKnowledgeFolders';
 import {
   backupDatabase, commitWiki, ensureDir, ensureGitignore, listTree, moveEntry, readFile, removeDir, writeFile,
 } from '@/services/wiki/wikiService';
-import { pendingSourceRels } from '@/hooks/useSourcePageMigration';
 import { useBookStore } from '@/stores/bookStore';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -175,8 +175,8 @@ async function rootToAsk(): Promise<string | null> {
     await markWikiLayoutV2Done(root);
     return null;
   }
-  // 内容总结还在往 `输出/` 迁的时候先等它
-  if (pendingSourceRels(root, tree).length > 0) return null;
+  // 内容总结还在往 `输出/` 迁的时候先等它（知识库服务启动时迁，迁完文件树一刷新就不剩了）
+  if (tree.some(entry => !entry.isDir && isLegacySourceRel(entry.relPath))) return null;
   return root;
 }
 

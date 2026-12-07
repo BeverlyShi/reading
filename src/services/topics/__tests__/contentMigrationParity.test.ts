@@ -1,16 +1,13 @@
 // @vitest-environment node
 /**
  * 内容迁移搬进服务（架构任务 10）的对照测试：服务里迁移自己扫库认页面（@reading/core/service/migrations/scan），
- * 与界面索引在同一批样本上认定一致（哪些是页面、类型、退役 type、老 relations、按名字解析）；
- * 「相关」行两边写法一致（内容总结迁移还在界面里用它）。任务 9 让迁移改用服务里的正式索引后删掉。
+ * 与界面索引在同一批样本上认定一致（哪些是页面、类型、退役 type、老 relations、按名字解析）。
+ * 迁移改用服务里的正式索引后删掉。
  */
 import { describe, expect, it } from 'vitest';
-import i18n from '@/i18n';
 import { buildWikiIndex } from '@/services/wiki/wikiIndex';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
 import { parsePage } from '@/services/wiki/frontmatter';
-import { withRelatedLine } from '../migratePageRelations';
-import { withRelatedLine as coreWithRelatedLine } from '@reading/core/service/migrations/relations';
 import { pageMeta } from '@reading/core/service/migrations/pageText';
 import {
   buildNameIndex as coreNameIndex, candidatePageRels, classifyPage, resolveName as coreResolve,
@@ -79,18 +76,6 @@ describe('页面认定与名字解析', () => {
 });
 
 describe('写法一致', () => {
-  it.each(['zh', 'en'] as const)('「相关」行（%s 界面）', async lang => {
-    await i18n.changeLanguage(lang);
-    try {
-      const names = ['甲', '[[乙|别名]]', 'x/y.md', '[[丙]]', '甲'];
-      for (const text of Object.values(FILES)) {
-        expect(coreWithRelatedLine(text, names, lang)).toBe(withRelatedLine(text, names));
-      }
-    } finally {
-      await i18n.changeLanguage('zh');
-    }
-  });
-
   it('页头的书单读法一致', () => {
     for (const [rel, text] of Object.entries(FILES)) {
       if (rel.endsWith('/主题.md')) continue;

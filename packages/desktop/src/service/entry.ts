@@ -11,7 +11,7 @@ import type { Origin } from '@reading/core/api';
 import path from 'node:path';
 import { getAppDataDir } from '@reading/core/paths';
 import { setHandedKeys } from '@reading/core/keychain';
-import { DataDirLockedError, DiagLog, startKnowledgeService } from '@reading/core/service/node';
+import { DataDirLockedError, DiagLog, MigrationBackupError, startBlockedService, startKnowledgeService } from '@reading/core/service/node';
 import { fromPortMain } from './portMain';
 
 const ORIGINS: readonly Origin[] = ['ui', 'agent', 'mcp', 'relay', 'watcher', 'service'];
@@ -32,17 +32,23 @@ const parentPort = process.parentPort;
 export const EXIT_DATA_LOCKED = 3;
 
 const appPid = Number(process.env.WENJI_APP_PID) || undefined;
-const service = startKnowledgeService({
-  appVersion: process.env.WENJI_APP_VERSION ?? '0.0.0',
+const appVersion = process.env.WENJI_APP_VERSION ?? '0.0.0';
+const started = startKnowledgeService({
+  appVersion,
   diag,
   // 等 5 秒：开发版重启窗口、服务崩了重拉时，上一个服务进程可能还在收尾放锁
   lock: { waitMs: 5_000, ...(appPid ? { appPid } : {}) },
 });
 
-service.then(
+/**
+ * 接客户端的那个服务。迁移前备份失败（任务 A2）时换成停住的服务：不退出（退出会被主进程反复拉起、界面只看到
+ * 一直在启动），界面的请求回备份失败的原因，也就不会绕过备份自己去迁库
+ */
+const service: Promise<Pick<Awaited<typeof started>, 'server' | 'close'>> = started.then(
   s => {
     console.log(`[service] 知识库服务就绪（${s.bus.instance}）`);
     parentPort.postMessage({ type: 'ready' });
+    return s;
   },
   e => {
     if (e instanceof DataDirLockedError) {
@@ -51,10 +57,12 @@ service.then(
       parentPort.postMessage({ type: 'locked', dataDir: e.dataDir, holder: e.holder });
       // 等消息送出去再退
       setTimeout(() => process.exit(EXIT_DATA_LOCKED), 200);
-      return;
+      // 不接客户端：进程马上就退
+      return new Promise<never>(() => {});
     }
     console.error('[service] 知识库服务起不来', e);
     diag.writeSync({ src: 'service', kind: 'error', phase: 'start', ...errFields(e) });
+    if (e instanceof MigrationBackupError) return startBlockedService({ appVersion, reason: e.message });
     // 起不来：退出，由主进程按退避重启
     process.exit(1);
   },

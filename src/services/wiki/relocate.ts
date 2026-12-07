@@ -56,7 +56,7 @@ export interface RekeyOptions {
   serviceApplied?: boolean;
 }
 
-/** 打开中编辑器的写入闸门（同 migrateSourcePages 的 hooks）：改写正文前作废欠着的保存，改完放开 */
+/** 打开中编辑器的写入闸门：改写正文前作废欠着的保存，改完放开 */
 export interface RelocateHooks {
   holdWrites?: (rel: string) => Promise<void> | void;
   releaseWrites?: (rel: string, rewritten: boolean) => void;

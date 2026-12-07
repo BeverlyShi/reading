@@ -99,10 +99,6 @@
     "copy": "Copy",
     "ask": "Ask AI"
   },
-  "migration": {
-    "done": "Converted content summaries to summaries under the source's topic",
-    "failed": "Some content summaries couldn't be converted. The original files were kept and will be retried next time."
-  },
   "copy": {
     "copiedWithSource": "Copied. The source citation is added when you paste.",
     "copiedWithoutSource": "Copied (without source citation)",

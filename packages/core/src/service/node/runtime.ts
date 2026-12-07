@@ -11,6 +11,7 @@ import path from 'node:path';
 
 import { ChangeBus, type PartialHandlers } from '../../api/client.js';
 import { ApiError } from '../../api/protocol.js';
+import { API_VERSION } from '../../api/version.js';
 import {
   deleteBookWithDegrade,
   deleteTopicWithDegrade,
@@ -27,7 +28,7 @@ import type { GatewayDeps } from '../../gateway/gateway.js';
 import { readProviderKey } from '../../gateway/node.js';
 import type { ProviderInfo } from '../../gateway/providers/index.js';
 import type { UsageMeter } from '../../gateway/usage.js';
-import { getAppDataDir } from '../../paths.js';
+import { dailyBackupsDir, getAppDataDir, preMigrationBackupsDir } from '../../paths.js';
 import { searchSimilarChunks, writeChunkEmbeddingsBatch } from '../../vector/index.js';
 import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js';
 import { ServiceServer, type ExtensionOps } from '../server.js';
@@ -36,6 +37,7 @@ import { createSettingsHandlers, settingsRepo } from '../settings.js';
 import { createLibraryHandlers } from '../library.js';
 import { createSystemHandlers } from '../system.js';
 import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
+import { DailyBackup, prunePreMigrationBackups, vacuumBackup } from './backups.js';
 import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { DataDoctor } from './doctor/index.js';
 import { IntentLog } from './intentLog.js';
@@ -85,6 +87,11 @@ export interface KnowledgeServiceOptions {
   /** 转写（任务 15）：测试替换 Key、模型调用、fetch、抽音频 */
   transcribe?: Partial<Omit<TranscribeServiceDeps, 'db' | 'bus' | 'writeBatch'>>;
   /**
+   * 自动备份（任务 A2）。daily：每天第一次启动、空闲后备份一次（默认：给了 dbFile 的测试库关、真库开）；
+   * 其余是计时（测试缩短）。schema 迁移前的备份不受这里开关：库是文件就一定先备份。
+   */
+  backups?: { daily?: boolean; firstDelayMs?: number; idleMs?: number; intervalMs?: number };
+  /**
    * 数据目录实例锁（默认拿）：一份数据同一时刻只许一个服务写。被活着的进程拿着时最多等 waitMs（默认不等），
    * 还拿不到就抛 DataDirLockedError（带持有者），不开库、不迁移。appPid 记进锁里，给后来者「切到那个窗口」用。
    * false 只给不碰真实目录的一次性场景（性能脚本里同一目录先后起两个服务那种），测试也默认拿。
@@ -104,11 +111,27 @@ async function schemaVersion(ex: SqlExecutor): Promise<number> {
   return Number(rows[0]?.version ?? 0);
 }
 
+/** schema 迁移前备份失败：不迁移，服务不就绪，界面的请求一律回这句（见 startKnowledgeService） */
+export class MigrationBackupError extends Error {
+  constructor(readonly from: number, readonly to: number, cause: unknown) {
+    const why = cause instanceof Error ? cause.message : String(cause);
+    super(`升级数据库（v${from} → v${to}）前备份失败，为保护数据没有升级：${why}。请检查磁盘空间与数据目录权限后重启 app。`); // i18n-exception: 给界面与诊断日志的错误
+    this.name = 'MigrationBackupError';
+  }
+}
+
 /**
  * schema 迁移搬进服务：以前由界面在 getDb() 里推进，服务先起来接待了界面的设置读取，库还没建表就会读失败
  * （新装第一次启动）。库比本份 core 认识的新（跑着更新的 app 又退回旧版）时只记一笔、不动，和 openAppDb 同口径。
+ *
+ * 任务 A2：要迁移的老库（版本 > 0）先备份到 backups/pre-migration/（文件名带迁移前版本），备份失败抛
+ * MigrationBackupError、一条迁移都不跑。新装的空库（版本 0）、内存库没什么可备份，直接迁。
  */
-async function migrateSchema(repo: Repository, note: (r: DiagRecord) => void): Promise<boolean> {
+async function migrateSchema(
+  repo: Repository,
+  note: (r: DiagRecord) => void,
+  backupDir: string | null,
+): Promise<boolean> {
   return repo.exclusive(async (ex) => {
     const from = await schemaVersion(ex);
     const latest = latestSchemaVersion();
@@ -117,6 +140,19 @@ async function migrateSchema(repo: Repository, note: (r: DiagRecord) => void): P
       return false;
     }
     if (from === latest) return false;
+    if (from > 0 && backupDir) {
+      const tb = performance.now();
+      let file: string;
+      try {
+        file = await vacuumBackup(ex, backupDir, `reading-sby-v${from}-`);
+      } catch (e) {
+        const err = new MigrationBackupError(from, latest, e);
+        note({ kind: 'backup-failed', reason: 'pre-migration', from, to: latest, error: err.message });
+        throw err;
+      }
+      const pruned = await prunePreMigrationBackups(backupDir).catch(() => [] as string[]);
+      note({ kind: 'backup', reason: 'pre-migration', from, to: latest, file: path.basename(file), ms: Math.round(performance.now() - tb), pruned: pruned.length });
+    }
     const t0 = performance.now();
     await migrate(ex);
     note({ kind: 'schema-migrated', from, to: await schemaVersion(ex), ms: Math.round(performance.now() - t0) });
@@ -138,6 +174,8 @@ export interface KnowledgeService {
   migrator: ContentMigrator;
   /** 转写任务（测试里 await transcribe.idle() 等后台转写跑完） */
   transcribe: TranscribeService;
+  /** 每日备份（测试里 runOnce / idle） */
+  dailyBackup: DailyBackup;
   /** 数据体检（任务 A3） */
   doctor: DataDoctor;
   isReady(): boolean;
@@ -310,6 +348,8 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   });
   let ready = false;
   let wiki: WikiIndexService | null = null;
+  /** 最近一次有请求的时间（每日备份挑空闲时跑） */
+  let lastActivity = Date.now();
   let doctor: DataDoctor | null = null;
 
   const settings = settingsRepo(repo.db);
@@ -355,6 +395,7 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     extensions,
     isReady: () => ready,
     onCall: (r) => {
+      lastActivity = Date.now();
       doctor?.noteActivity();
       // 裸 SQL 由 timedSql 记（带表名）；老通道的失败多是界面探测性的 SQL，不记
       if (r.op.startsWith('x.sql.') || r.op.startsWith('x.diag.')) return;
@@ -366,7 +407,17 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     },
   });
 
-  const schemaMigrated = opts.migrate !== false ? await migrateSchema(repo, note) : false;
+  let schemaMigrated = false;
+  if (opts.migrate !== false) {
+    try {
+      schemaMigrated = await migrateSchema(repo, note, opts.dbFile === ':memory:' ? null : preMigrationBackupsDir(dataDir));
+    } catch (e) {
+      // 迁移前备份失败（MigrationBackupError）或迁移本身失败：关库抛出，一条后续都不做。
+      // 进程入口见到 MigrationBackupError 就起 startBlockedService，不退出重启
+      repo.close();
+      throw e;
+    }
+  }
   // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
   registerRewritePage(intents, repo.db);
   // wiki 写入命令的事务（任务 14）：收尾改了地图坐标的设置行就发 setting 变更
@@ -428,19 +479,49 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   else if (schemaMigrated) runDoctor('schema-migration');
   if (autoDoctor) dataDoctor.startWeekly();
 
-  const migrator = new ContentMigrator({ db: repo.db, intents, bus, note });
+  const dailyOn = opts.backups?.daily ?? !opts.dbFile;
+  const daily = new DailyBackup({
+    dir: dailyBackupsDir(dataDir),
+    exclusive: (fn) => repo.exclusive(fn),
+    lastActivity: () => lastActivity,
+    note,
+    ...(opts.backups?.firstDelayMs !== undefined ? { firstDelayMs: opts.backups.firstDelayMs } : {}),
+    ...(opts.backups?.idleMs !== undefined ? { idleMs: opts.backups.idleMs } : {}),
+    ...(opts.backups?.intervalMs !== undefined ? { intervalMs: opts.backups.intervalMs } : {}),
+  });
+  if (dailyOn) daily.start();
+
+  const migrator = new ContentMigrator({
+    db: repo.db,
+    intents,
+    bus,
+    note,
+    plan: (root, message, fn) => wikiWrites.runPlan(root, message, fn),
+    // 只改内容的迁移改过的页：进服务索引、发批次（服务自己写的盘监听不报）
+    afterWrite: async (root, rels) => {
+      if (wikiIndex.currentRoot === root) await wikiIndex.applyWrite(rels, { origin: 'service', requestId: null });
+      else bus.resync('wiki', 'content-migration');
+    },
+  });
   let unsubscribeRoot = () => {};
+  let unsubscribePaths = () => {};
   if (opts.contentMigrations !== false) {
-    // 内容迁移改了页面：对一次账
+    // 内容迁移改了页面（含挪文件的事务）：对一次账
     const migrate = () =>
       void migrator.schedule().then(() => {
-        if ((migrator.lastResult?.changed.length ?? 0) > 0) runDoctor('content-migration');
+        const r = migrator.lastResult;
+        if (r && (r.changed.length > 0 || r.planned > 0)) runDoctor('content-migration');
       });
     migrate();
-    // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
     unsubscribeRoot = bus.subscribe((m) => {
-      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) migrate();
+      if (m.type !== 'changes') return;
+      // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
+      if (m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) migrate();
+      // 挪动 / 改名（写入命令或监听认出的）：计划文件夹对回登记表
+      else if (m.changes.some((c) => c.op === 'move')) migrator.noteMoves();
     });
+    // 外部又按老结构写了（sources/ 下的内容总结、.data/plan.json）：重跑对应的迁移
+    unsubscribePaths = wikiIndex.onWatchedPaths((rels) => migrator.notePaths(rels));
   }
 
   return {
@@ -452,18 +533,52 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
     wiki: wikiIndex,
     migrator,
     transcribe,
+    dailyBackup: daily,
     doctor: dataDoctor,
     isReady: () => ready,
     close() {
       ready = false;
+      daily.close();
       dataDoctor.close();
       // 欠着的停笔提交不补：下一次提交（git add -A）会一并收进去
       wikiWrites.close();
       transcribe.close();
       wikiIndex.close();
       unsubscribeRoot();
+      unsubscribePaths();
+      migrator.close();
       server.closeAll();
       repo.close();
     },
   };
+}
+
+/**
+ * 迁移前备份失败后，进程入口起的「停住的服务」：不开库，契约操作回「服务还在启动」（system.info 回 ready: false），
+ * 裸 SQL 与老命令回这句原因。不退出是因为退出会被主进程按退避反复拉起，界面只看到一直在启动、看不到原因；
+ * 界面的 getDb() 也就迁不了这个库（它的迁移不备份）。用户腾出空间后重启 app 再来一次。
+ */
+export function startBlockedService(opts: { appVersion: string; reason: string }): Pick<KnowledgeService, 'server' | 'bus' | 'isReady' | 'close'> {
+  const bus = new ChangeBus(randomUUID());
+  const blocked = () => {
+    throw new ApiError('unavailable', opts.reason);
+  };
+  const server = new ServiceServer({
+    handlers: {
+      'system.info': async () => ({
+        apiVersion: API_VERSION,
+        appVersion: opts.appVersion,
+        dbVersion: 0,
+        wikiRoot: null,
+        uiLanguage: 'zh' as const,
+        ready: false,
+      }),
+    },
+    bus,
+    extensions: Object.fromEntries(
+      ['x.sql.load', 'x.sql.select', 'x.sql.execute', 'x.cmd'].map((op) => [op, { callers: ['ui', 'service'] as const, handler: async () => blocked() }]),
+    ) as ExtensionOps,
+    isReady: () => false,
+  });
+  return { server, bus, isReady: () => false, close: () => server.closeAll() };
 }

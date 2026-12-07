@@ -21,7 +21,6 @@
     "createExcerptFailed": "Couldn't create the excerpt page. Try again.",
     "createOutputFailed": "Couldn't create the page. Try again.",
     "titleRule": "Titles can't contain / \\ : * ? \" < > | or start with .",
-    "noFreeFileName": "Couldn't find a free file name for “{{title}}”",
     "caseOnly": "Changing only letter case isn't supported yet",
     "pageNameTaken": "A page named “{{title}}” already exists",
     "topicNameTaken": "A topic named “{{title}}” already exists",

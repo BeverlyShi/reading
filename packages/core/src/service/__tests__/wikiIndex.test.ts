@@ -96,6 +96,8 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  // 后台的内容迁移会先打 git 回滚点：等它跑完再删目录，否则 git 还在写 .git/objects
+  await svc?.migrator.idle();
   svc?.close();
   svc = null;
   await fs.rm(dataDir, { recursive: true, force: true });
@@ -255,6 +257,8 @@ describe('外部改盘 → 按页增量的变更批次', () => {
       expect(await client.call('settings.get', { key: 'wiki_root' })).toBe(other);
       await expect(connect(s, 'mcp').call('system.setWikiRoot', { path: other })).rejects.toMatchObject({ code: 'forbidden' });
     } finally {
+      // 换根会给新根排一轮内容迁移（先打 git 回滚点）：等它跑完再删
+      await s.migrator.idle();
       await fs.rm(other, { recursive: true, force: true });
     }
   });

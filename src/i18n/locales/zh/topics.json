@@ -21,7 +21,6 @@
     "createExcerptFailed": "新建摘录页失败，请重试",
     "createOutputFailed": "新建页面失败，请重试",
     "titleRule": "标题不能包含 / \\ : * ? \" < > | ，也不能以 . 开头",
-    "noFreeFileName": "「{{title}}」找不到能落脚的文件名",
     "caseOnly": "暂不支持只改大小写",
     "pageNameTaken": "已有同名页面「{{title}}」",
     "topicNameTaken": "已有同名主题「{{title}}」",

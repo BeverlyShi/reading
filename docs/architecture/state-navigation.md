@@ -431,10 +431,8 @@ toast「已取消订阅… · 撤销」；窗口内退出 app 则这次取消不
   （界面 toast「已有新改动，无法撤销」）。条目 id 按「行内容 + 顺序」跨重读接回（`rebaseTodoIds`）。
 - App 级 `hooks/useTodoAutoComplete.ts`（App 里挂一次）：跟着 `wikiStore.root` 调 `setRoot`，窗口聚焦重读（2 秒节流），
   并订阅索引做随主题自动完成（规则见 data-model）。
-- App 级 `hooks/useSourcePageMigration.ts`（App 里挂一次）：wiki 根与它的索引就绪、文件树里有 `sources/*.md` 就把内容总结迁成总结
-  （口径见 data-model「内容总结迁成总结」）。动一页前 `discardWikiWrites`，改写完 `resumeWikiWrites` + `noteExternalWrite`
-  （打开中的编辑器就地重读；手上有没落盘的改动就挂撞写提示条）；迁完 `wikiStore.noteRelMoves` 广播 `lastRelMoves`：
-  `WikiPageShell` 对每条派 `renameRel` 换开着的标签，App 用导航栈的 `rewrite` 把停在旧页的那几屏换成新路径（总结走 `outputDoc`）。
+- 内容总结迁成总结（原 App 级 `hooks/useSourcePageMigration.ts`）2026-12 搬进知识库服务（内容版本 3，见
+  [knowledge-service.md](knowledge-service.md) 第 9 节）；挪动经变更批次的 move 发给界面，开着的标签与导航栈跟着换 rel 随任务 14b 接上。
 - App 级 `hooks/useKnowledgeTopicMigration.ts`（App 里挂一次，紧跟上一条）：wiki 根与索引就绪、且没有待迁的 `sources/*.md` 时，
   把概念 / 实体页头 `book_ids` 改成正文书引用行、parent 只留一个主题、老页推一次主题（口径见 data-model「概念 / 实体归到主题下」）。
   只改文件内容不搬家：动一页前后同样 `discardWikiWrites` / `resumeWikiWrites` + `noteExternalWrite`，改完刷树与索引，不广播 `lastRelMoves`。

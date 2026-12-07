@@ -192,9 +192,13 @@ function isTopicDocument(content: string): boolean {
   }
 }
 
-/** 临时文件与目标同目录，rename 只在整篇写完后替换，避免读到半份 JSON */
-async function writeTopicDocument(target: string, content: string): Promise<void> {
-  const temp = path.join(path.dirname(target), `.topic-write-${process.pid}-${randomUUID()}.tmp`);
+/**
+ * 原子写：写同目录的隐藏临时文件（`.` 开头，文件监听、列树、索引都不看，见 watch.ts 的 isIgnoredWikiRel）、
+ * fsync、再改名盖过去。写到一半出错（磁盘满、进程被杀）原文件一个字节都不动，读的人只会看到旧版或新版整篇。
+ * 出错时删掉临时文件、原样抛出（调用方包成自己的文案）。
+ */
+export async function atomicWriteFile(target: string, content: string, tempPrefix = '.page-write'): Promise<void> {
+  const temp = path.join(path.dirname(target), `${tempPrefix}-${process.pid}-${randomUUID()}.tmp`);
   try {
     const handle = await fs.open(temp, 'wx');
     try {
@@ -206,6 +210,15 @@ async function writeTopicDocument(target: string, content: string): Promise<void
     await fs.rename(temp, target);
   } catch (e) {
     await fs.rm(temp, { force: true }).catch(() => {});
+    throw e;
+  }
+}
+
+/** 主题原生文档同样原子写，避免读到半份 JSON */
+async function writeTopicDocument(target: string, content: string): Promise<void> {
+  try {
+    await atomicWriteFile(target, content, '.topic-write');
+  } catch (e) {
     throw new Error(tr(`保存主题原生文档失败: ${errText(e)}`, `Failed to save topic document: ${errText(e)}`));
   }
 }
@@ -370,12 +383,48 @@ export async function wikiWriteFile(root: string, rel: string, content: string, 
       throw new Error(tr('主题已使用原生文档，不能写入 Markdown', "This topic uses a native document; Markdown can't be written to it"));
     }
     try {
-      await fs.writeFile(p, content);
+      await atomicWriteFile(p, content);
     } catch (e) {
       throw new Error(tr(`写入 ${rel} 失败: ${errText(e)}`, `Failed to write ${rel}: ${errText(e)}`));
     }
   }
   if (commit ?? true) await gitCommit(await canonicalRoot(root), `wiki: 更新 ${rel}`); // i18n-exception: git 提交信息
+}
+
+/**
+ * 改写之前打一个回滚点（任务 A2，内容迁移器每轮开始前调）：把工作区现状提交一次，再在 HEAD 上打轻量标签。
+ * 标签名已被占（上次那轮没跑完、这次重跑）且指的就是当前 HEAD 时直接沿用；指的是别的提交就加 `-2`、`-3`……，
+ * 最早那个回滚点不覆盖。返回打上（或沿用）的标签名。
+ *
+ * 与 gitCommit 不同：这里任何一步失败都抛错——没有回滚点就不该去改写用户的文件。
+ */
+export async function wikiSnapshotTag(root: string, tag: string, message: string): Promise<string> {
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(tag)) throw new Error(`标签名不合法：${tag}`);
+  const rootC = await canonicalRoot(root);
+  const prev = commitQueues.get(rootC) ?? Promise.resolve();
+  const next = prev.then(async () => {
+    await ensureGitignoreAt(rootC).catch(() => {});
+    if (!(await present(path.join(rootC, '.git')))) await runGit(rootC, ['init']);
+    await runGit(rootC, ['add', '-A']);
+    const dirty = await runGit(rootC, ['status', '--porcelain']);
+    const hasHead = await runGit(rootC, ['rev-parse', '--verify', '-q', 'HEAD']).then(() => true, () => false);
+    if (dirty || !hasHead) {
+      await runGit(rootC, ['-c', 'user.name=wiki', '-c', 'user.email=wiki@local', 'commit', '--allow-empty', '-m', message]);
+    }
+    const head = await runGit(rootC, ['rev-parse', 'HEAD']);
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? tag : `${tag}-${n}`;
+      const at = await runGit(rootC, ['rev-parse', '--verify', '-q', `refs/tags/${name}^{commit}`]).catch(() => null);
+      if (at === head) return name;
+      if (at === null) {
+        await runGit(rootC, ['tag', name, head]);
+        return name;
+      }
+    }
+  });
+  // 后面排队的提交不因这里失败而断
+  commitQueues.set(rootC, next.then(() => {}, () => {}));
+  return next;
 }
 
 /** 单独提交一次工作区（git add -A 全量）。没有待提交内容时是空转 */
@@ -632,6 +681,12 @@ const GITIGNORE_TEXTS_COMMENT = '# 以下由深读 app 维护：PDF、EPUB、转
 /** 文字版目录（见 bookTexts.ts）：派生数据，不进版本历史 */
 export const GITIGNORE_TEXTS_PATTERNS = ['.reading/texts/'];
 
+// i18n-exception: 写进用户 wiki 的 .gitignore 注释（落盘数据）
+const GITIGNORE_TEMP_COMMENT = '# 以下由深读 app 维护：原子写的临时文件，写完即改名，不进 git';
+
+/** 原子写的临时文件（`.page-write-*.tmp`、`.topic-write-*.tmp`）：停笔提交的 git add -A 撞上写到一半的也不收 */
+export const GITIGNORE_TEMP_PATTERNS = ['.*.tmp'];
+
 /** 一段由 app 维护的规则：已有的行不重复写，缺的连同注释（注释也缺时）追加 */
 function missingSection(have: Set<string>, comment: string, patterns: string[]): string[] {
   const missing = patterns.filter(line => !have.has(line));
@@ -653,6 +708,7 @@ async function ensureGitignoreAt(rootC: string): Promise<boolean> {
     ...missingSection(have, GITIGNORE_COMMENT, GITIGNORE_PATTERNS),
     ...missingSection(have, GITIGNORE_ASSETS_COMMENT, GITIGNORE_ASSET_PATTERNS),
     ...missingSection(have, GITIGNORE_TEXTS_COMMENT, GITIGNORE_TEXTS_PATTERNS),
+    ...missingSection(have, GITIGNORE_TEMP_COMMENT, GITIGNORE_TEMP_PATTERNS),
   ];
   if (lines.length === 0) return false;
   const lead = existing === '' ? '' : existing.endsWith('\n') ? '\n' : '\n\n';

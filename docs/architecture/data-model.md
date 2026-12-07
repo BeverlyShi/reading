@@ -171,10 +171,14 @@ App 级 `hooks/useKnowledgeTopicMigration.ts`（挂法同 `useSourcePageMigratio
 ### 内容总结迁成总结（2026-10-10，内容总结退役 · 批 ②A）
 
 内容总结（`sources/*.md`，页头 `book_id`）退役，全库只剩 总结 / 概念 / 实体（+ 摘录）。②A 做存量迁移；②B 去掉界面入口
-（见下「批 ②B」）。外部 AI 经 MCP 仍可能往 `sources/` 写新页，所以迁移**不是一次性的**——App 级 `hooks/useSourcePageMigration.ts`
-在 wiki 根就绪、该根索引建好后，只要文件树里有 `sources/*.md` 就迁（每次打开 app 扫一遍；app 开着时外部 AI 经 MCP
-新写出来的，文件树一刷新同样触发）。同一时刻只跑一轮，跑的期间又被触发就跑完再扫。逻辑在
-`services/topics/migrateSourcePages.ts`，每篇 `sources/X.md`（书 B）：
+（见下「批 ②B」）。外部 AI 经 MCP 仍可能往 `sources/` 写新页，所以迁移**不是一次性的**。
+
+> 2026-12（架构任务 10）：迁移搬进知识库服务，是内容版本 3（`packages/core/src/service/migrations/sourcePages.ts`）：
+> 服务启动时按版本跑，之后服务盯着 `sources/*.md`（文件监听、写入命令写的路径）再迁；每篇一条写入事务（挪文件、改反链、
+> 状态改键要么全成要么全回滚），不再 toast。新布局落进书所在的主题文件夹（页头不写 topic）。界面的 `useSourcePageMigration`
+> 与 `services/topics/migrateSourcePages.ts` 已删；下面是原口径，服务照搬（见 [knowledge-service.md](knowledge-service.md) 第 9 节）。
+
+原界面实现每篇 `sources/X.md`（书 B）：
 
 - **挂哪个主题**：`buildBookTopicIndex(index).get(B)[0]`——主题按标题 zh 排序，取排第一的那个，只挂这一个，
   写进页头 `relations.parent`；原 parent 里指向主题的值去掉，指向别的页面的保留在后。书不在任何主题里就 `parent: []`。
