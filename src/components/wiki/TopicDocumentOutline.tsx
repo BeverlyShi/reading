@@ -7,25 +7,39 @@ import { cn } from '@/lib/utils';
 
 type OutlineHeading = { element: HTMLHeadingElement; text: string; level: number };
 
-/** 正文里已渲染的标题（正文变了跟着变）；不向编辑器或磁盘写入目录锚点 */
+/**
+ * 正文里已渲染的标题（正文变了跟着变）；不向编辑器或磁盘写入目录锚点。
+ * 正文每改一下（打字、大页面分帧装正文）DOM 都在变：一帧只重查一次，标题没变就不重渲目录
+ */
 function useOutlineHeadings(body: HTMLElement | null): OutlineHeading[] {
   const [headings, setHeadings] = useState<OutlineHeading[]>([]);
   useEffect(() => {
     if (!body) { setHeadings([]); return; }
     const update = () => {
-      setHeadings(Array.from(body.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6'))
+      const next = Array.from(body.querySelectorAll<HTMLHeadingElement>('h1, h2, h3, h4, h5, h6'))
         .filter(element => element.textContent?.trim())
-        .map(element => ({ element, text: element.textContent!.trim(), level: Number(element.tagName[1]) })));
+        .map(element => ({ element, text: element.textContent!.trim(), level: Number(element.tagName[1]) }));
+      setHeadings(prev => (sameHeadings(prev, next) ? prev : next));
     };
     update();
-    const observer = new MutationObserver(update);
+    let frame = 0;
+    const observer = new MutationObserver(() => {
+      if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; update(); });
+    });
     observer.observe(body, { childList: true, subtree: true, characterData: true });
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); window.cancelAnimationFrame(frame); };
   }, [body]);
   return headings;
 }
 
-/** 读到哪一节：顶端越过滚动容器上沿 offset 的最后一个标题（与 Scrollspy 同一偏移） */
+function sameHeadings(a: OutlineHeading[], b: OutlineHeading[]): boolean {
+  return a.length === b.length && a.every((h, i) => h.element === b[i].element && h.text === b[i].text && h.level === b[i].level);
+}
+
+/**
+ * 读到哪一节：顶端越过滚动容器上沿 offset 的最后一个标题（与 Scrollspy 同一偏移）。
+ * 标题按文档顺序、位置单调递增，二分只量 log n 个；滚动一帧最多算一次
+ */
 function useActiveHeading(headings: OutlineHeading[], scrollRef: RefObject<HTMLDivElement | null>, offset = 64): number {
   const [active, setActive] = useState(0);
   useEffect(() => {
@@ -33,13 +47,20 @@ function useActiveHeading(headings: OutlineHeading[], scrollRef: RefObject<HTMLD
     if (!container || headings.length === 0) { setActive(0); return; }
     const update = () => {
       const top = container.getBoundingClientRect().top + offset;
+      let lo = 0;
+      let hi = headings.length - 1;
       let current = 0;
-      headings.forEach((heading, index) => { if (heading.element.getBoundingClientRect().top <= top) current = index; });
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        if (headings[mid].element.getBoundingClientRect().top <= top) { current = mid; lo = mid + 1; } else hi = mid - 1;
+      }
       setActive(current);
     };
-    update();
-    container.addEventListener('scroll', update, { passive: true });
-    return () => container.removeEventListener('scroll', update);
+    // 首次也排到下一帧：刚挂上的整篇正文还没排过版，这里一量就是一次整页强制排版
+    let frame = window.requestAnimationFrame(() => { frame = 0; update(); });
+    const onScroll = () => { if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; update(); }); };
+    container.addEventListener('scroll', onScroll, { passive: true });
+    return () => { container.removeEventListener('scroll', onScroll); window.cancelAnimationFrame(frame); };
   }, [headings, scrollRef, offset]);
   return active;
 }

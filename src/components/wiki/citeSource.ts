@@ -19,6 +19,7 @@ import type { Editor } from '@tiptap/react';
 import { listCitableBlocks, nativeBlockText, withBlockIdAt, type CitableBlock } from '@/services/wiki/blockIds';
 import { markUserEdit } from '@/services/wiki/pageAttribution';
 import { readFile, writeFile } from '@/services/wiki/wikiService';
+import { completeInitialLoad } from './loadInitialDoc';
 
 /** 当前挂在屏幕上的编辑器：rel → 编辑器实例（主栏与预览栏可能同时开着同一页） */
 const openEditors = new Map<string, Set<Editor>>();
@@ -38,7 +39,10 @@ export function registerWikiEditor(rel: string, editor: Editor): () => void {
 
 /** 这一页现在开着的编辑器（导出供测试钉住口径） */
 export function openEditorsFor(rel: string): Editor[] {
-  return [...(openEditors.get(rel) ?? [])];
+  const editors = [...(openEditors.get(rel) ?? [])];
+  // 要往这页里读写了：大页面还在分帧装正文的，先装完（见 loadInitialDoc）
+  for (const editor of editors) completeInitialLoad(editor);
+  return editors;
 }
 
 /** 能打块 id 的块：与 WikiEditor 的 isBlockIdType 同口径 */
