@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@reading/core/api';
 import { McpToolError } from '@reading/core/tools';
 
-import { routeToolCalls, setToolServiceClient } from '../toolService.js';
+import { routeToolCalls, serviceDeps, setToolServiceClient } from '../toolService.js';
 
 afterEach(() => setToolServiceClient(null));
 
@@ -33,5 +33,20 @@ describe('routeToolCalls', () => {
     const err = await routeToolCalls(vi.fn())('edit_page', { action: 'edit' }).catch(e => e as Error);
     expect(err).toBeInstanceOf(McpToolError);
     expect((err as Error).message).toBe('找不到这一页');
+  });
+});
+
+describe('serviceDeps', () => {
+  it('识字回写逐页文字：接上服务走 books.savePages，没接上调原来的实现', async () => {
+    const local = vi.fn().mockResolvedValue(undefined);
+    const deps = serviceDeps({ saveBookPages: local } as never);
+    await deps.saveBookPages!('b1', [{ page: 1, text: '一' }]);
+    expect(local).toHaveBeenCalledTimes(1);
+
+    const call = vi.fn().mockResolvedValue(null);
+    setToolServiceClient({ call } as never);
+    await deps.saveBookPages!('b1', [{ page: 2, text: '二' }]);
+    expect(call).toHaveBeenCalledWith('books.savePages', { id: 'b1', pages: [{ page: 2, text: '二' }] });
+    expect(local).toHaveBeenCalledTimes(1);
   });
 });
