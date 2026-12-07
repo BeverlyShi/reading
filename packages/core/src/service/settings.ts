@@ -55,8 +55,8 @@ export function settingsRepo(db: SqlExecutor) {
       return out;
     },
     async get(key: string): Promise<unknown> {
-      const raw = (await this.getRaw([key])).get(key);
-      return decodeSetting(key, raw);
+      const rows = await db.select<Array<{ value: string | null }>>('SELECT value FROM settings WHERE key = ?', [key]);
+      return decodeSetting(key, rows[0]?.value);
     },
     async getMany(keys: string[]): Promise<Record<string, unknown>> {
       const raw = await this.getRaw(keys);
@@ -72,7 +72,8 @@ export function settingsRepo(db: SqlExecutor) {
     },
     async remove(key: string): Promise<boolean> {
       const r = await db.execute('DELETE FROM settings WHERE key = ?', [key]);
-      return r.rowsAffected > 0;
+      // 个别执行器不报影响行数：当作删掉了（多发一条 remove 变更无害）
+      return r?.rowsAffected === undefined ? true : r.rowsAffected > 0;
     },
   };
 }

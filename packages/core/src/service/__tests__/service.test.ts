@@ -42,6 +42,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   svc.close();
+  // 诊断日志是异步追加的：写完再删目录
+  await diag.flush();
   await fs.rm(dataDir, { recursive: true, force: true });
 });
 
