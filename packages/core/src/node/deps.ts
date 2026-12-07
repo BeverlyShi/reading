@@ -17,7 +17,7 @@ import path from 'node:path';
 import { createNodeHttp, resolveApiKey } from './http.js';
 import { createNodeRetrievalPortsWithProbe } from './retrievalPorts.js';
 import { createNodeSearchBooks } from './searchBooks.js';
-import { bookPagesStatements, listBookPages, type BookPage, type BookPageInput } from '../bookPages.js';
+import { bookPagesFailedStatements, bookPagesStatements, listBookPages, type BookPage, type BookPageInput } from '../bookPages.js';
 import type { SqlExecutor } from '../db/types.js';
 import { bookChaptersFromDb } from '../tools/bookChapters.js';
 import { DIGEST_DIR, digestRel, isDigestDate, isFolderSummaryPage, parentTopicsOf, parseDigestFile } from '../tools/digest.js';
@@ -108,10 +108,17 @@ export async function listBookPagesFromDb(db: SqlExecutor, bookId: string): Prom
 }
 
 /** 整本重写逐页文字：一个事务里先删后插（与 app 侧 executeBatchAtomic 同一套语句） */
-export async function saveBookPagesToDb(db: SqlExecutor, bookId: string, pages: readonly BookPageInput[]): Promise<void> {
+export async function saveBookPagesToDb(
+  db: SqlExecutor,
+  bookId: string,
+  pages: readonly BookPageInput[],
+  opts: { failed?: boolean } = {},
+): Promise<void> {
   await db.execute('BEGIN IMMEDIATE');
   try {
-    for (const st of bookPagesStatements(bookId, pages)) await db.execute(st.sql, st.params);
+    // failed：补抽失败，整本换成失败哨兵（以后不再补抽）
+    const statements = opts.failed ? bookPagesFailedStatements(bookId) : bookPagesStatements(bookId, pages);
+    for (const st of statements) await db.execute(st.sql, st.params);
     await db.execute('COMMIT');
   } catch (e) {
     await db.execute('ROLLBACK').catch(() => {});

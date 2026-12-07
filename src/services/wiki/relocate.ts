@@ -21,12 +21,12 @@
  */
 
 import { remapAllSavedTabs } from '@/components/wiki/pageTabsStorage';
-import { clearBookLocations, rekeyBookLocations } from '@/services/bookLocationService';
+import { notifyBookLocationsChanged } from '@/services/bookLocationService';
 import { forgetTreeOrder, rekeyTreeOrder } from '@/services/topics/topicTreeOrder';
 import { isTauri } from '@/services/env';
 import { rewriteRecentRels } from '@/services/recent/recentStore';
 import { remapKnowledgeMapIds } from '@/services/wiki/knowledgeMapStorage';
-import { moveRelStates, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
+import { clearRemovedLocations, moveRelStates, noteAppRewrite, type PageAttributionPorts } from '@/services/wiki/pageAttribution';
 import { applyRelMoves, excerptRelForSource } from '@/services/wiki/wikiLayout';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { commitWiki, moveEntry, readFile, writeFile } from '@/services/wiki/wikiService';
@@ -100,12 +100,17 @@ export async function rekeyRelState(root: string, mapping: ReadonlyArray<RelMove
   const map = (rel: string) => applyRelMoves(rel, moves);
 
   const local = !opts.serviceApplied;
-  if (local) await step('wiki_page_state', () => moveRelStates(root, moves, opts.statePorts));
+  // 页面状态改键与原文位置换前缀是同一次记账（files.noteLocalChanges，一个事务）
+  if (local) {
+    await step('wiki_page_state + book locations', async () => {
+      await moveRelStates(root, moves, opts.statePorts);
+      notifyBookLocationsChanged();
+    });
+  }
   if (local && isTauri()) await step('knowledge map', () => remapKnowledgeMapIds(root, map));
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => map(rel) ?? rel));
   await step('saved tabs', () => remapAllSavedTabs(map));
   await step('recent', () => rewriteRecentRels(root, rel => map(rel) ?? rel));
-  if (local) await step('book locations', () => rekeyBookLocations(moves, root));
   if (local) await step('tree order', () => rekeyTreeOrder(root, moves));
 
   if (opts.notifyOpenViews !== false) {
@@ -136,7 +141,12 @@ export async function relocateRemoved(
   await step('topic pins', () => useTopicPinsStore.getState().rewriteRels(root, rel => (isGone(rel) ? null : rel)));
   await step('saved tabs', () => remapAllSavedTabs(rel => (isGone(rel) ? false : null)));
   await step('recent', () => rewriteRecentRels(root, rel => (isGone(rel) ? null : rel)));
-  if (local) await step('book locations', () => clearBookLocations(gone));
+  if (local) {
+    await step('book locations', async () => {
+      await clearRemovedLocations(root, gone);
+      notifyBookLocationsChanged();
+    });
+  }
   if (local) await step('tree order', () => forgetTreeOrder(root, gone));
   if (opts.refresh !== false) await step('refresh', () => refreshAfterChange());
 }

@@ -18,6 +18,7 @@ import { SETTINGS_OPS } from './ops/settings.js';
 import { SYSTEM } from './ops/system.js';
 import { TOOLS_OPS } from './ops/tools.js';
 import { TOPICS } from './ops/topics.js';
+import { TRANSLATIONS } from './ops/translations.js';
 import { UI_OPS } from './ops/ui.js';
 
 /** 服务实现的操作（客户端 → 服务） */
@@ -27,6 +28,7 @@ export const SERVICE_OPS = {
   ...FILES,
   ...LIBRARY,
   ...PHOTOS,
+  ...TRANSLATIONS,
   ...FEEDS,
   ...SETTINGS_OPS,
   ...SYSTEM,

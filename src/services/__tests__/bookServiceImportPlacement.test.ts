@@ -8,8 +8,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({
   folderRoot: null as string | null,
   invoke: vi.fn(),
-  execute: vi.fn(async () => ({ rowsAffected: 1 })),
-  select: vi.fn(async (_sql: string, _params?: unknown[]) => [] as unknown[]),
   placeNewBook: vi.fn(),
   removeBookFiles: vi.fn(async () => {}),
   deepParse: vi.fn(async () => ({ totalChars: 10, rawText: '' })),
@@ -17,7 +15,8 @@ const h = vi.hoisted(() => ({
 
 vi.mock('@/platform', () => ({ invoke: h.invoke }));
 vi.mock('@/services/env', () => ({ isDesktop: () => true }));
-vi.mock('@/services/db', () => ({ getDb: async () => ({ execute: h.execute, select: h.select }) }));
+// 库读写经契约（架构 v2 任务 B4）：getApi 换成录音桩
+vi.mock('@/services/api', async () => (await import('./libraryApiStub')).libraryApiModule());
 vi.mock('@/services/parsers', () => ({
   hasParserFor: (path: string) => !/\.(jpg|docx)$/i.test(path),
   getParser: () => ({
@@ -30,11 +29,12 @@ vi.mock('@/stores/wikiStore', () => ({ useWikiStore: { getState: () => ({ root: 
 vi.mock('@/services/wiki/wikiLayoutFlag', () => ({ isWikiLayoutV2: (root: string) => root === h.folderRoot }));
 
 import { importBook, removeBook } from '../bookService';
+import { libraryApi } from './libraryApiStub';
 
 beforeEach(() => {
   vi.clearAllMocks();
   h.folderRoot = null;
-  h.select.mockImplementation(async () => []);
+  libraryApi.reset();
   h.invoke.mockImplementation(async (cmd: string) => {
     if (cmd === 'file_sha1') return 'hash-1';
     if (cmd === 'download_remote_pdf') return '/data/pdfs/abc.pdf';
@@ -69,7 +69,7 @@ describe('importBook 落盘', () => {
     });
     expect(h.placeNewBook).not.toHaveBeenCalled();
     expect(book).toMatchObject({ relPath: 'AI/论文.pdf', fileHash: 'hash-1', filePath: '/wiki/AI/论文.pdf' });
-    expect(h.execute).toHaveBeenCalledWith('UPDATE books SET rel_path = ?, file_hash = ? WHERE id = ?', ['AI/论文.pdf', 'hash-1', book.id]);
+    expect(libraryApi.argsOf('books.patch')).toEqual({ id: book.id, patch: { relPath: 'AI/论文.pdf', fileHash: 'hash-1' } });
   });
 
   it('新布局：没有解析器的格式只存放不解析，文件名连扩展名当标题，source_hash 记下来', async () => {
@@ -78,23 +78,22 @@ describe('importBook 落盘', () => {
     expect(book).toMatchObject({ format: 'file', title: '报告.docx' });
     expect(h.deepParse).not.toHaveBeenCalled();
     expect(h.placeNewBook).toHaveBeenCalled();
-    const insert = (h.execute.mock.calls as unknown as Array<[string, unknown[]]>).find(call => call[0].includes('INSERT INTO books'))!;
-    expect(insert[1]).toContain('hash-1');
+    expect(libraryApi.argsOf('books.create')?.book.sourceHash).toBe('hash-1');
     const image = await importBook({ type: 'path', path: '/Users/me/IMG_1.JPG' });
     expect(image.format).toBe('image');
   });
 
   it('新布局：撞重复时报出已有的那本，调用方才能决定跳过还是加引用', async () => {
     h.folderRoot = '/wiki';
-    h.select.mockImplementation(async (sql: string) => (sql.includes('file_hash') ? [{ id: 'old' }] : []));
+    libraryApi.on('books.findDuplicate', a => (a.hashes ? 'old' : null));
     await expect(importBook({ type: 'path', path: '/elsewhere/任意.mp3' })).rejects.toMatchObject({ message: 'DUPLICATE', existingBookId: 'old' });
   });
 
   it('新布局：内容指纹撞上库里已有的书 → DUPLICATE，不落库', async () => {
     h.folderRoot = '/wiki';
-    h.select.mockImplementation(async (sql: string) => (sql.includes('file_hash') ? [{ id: 'old' }] : []));
+    libraryApi.on('books.findDuplicate', a => (a.hashes ? 'old' : null));
     await expect(importBook({ type: 'path', path: '/elsewhere/同一份.pdf' })).rejects.toThrow('DUPLICATE');
-    expect(h.execute).not.toHaveBeenCalled();
+    expect(libraryApi.called('books.create')).toBe(false);
   });
 
   it('新布局的网址 PDF：复制进 wiki 后，等正文解析完删掉 pdfs/ 里下载的那份', async () => {
@@ -114,14 +113,14 @@ describe('importBook 落盘', () => {
 });
 
 describe('removeBook 清理', () => {
-  const row = (over: Record<string, unknown>) => ({ file_path: '/x', format: 'pdf', source_url: null, media_path: null, rel_path: null, ...over });
-  const sqls = () => (h.execute.mock.calls as unknown[][]).map(call => String(call[0]));
+  const meta = (over: Record<string, unknown>) => libraryApi.on('books.get', () => ({ filePath: '/x', format: 'pdf', sourceUrl: null, mediaPath: null, relPath: null, ...over }));
+  const writes = () => libraryApi.calls.filter(c => c.op !== 'books.get');
   const invoked = () => (h.invoke.mock.calls as unknown[][]).map(call => call[0]);
 
   it('不分布局都补齐漏删：文章图片、播客缓存；全文检索行与订阅条目的已收录指向由删书命令在服务里一并清（界面不再发 SQL）', async () => {
-    h.select.mockImplementation(async () => [row({ format: 'transcript', media_path: '/cache/transcribe/ab/audio.mp3' })]);
+    meta({ format: 'transcript', mediaPath: '/cache/transcribe/ab/audio.mp3' });
     await removeBook('b1');
-    expect(sqls()).toEqual([]);
+    expect(writes()).toEqual([]);
     expect(h.invoke).toHaveBeenCalledWith('delete_book_with_degrade', { input: { bookId: 'b1' } });
     expect(h.invoke).toHaveBeenCalledWith('remove_article_images', { bookId: 'b1' });
     expect(h.invoke).toHaveBeenCalledWith('remove_transcribe_cache', { mediaPath: '/cache/transcribe/ab/audio.mp3' });
@@ -129,14 +128,14 @@ describe('removeBook 清理', () => {
   });
 
   it('老布局的网址 PDF：按下载路径删 pdfs/ 里那份', async () => {
-    h.select.mockImplementation(async () => [row({ file_path: '/data/pdfs/abc.pdf', source_url: 'https://a.com/p.pdf' })]);
+    meta({ filePath: '/data/pdfs/abc.pdf', sourceUrl: 'https://a.com/p.pdf' });
     await removeBook('b1');
     expect(h.invoke).toHaveBeenCalledWith('remove_downloaded_pdf', { path: '/data/pdfs/abc.pdf' });
   });
 
   it('新布局：删文件夹里的原文与摘录；网址 PDF 的副本在 wiki 里，pdfs/ 里迁移前的那份按网址删（不再拿 wiki 路径去撞主进程）', async () => {
     h.folderRoot = '/wiki';
-    h.select.mockImplementation(async () => [row({ file_path: '/wiki/AI/p.pdf', source_url: 'https://a.com/p.pdf', rel_path: 'AI/p.pdf' })]);
+    meta({ filePath: '/wiki/AI/p.pdf', sourceUrl: 'https://a.com/p.pdf', relPath: 'AI/p.pdf' });
     await removeBook('b1');
     expect(h.removeBookFiles).toHaveBeenCalledWith('/wiki', { id: 'b1', format: 'pdf', relPath: 'AI/p.pdf' });
     expect(h.invoke).toHaveBeenCalledWith('remove_downloaded_pdf', { url: 'https://a.com/p.pdf' });
@@ -145,7 +144,7 @@ describe('removeBook 清理', () => {
 
   it('照片集：数据目录里的缩略图目录照样清', async () => {
     h.folderRoot = '/wiki';
-    h.select.mockImplementation(async () => [row({ format: 'photos', rel_path: '待整理/旅行' })]);
+    meta({ format: 'photos', relPath: '待整理/旅行' });
     await removeBook('p1');
     expect(h.removeBookFiles).toHaveBeenCalledWith('/wiki', { id: 'p1', format: 'photos', relPath: '待整理/旅行' });
     expect(invoked()).toContain('remove_photo_album_files');

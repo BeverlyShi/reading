@@ -1,6 +1,6 @@
 # 后端接口契约（知识库服务 ↔ 客户端）
 
-代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.7.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.1 只改 models.usage 的说明：总计改为全部历史；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance；1.6.0 加了 files.reconcile；1.7.0 加了照片集 photos.* 与阅读计时 progress.saveChapterRead）。
+代码：`packages/core/src/api/`（入口 `@reading/core/api`，浏览器安全）。契约版本 `API_VERSION = 1.8.0`（1.1.0 加了流式操作与 models 领域，见 §2、§13；1.2.0 给 transcribe.start 加了可选 audioUrl、durationMs；1.3.0 加了 wiki 索引给界面的几样，见 §4、§9；1.4.1 只改 models.usage 的说明：总计改为全部历史；1.4.0 加了反向调用 ui.imagePreview / renderPdfPage / importInto；1.5.0 订阅整体搬进服务，加了 feeds.add / refresh / setItemSaved / unseenCount、feeds.items 的 orderBy、feeds.update 的 url、设置 rsshub_instance；1.6.0 加了 files.reconcile；1.7.0 加了照片集 photos.* 与阅读计时 progress.saveChapterRead；1.8.0 把界面剩下的零散读写归并进来（架构 v2 任务 B4）：books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText、books.patch 的导入与位置字段、books.savePages 的 failed、progress.addActiveSeconds、translations.*、topics.legacyGroups、pages.reviewState、files.noteLocalChanges）。
 
 本文是架构评审「实施编排」任务 1 的产物。它定下知识库服务（后端）对外的全部形状：命令与查询、变更推送、
 错误、版本与握手。之后的任务（6 服务进程、7 窄订阅、9 索引搬迁、13–15 工具搬迁、16 去裸 SQL）**只换实现、
@@ -97,7 +97,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 - 查询：所有客户端都能调。
 - 写命令：默认 ui / agent / service。**外部客户端（mcp / relay）只能经 `tools.*` 写**：工具带着给模型的规则
   与确认流程，裸命令没有。
-- 个别命令更窄：`progress.save`、`pages.markReviewed`、`system.setWikiRoot` 只给界面。
+- 个别命令更窄：`progress.save`、`progress.addActiveSeconds`、`pages.markReviewed`、`files.noteLocalChanges`、`translations.save / delete`、`system.setWikiRoot` 只给界面。
 - `models.*` 不对外部客户端开放（会花用户的模型额度）；`models.agentModel`（会带出 Key）与 `models.recordUsage`
   只给内置助手。
 
@@ -158,12 +158,14 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `pages.refresh` | 改 | 全部 | 1.3.0：让服务立刻对一遍盘，不等文件监听的防抖。给 rels 只重读这几页（不存在的当删掉）；不给就列一次树按修改时间对账。返回时这次引起的变更批次已经发出 |
 | `pages.create` | 改 | ui/agent/service | 建一张页面并写进正文：落哪个目录、最终标题由服务按既有起名规则定（撞名带后缀） |
 | `pages.write` | 改 | ui/agent/service | 整份写回一页（含页头）。baseHash = 写之前读到的指纹：与当前内容不符时拒绝（conflict），这就是撞写防护；传 null 表示明知覆盖（用户在冲突提示里选了「保留我的」）。commit 默认 true（git 自动提交） |
+| `pages.reviewState` | 查 | 全部 | 1.8：一页的编辑者归属与审查快照（wiki_page_state 一行）；没有为 null |
 | `pages.markReviewed` | 改 | ui | 把一页当前内容记为已审查（review 回到 clean） |
 | `topics.list` | 查 | 全部 | 全部研究主题 |
 | `topics.get` | 查 | 全部 | 按 rel 取一个主题 |
 | `topics.ofBook` | 查 | 全部 | 一份资料存放在哪个主题（home），以及哪些主题里有它的替身 |
 | `topics.ofBooks` | 查 | 全部 | 批量版 topics.ofBook：bookId → 所在主题 rel（待整理为 null）。书库列表一次取齐用 |
 | `topics.intro` | 查 | 全部 | wiki 根「主题介绍.md」全文；没有返回 null |
+| `topics.legacyGroups` | 查 | 全部 | 1.8：旧分组表（topics）全部行，新建的在前；只给老数据迁移与旧分组名回显 |
 | `topics.summaries` | 查 | 全部 | 总结与它所属的研究主题 |
 | `topics.create` | 改·原子 | ui/agent/service | 新建主题：主题文件 + 旧分组表一行 + 主题介绍补一行 |
 | `topics.rename` | 改·原子 | ui/agent/service | 改名：文件夹、主题文件、旧分组表一起改，并级联改反链与资料归属 |
@@ -177,6 +179,7 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `files.delete` | 改·原子 | ui/agent/service | 删一批东西：资料没有别的主题在用才真删；文件夹不空要 withContents |
 | `files.addAliases` | 改 | ui/agent/service | 在 destDir 放这几份资料的替身 |
 | `files.removeAliases` | 改 | ui/agent/service | 删替身，资料本身不动 |
+| `files.noteLocalChanges` | 改·原子 | ui | 1.8：界面自己经主进程改了盘之后的库内记账，一个事务：userEdits（打用户标、推指纹与快照）、snapshots（只改审查快照）、appRewrites（改写：标位不动）、moves（页面状态改键 + 原文位置换前缀）、removed（原文位置置空） |
 | `files.reconcile` | 改·原子 | ui/agent | 外部改动（访达、助手 bash）之后对账：认挪动 / 改名 / 增删，盘与库的收尾一个事务做完，返回计划与改写了的页（1.6.0，架构 v2 · W2） |
 | `files.import` | 改·长任务 | ui/agent/service | 从外部导入进 destDir：网址、本机文件 / 文件夹、订阅条目。去重同界面；waitMs 内导不完的转后台（结局里 status=background，进度走 job） |
 | `books.list` | 查 | 全部 | 全部资料的元数据（不含封面、目录、进度） |
@@ -190,10 +193,16 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `books.transcript` | 查 | 全部 | 音视频逐句转写 |
 | `books.indexStatus` | 查 | 全部 | 全部资料的索引进度 |
 | `books.imagePreview` | 查 | 全部 | 图片资料缩成长边 maxEdge 的 JPEG；转不了为 null |
-| `books.patch` | 改 | ui/agent/service | 改资料的可编辑字段（只给要改的） |
+| `books.storedText` | 查 | 全部 | 1.8：库里原样存的正文（文章 HTML、音视频简介）；不拼转写稿。没有为 null |
+| `books.transcriptRows` | 查 | 全部 | 1.8：转写句的原样行（整理文字、自然段号、说话人），阅读页分段用 |
+| `books.findDuplicate` | 查 | 全部 | 1.8：导入查重，file_path / source_url / 内容指纹任一命中，返回已有那份的 id |
+| `books.pendingText` | 查 | 全部 | 1.8：启动补齐的候选（pdfPages = 没有逐页文字的 PDF；bookText = 落在 wiki 里、有正文的） |
+| `books.create` | 改 | ui/agent/service | 1.8：导入落一行资料（可带正文） |
+| `books.setContent` | 改 | ui/agent/service | 1.8：整份替换存的正文，可一并改标题 |
+| `books.patch` | 改 | ui/agent/service | 改资料的可编辑字段（只给要改的）；1.8 起可改来源、字数、位置（relPath / fileHash / filePath）、格式 |
 | `books.delete` | 改·原子 | ui/agent/service | 删一份资料：库里的行、原文文件、索引与向量一起删，引用它的页面降级为纯文字 |
 | `books.moveToTopic` | 改·原子 | ui/agent/service | 把资料归到一个主题（挪原文文件 + 改归属）；topic 为 null = 回到待整理。source=user 表示手动归类（AI 以后不挪） |
-| `books.savePages` | 改 | ui/agent/service | 整本重写 PDF 的逐页文字（扫描版识字后回写） |
+| `books.savePages` | 改 | ui/agent/service | 整本重写 PDF 的逐页文字（扫描版识字后回写）；1.8 的 failed = 补抽失败记哨兵 |
 | `progress.get` | 查 | 全部 | 一份资料的阅读进度；没读过为 null |
 | `progress.list` | 查 | 全部 | 全部阅读进度（书库排序、继续阅读用） |
 | `progress.save` | 改 | ui | 保存阅读进度。可以高频调（服务合并写入）；只产生 progress 变更，不动 book |
@@ -204,6 +213,10 @@ rename / delete`、`books.delete`、`books.moveToTopic`。对调用方的承诺�
 | `photos.createAlbum` | 改 | ui/agent/service | 建一个照片集（books 一行）；放进 wiki 文件夹由调用方随后做 |
 | `photos.addVideos` | 改 | ui/agent/service | 登记随照片导进来的视频；已登记过的忽略 |
 | `photos.removeVideos` | 改 | ui/agent/service | 视频不再出现在这个照片集（只删登记，音视频资料还在） |
+| `progress.addActiveSeconds` | 改 | ui | 1.8：给某一天累加有效阅读秒数 |
+| `translations.list` | 查 | 全部 | 1.8：一份资料存下的划词翻译，新的在前 |
+| `translations.save` | 改 | ui | 1.8：存一条翻译 |
+| `translations.delete` | 改 | ui | 1.8：删一条翻译 |
 | `search.library` | 查 | 全部 | 在资料原文里检索（词法 + 语义融合）。bookIds 不给 = 全库可检索的 |
 | `chunks.get` | 查 | 全部 | 按 id 取一个段落块 |
 | `chunks.ofChapter` | 查 | 全部 | 同一章的全部段落块（原文顺序） |

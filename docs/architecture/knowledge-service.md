@@ -53,6 +53,8 @@
 | `system.info`、`system.backup` | 正式实现 |
 | `jobs.list / cancel` | 正式实现（架构 v2 任务 B3，见第 14 节） |
 | `photos.*`、`progress.saveChapterRead` | 正式实现（架构 v2 任务 B3，契约 1.7.0，`core/service/photos.ts`、`library.ts`）：照片集的库读写与阅读计时，原界面 photoService / bookAnalysisService 的裸 SQL 原样搬来；没有服务进程时界面进程内跑同一份。清点、导入、删照片文件仍在主进程 |
+| 1.8 的 `books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText`、`progress.addActiveSeconds`、`topics.legacyGroups`、`translations.*` | 正式实现（架构 v2 任务 B4，`core/service/library.ts`、`translations.ts`）：界面 bookService、bookLocationService、翻译、阅读时长、补抽补生成、转写读侧的裸 SQL 归并成这几样；没有服务进程时界面进程内跑同一份。书库的写经 `libraryDb` 包一层，写了 books / topics 就通知 wiki 索引（原来 x.sql 也这样通知） |
+| `pages.reviewState`、`files.noteLocalChanges` | 正式实现（架构 v2 任务 B4，`node/wikiWriteHandlers.ts`，语句在 `core/wikiWrite/localChanges.ts`）：还由界面经主进程直接写盘的流程（编辑器保存、审查、界面一侧的改名 / 挪动），写完把归属、审查快照、原文位置的记账一个事务交给服务；与写入命令排同一条队 |
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节） |
 | `pages.write / create / markReviewed / relationMap`、`topics.*` 写、`files.mkdir / move / rename / delete / addAliases / removeAliases` | 正式实现（任务 14a，见第 11 节） |
 | `books.rawText / transcript / chapters / pages / indexStatus`、`search.library`、`chunks.*` | 正式实现（任务 15，`node/sourceHandlers.ts`）。取数与无头侧 `core/node/deps.ts` 同一份 SQL，检索与无头侧同一条召回链（向量 + 全文检索 + 精排直接在服务的库上跑）。给模型看的失败（没配向量化 Key、语义检索没跑成）回 `precondition_failed` + `details.reason = 'tool'`，界面 importDeps 还原成 `McpToolError` |

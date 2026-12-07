@@ -1,6 +1,6 @@
 import { isDesktop } from './env';
 import i18n, { currentUiLanguage } from '@/i18n';
-import { getDb } from './db';
+import { getApi } from './api';
 import { chatComplete } from './llm/llmClient';
 import { buildTranslateSystemPrompt, buildTranslateUserPrompt } from './prompts/translation';
 import { getKeychainKey, saveKeychainKey } from './apiKeyStore';
@@ -79,35 +79,7 @@ export async function saveApiKey(key: string): Promise<void> {
 }
 
 
-// ── DB CRUD ────────────────────────────────────────────────────────────────
-
-interface TranslationRow {
-  id: string;
-  book_id: string;
-  source_text: string;
-  target_text: string;
-  context_sentence: string | null;
-  cfi_position: string | null;
-  highlight_type: string;
-  provider: string;
-  created_at: number;
-  is_flashcard: number;
-}
-
-function toTranslation(row: TranslationRow): Translation {
-  return {
-    id: row.id,
-    bookId: row.book_id,
-    sourceText: row.source_text,
-    targetText: row.target_text,
-    contextSentence: row.context_sentence ?? undefined,
-    cfiPosition: row.cfi_position ?? undefined,
-    highlightType: row.highlight_type as 'word' | 'sentence',
-    provider: row.provider,
-    createdAt: row.created_at,
-    isFlashcard: row.is_flashcard === 1,
-  };
-}
+// ── 存档（契约 translations.*） ──────────────────────────────────────────────
 
 export async function saveTranslation(params: {
   bookId: string;
@@ -118,59 +90,18 @@ export async function saveTranslation(params: {
   highlightType: 'word' | 'sentence';
   isFlashcard: boolean;
 }): Promise<Translation> {
-  const id = crypto.randomUUID();
-  const now = Date.now();
-
-  if (isDesktop()) {
-    const db = await getDb();
-    await db.execute(
-      `INSERT INTO translations
-         (id, book_id, source_text, target_text, context_sentence,
-          cfi_position, highlight_type, provider, created_at, is_flashcard)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'deepseek', ?, ?)`,
-      [
-        id, params.bookId, params.sourceText, params.targetText,
-        params.contextSentence ?? null, params.cfiPosition ?? null,
-        params.highlightType, now, params.isFlashcard ? 1 : 0,
-      ],
-    );
+  if (!isDesktop()) {
+    return { id: crypto.randomUUID(), ...params, provider: 'deepseek', createdAt: Date.now() };
   }
-
-  return {
-    id,
-    bookId: params.bookId,
-    sourceText: params.sourceText,
-    targetText: params.targetText,
-    contextSentence: params.contextSentence,
-    cfiPosition: params.cfiPosition,
-    highlightType: params.highlightType,
-    provider: 'deepseek',
-    createdAt: now,
-    isFlashcard: params.isFlashcard,
-  };
+  return getApi().call('translations.save', params);
 }
 
 export async function getBookTranslations(bookId: string): Promise<Translation[]> {
   if (!isDesktop()) return [];
-  const db = await getDb();
-  const rows = await db.select<TranslationRow[]>(
-    'SELECT * FROM translations WHERE book_id = ? ORDER BY created_at DESC',
-    [bookId],
-  );
-  return rows.map(toTranslation);
-}
-
-export async function getAllTranslations(): Promise<Translation[]> {
-  if (!isDesktop()) return [];
-  const db = await getDb();
-  const rows = await db.select<TranslationRow[]>(
-    'SELECT * FROM translations ORDER BY created_at DESC'
-  );
-  return rows.map(toTranslation);
+  return getApi().call('translations.list', { bookId });
 }
 
 export async function deleteTranslation(id: string): Promise<void> {
   if (!isDesktop()) return;
-  const db = await getDb();
-  await db.execute('DELETE FROM translations WHERE id = ?', [id]);
+  await getApi().call('translations.delete', { id });
 }

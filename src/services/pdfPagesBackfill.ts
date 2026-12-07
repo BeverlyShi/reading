@@ -8,26 +8,15 @@
  * 文件找不到或解析失败的书插一行 page = 0 的哨兵（见 core 的 BOOK_PAGES_FAILED_PAGE）：选书只挑
  * 「一行都没有」的，哨兵让它下次启动不再重试；删书随外键清掉，重新导入整本重写时也被删掉。
  */
-import { bookPagesFailedStatements } from '@reading/core/bookPages';
-import { saveBookPages } from './contentRawService';
+import { markBookPagesFailed, saveBookPages } from './contentRawService';
 import { refreshBookText } from './bookTextService';
-import { executeBatchAtomic, getDb } from './db';
+import { getApi } from './api';
 import { isDesktop } from './env';
 import { resolveBookPath } from './sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
 
 /** wiki 根读完后再等这么久才开始，让开启动时的书库加载与迁移 */
 export const BACKFILL_DELAY_MS = 5000;
-
-interface PendingPdfRow {
-  id: string;
-  file_path: string;
-  rel_path: string | null;
-}
-
-const PENDING_SQL = `SELECT id, file_path, rel_path FROM books b
-  WHERE format = 'pdf' AND NOT EXISTS (SELECT 1 FROM book_pages p WHERE p.book_id = b.id)
-  ORDER BY created_at DESC`;
 
 export interface BackfillResult {
   done: string[];
@@ -44,23 +33,21 @@ export async function runPdfPagesBackfill(
 ): Promise<BackfillResult> {
   const result: BackfillResult = { done: [], failed: [] };
   if (!isDesktop()) return result;
-  const db = await getDb();
-  const pending = await db.select<PendingPdfRow[]>(PENDING_SQL);
+  const api = getApi();
+  // 还没有逐页文字（一行都没有，失败哨兵也算有）的 PDF，新导入的在前
+  const pending = await api.call('books.pendingText', { kind: 'pdfPages' });
   if (pending.length === 0) return result;
   const { PdfParser } = await import('./parsers/pdf');
   const parser = new PdfParser();
 
   for (const row of pending) {
     if (isCancelled()) break;
-    if (row.rel_path && !root) continue;
+    if (row.relPath && !root) continue;
     // 选书之后这本可能刚被导入流程写过（或已删），再看一眼
-    const still = await db.select<Array<{ n: number }>>(
-      'SELECT COUNT(*) AS n FROM books b WHERE id = ? AND NOT EXISTS (SELECT 1 FROM book_pages p WHERE p.book_id = b.id)',
-      [row.id],
-    );
-    if (!Number(still[0]?.n)) continue;
+    if (!(await api.call('books.get', { id: row.id }))) continue;
+    if ((await api.call('books.pages', { id: row.id })).length > 0) continue;
 
-    const path = resolveBookPath({ format: 'pdf', filePath: row.file_path, relPath: row.rel_path }, root);
+    const path = resolveBookPath({ format: 'pdf', filePath: row.filePath, relPath: row.relPath }, root);
     let pages: Array<{ page: number; text: string }> | undefined;
     try {
       pages = (await parser.deepParse({ type: 'path', path })).pages;
@@ -72,9 +59,9 @@ export async function runPdfPagesBackfill(
         await saveBookPages(row.id, pages);
         result.done.push(row.id);
         // 逐页文字有了，给助手读的文字版跟着生成（扫描版由主进程跳过）
-        if (row.rel_path) await refreshBookText({ id: row.id, format: 'pdf', filePath: row.file_path, relPath: row.rel_path });
+        if (row.relPath) await refreshBookText({ id: row.id, format: 'pdf', filePath: row.filePath, relPath: row.relPath });
       } else {
-        await executeBatchAtomic(bookPagesFailedStatements(row.id));
+        await markBookPagesFailed(row.id);
         result.failed.push(row.id);
       }
     } catch (err) {

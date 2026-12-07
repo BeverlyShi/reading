@@ -1,13 +1,10 @@
 /**
- * topicOrganize.test.ts — 主题组织 + AI 硬约束验收（BEV-159 / C）
+ * topicOrganize.test.ts — 旧分组表的迁移冻结保护 + 扫描版书名判断
  *
- * 用 node:sqlite（真实 SQLite + 真实迁移链）驱动生产代码，覆盖：
+ * 用 node:sqlite（真实 SQLite + 真实迁移链）驱动，覆盖：
  *   - v22 迁移冻结保护（AC5）：存量主题全部标 'user'、已归类存量书全部钉住；
  *     新库默认 'ai'；迁移幂等。
- *   - 主题组织（AC4）：createTopic/renameTopic 置 source='user'（同名拒绝）；
- *     moveBookToTopic 置 topic_source='user'（钉住）。
- *   - AI 写路径硬约束（AC4）：钉住的书 AI 不挪（保留手动归类、不长新主题）；
- *     未归类书正常聚类且标 'ai'；命中已有主题只复用、绝不改名。
+ * 主题组织（旧分组表的增删改、导入后 AI 自动归类）早已停用，代码随架构 v2 任务 B4 删除，用例一并删掉。
  */
 
 import { describe, it, expect, vi } from 'vitest';
@@ -18,85 +15,6 @@ vi.mock('../env', () => ({ isDesktop: () => true }));
 // bookService 顶层 import parsers/fileService（epubjs/pdfjs/插件），测试不触达，挡掉避免加载
 vi.mock('../parsers', () => ({ getParser: () => { throw new Error('not used in test'); } }));
 vi.mock('../fileService', () => ({ getFileName: (p: string) => p.split('/').pop() ?? p }));
-vi.mock('../translationService', () => ({ getApiKey: async () => 'test-key' }));
-// 模型网关（测试里跑进程内）经 apiKeyStore 读 Key
-vi.mock('../apiKeyStore', () => ({ getKeychainKey: async () => 'test-key', saveKeychainKey: async () => {} }));
-
-// DeepSeek mock：每次调用返回 nextAiTopic 指定的主题（BEV-189 新三字段格式；null = 无法识别）
-let nextAiTopic: string | null = '新主题X';
-vi.mock('../httpClient', () => ({
-  appFetch: async () => ({
-    ok: true,
-    json: async () => ({
-      choices: [{ message: { content: JSON.stringify({
-        summary: '测试摘要', topic: nextAiTopic, isNew: true,
-      }) } }],
-    }),
-  }),
-}));
-
-// 平台层：数据库换成内存库；BEV-298 P1：moveBookToTopic 已搬入主进程单事务命令，invoke 路由到
-// SQL 语义镜像（moveBookRustMock），继续驱动内存库的真实数据变化
-vi.mock('@/platform', async importOriginal => {
-  const { DatabaseSync } = await import('node:sqlite');
-  const sqlite = new DatabaseSync(':memory:');
-  class FakeDb {
-    static async load() { return new FakeDb(); }
-    async execute(sql: string, params?: unknown[]) {
-      if (params && params.length) {
-        const r = sqlite.prepare(sql).run(...(params as never[]));
-        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
-      }
-      sqlite.exec(sql);
-      return { rowsAffected: 0, lastInsertId: 0 };
-    }
-    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
-      return sqlite.prepare(sql).all(...(params as never[])) as T;
-    }
-  }
-  return {
-    ...(await importOriginal<typeof import('@/platform')>()),
-    openDatabase: () => FakeDb.load(),
-    invoke: async (cmd: string, args?: Record<string, unknown>) => {
-      if (cmd === 'move_book_to_topic') {
-        const { simulateMoveBookToTopic } = await import('./moveBookRustMock');
-        return simulateMoveBookToTopic((args as { input: import('./moveBookRustMock').MoveBookInput }).input);
-      }
-      return undefined;
-    },
-  };
-});
-
-import { getDb } from '../db';
-import { getAllTopics, createTopic, renameTopic, moveBookToTopic } from '../bookService';
-import { enqueueLightweightAi } from '../lightweightAiService';
-
-type Db = Awaited<ReturnType<typeof getDb>>;
-
-async function seedTopic(db: Db, id: string, name: string, source: 'ai' | 'user') {
-  await db.execute(
-    'INSERT INTO topics (id, name, source, created_at, updated_at) VALUES (?,?,?,?,?)',
-    [id, name, source, 0, 0],
-  );
-}
-async function seedBook(db: Db, id: string, topicId: string | null, topicSource: 'ai' | 'user' = 'ai') {
-  await db.execute(
-    'INSERT INTO books (id, file_path, title, created_at, topic_id, topic_source) VALUES (?,?,?,?,?,?)',
-    [id, `/${id}.epub`, id, 0, topicId, topicSource],
-  );
-}
-async function bookRow(db: Db, id: string) {
-  const rows = await db.select<Array<{ topic_id: string | null; topic_source: string }>>(
-    'SELECT topic_id, topic_source FROM books WHERE id = ?', [id],
-  );
-  return rows[0];
-}
-/** 跑一次轻量 AI 并等它完成（onComplete 即完成信号） */
-function runAi(bookId: string) {
-  return new Promise<{ topicId: string | null; topicSource: 'ai' | 'user' }>(resolve => {
-    enqueueLightweightAi(bookId, '种子文本', (_id, r) => resolve({ topicId: r.topicId, topicSource: r.topicSource }));
-  });
-}
 
 // ── v22 迁移冻结保护（独立裸库，与 getDb 的共享库无关）─────────────────────────
 
@@ -169,103 +87,6 @@ describe('v22 迁移 = 冻结保护（AC3/AC5）', () => {
     await db.execute('INSERT INTO topics (id, name, created_at, updated_at) VALUES (?,?,0,0)', ['t-new', '新主题']);
     const rows = await db.select<Array<{ source: string }>>("SELECT source FROM topics WHERE id = 't-new'");
     expect(rows[0].source).toBe('ai');
-  });
-});
-
-// ── 主题组织 CRUD（共享 getDb 内存库）────────────────────────────────────────
-
-describe('主题组织：新建 / 改名 / 移动（AC4）', () => {
-  it('createTopic：source=user；同名（含大小写不同）拒绝', async () => {
-    const t = await createTopic('我的研究');
-    const all = await getAllTopics();
-    expect(all.find(x => x.id === t.id)?.source).toBe('user');
-    await expect(createTopic('我的研究')).rejects.toThrow('已存在');
-  });
-
-  it('renameTopic：AI 主题改名后转为 user（手动管理）；撞名拒绝', async () => {
-    const db = await getDb();
-    await seedTopic(db, 't-ai', 'AI聚的主题', 'ai');
-    await renameTopic('t-ai', '改过名的主题');
-    const all = await getAllTopics();
-    const renamed = all.find(x => x.id === 't-ai');
-    expect(renamed?.name).toBe('改过名的主题');
-    expect(renamed?.source).toBe('user');
-    await seedTopic(db, 't-other', '占位主题', 'ai');
-    await expect(renameTopic('t-other', '改过名的主题')).rejects.toThrow('已存在');
-  });
-
-  it('moveBookToTopic：移动即钉住（topic_source=user）；移回未归类同样钉住', async () => {
-    const db = await getDb();
-    await seedTopic(db, 't-move', '目标主题', 'ai');
-    await seedBook(db, 'b-move', null, 'ai');
-    await moveBookToTopic('b-move', 't-move');
-    expect(await bookRow(db, 'b-move')).toEqual({ topic_id: 't-move', topic_source: 'user' });
-    await moveBookToTopic('b-move', null);
-    expect(await bookRow(db, 'b-move')).toEqual({ topic_id: null, topic_source: 'user' });
-  });
-});
-
-// ── AI 写路径硬约束（AC4）──────────────────────────────────────────────────────
-
-describe('AI 重聚类硬约束（AC4）', () => {
-  it('钉住的书（topic_source=user 且有主题）AI 不挪、不长新主题', async () => {
-    const db = await getDb();
-    await seedTopic(db, 't-pin', '手动主题', 'user');
-    await seedBook(db, 'b-pin', 't-pin', 'user');
-    nextAiTopic = '不该出现的主题';
-
-    const r = await runAi('b-pin');
-
-    expect(r).toEqual({ topicId: 't-pin', topicSource: 'user' });
-    expect(await bookRow(db, 'b-pin')).toEqual({ topic_id: 't-pin', topic_source: 'user' });
-    const ghost = await db.select<Array<{ id: string }>>(
-      "SELECT id FROM topics WHERE name = '不该出现的主题'");
-    expect(ghost).toHaveLength(0);
-  });
-
-  it('未归类书正常聚类：AI 长出的新主题标 ai、归类标 ai', async () => {
-    const db = await getDb();
-    await seedBook(db, 'b-free', null, 'ai');
-    nextAiTopic = 'AI长出的主题';
-
-    const r = await runAi('b-free');
-
-    expect(r.topicSource).toBe('ai');
-    expect(r.topicId).not.toBeNull();
-    const row = await bookRow(db, 'b-free');
-    expect(row.topic_id).toBe(r.topicId);
-    expect(row.topic_source).toBe('ai');
-    const created = await db.select<Array<{ source: string }>>(
-      'SELECT source FROM topics WHERE id = ?', [r.topicId]);
-    expect(created[0].source).toBe('ai');
-  });
-
-  it('命中已有主题（大小写不敏感）只复用 id、绝不改名', async () => {
-    const db = await getDb();
-    await seedTopic(db, 't-sleep', 'Sleep', 'user');
-    await seedBook(db, 'b-reuse', null, 'ai');
-    nextAiTopic = 'sleep';
-
-    const r = await runAi('b-reuse');
-
-    expect(r.topicId).toBe('t-sleep');
-    const rows = await db.select<Array<{ name: string; source: string }>>(
-      "SELECT name, source FROM topics WHERE id = 't-sleep'");
-    expect(rows[0]).toEqual({ name: 'Sleep', source: 'user' });
-  });
-
-  it('BEV-189 规则4：topic=null 时不建主题、书留未归类，但摘要照写', async () => {
-    const db = await getDb();
-    await seedBook(db, 'b-null', null, 'ai');
-    nextAiTopic = null;
-
-    const r = await runAi('b-null');
-
-    expect(r.topicId).toBeNull();
-    expect(await bookRow(db, 'b-null')).toEqual({ topic_id: null, topic_source: 'ai' });
-    const summary = await db.select<Array<{ ai_summary: string | null }>>(
-      "SELECT ai_summary FROM books WHERE id = 'b-null'");
-    expect(summary[0].ai_summary).toBe('测试摘要');
   });
 });
 

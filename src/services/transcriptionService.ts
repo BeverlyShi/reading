@@ -174,11 +174,9 @@ export async function startPodcastTranscription(
   const episode = await resolvePodcastEpisode(url);
   const result = await runServiceTranscription(book, { ...opts, audioUrl: episode.audioUrl }, onProgress);
   // 服务下载到的本地路径写在库里了，读回来更新内存（点句跳播 / 离线播放）；读不到不影响转写结果
-  // TODO(任务 16)：书库读走 books.get 后换掉这句裸 SQL
   try {
-    const { getDb } = await import('./db');
-    const rows = await (await getDb()).select<Array<{ media_path: string | null }>>('SELECT media_path FROM books WHERE id = $1', [book.id]);
-    if (rows[0]?.media_path) onMediaPath?.(rows[0].media_path);
+    const meta = await getApi().call('books.get', { id: book.id });
+    if (meta?.mediaPath) onMediaPath?.(meta.mediaPath);
   } catch (err) {
     console.warn('[podcast] read back media_path failed', err);
   }

@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 
 import type { McpRelationMap } from '../../tools/types.js';
 import { command, query } from '../op.js';
-import { ContentHash, DirRel, Id, Nullable, Opaque, PageContent, PageMeta, PageType, Rel, SourceFile } from '../schema.js';
+import { ContentHash, DirRel, Id, Millis, Nullable, Opaque, PageContent, PageMeta, PageType, Rel, SourceFile } from '../schema.js';
 
 const Empty = Type.Object({});
 
@@ -81,6 +81,20 @@ export const PAGES = {
     }),
     Type.Object({ hash: ContentHash, version: Type.Integer() }),
     { emits: ['page', 'backlinks'] },
+  ),
+  'pages.reviewState': query(
+    '1.8：一页的编辑者归属与审查快照（wiki_page_state 一行）；库里没有这一页为 null（= 不审）',
+    Type.Object({ rel: Rel }),
+    Nullable(
+      Type.Object({
+        rel: Rel,
+        hash: ContentHash,
+        editedByUser: Type.Boolean(),
+        editedByAi: Type.Boolean(),
+        reviewSnapshot: Nullable(Type.String()),
+        reviewedAt: Nullable(Millis),
+      }),
+    ),
   ),
   'pages.markReviewed': command(
     '把一页当前内容记为已审查（review 回到 clean）',

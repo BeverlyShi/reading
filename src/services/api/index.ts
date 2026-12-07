@@ -19,7 +19,7 @@ import {
   type PartialHandlers,
 } from '@reading/core/api';
 import type { SqlExecutor } from '@reading/core/db';
-import { createBridgeApiClient, createLibraryHandlers, createModelService, createPhotoHandlers, createSettingsHandlers } from '@reading/core/service';
+import { createBridgeApiClient, createLibraryHandlers, createModelService, createPhotoHandlers, createSettingsHandlers, createTranslationHandlers } from '@reading/core/service';
 import { executeBatchAtomic, getDb } from '@/services/db';
 import i18n from '@/i18n';
 import { getKeychainKey } from '../apiKeyStore';
@@ -30,7 +30,7 @@ import { applyChangeMessage } from '@/stores/entityCache';
 import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'photos', 'pages', 'topics', 'feeds', 'digests'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'photos', 'translations', 'pages', 'topics', 'feeds', 'digests'] as const;
 
 /**
  * 任务 15 搬进服务的导入侧领域：检索、段落块、转写（books 的原文 / 转写稿 / 章节 / 逐页 / 索引进度随 books 领域）。
@@ -52,6 +52,8 @@ const SERVICE_OPS: ReadonlySet<string> = new Set([
   'files.removeAliases',
   // 架构 v2 · W2：外部改动的对账在服务里做
   'files.reconcile',
+  // 架构 v2 · B4：界面自己改了盘之后的库内记账（归属、审查快照、原文位置）
+  'files.noteLocalChanges',
   // 任务 14b：订阅工具要的主题介绍、研究主题、主题总结取服务里的索引；tools.call 只是界面执行工具时的兜底（正常由调用方直连服务）
   'topics.list',
   'topics.intro',
@@ -80,6 +82,7 @@ function inProcessHandlers(bus: ChangeBus, withServiceDomains: boolean): Partial
       : {}),
     ...(withServiceDomains ? createLibraryHandlers(uiDb, bus) : {}),
     ...(withServiceDomains ? createPhotoHandlers(uiDb, bus) : {}),
+    ...(withServiceDomains ? createTranslationHandlers(uiDb) : {}),
     // 订阅与速递（架构 v2 任务 B2 搬进服务）：没有服务时同一份实现按需加载进来
     ...(withServiceDomains ? lazyInProcessFeedHandlers(bus) : {}),
     // 订阅里留在界面的两个查询（内置目录、现抓全文），有没有服务都在这里

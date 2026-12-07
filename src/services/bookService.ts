@@ -1,6 +1,5 @@
 import { invoke } from '@/platform';
 import { isDesktop } from './env';
-import { getDb } from './db';
 import { getApi } from './api';
 import { coverToDataUrl, metaToBook } from './library/bookMeta';
 import { flushProgressWrites, queueProgressWrite } from './library/progressWriter';
@@ -15,9 +14,9 @@ import { htmlToPlainText } from './podcast/util';
 import { canonicalYouTubeUrl, getYouTubeVideoId } from './youtube';
 import { fetchYouTubeCover, fetchYouTubeMeta } from './youtubeMeta';
 import type { BookParser, ParseSource, QuickParseResult } from './parsers/base';
-import type { Book, BookProgress, ReaderSettings, Topic, TocItem, TopicSource } from '@/types/book';
+import type { Book, BookProgress, ReaderSettings, Topic, TocItem } from '@/types/book';
 import { READER_SETTINGS_DEFAULTS } from '@/types/book';
-import i18n, { type UiLanguage } from '@/i18n';
+import type { UiLanguage } from '@/i18n';
 import { notifyBookLocationsChanged, setBookLocation } from './bookLocationService';
 import { isWikiLayoutV2 } from './wiki/wikiLayoutFlag';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -196,13 +195,7 @@ export async function updateArticleContent(
   rawText: string,
 ): Promise<void> {
   if (!isDesktop()) return;
-  const db = await getDb();
-  await db.execute('UPDATE books SET title = ? WHERE id = ?', [title, bookId]);
-  await db.execute(
-    `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
-     ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
-    [bookId, rawText],
-  );
+  await getApi().call('books.setContent', { id: bookId, rawText, ...(title ? { title } : {}) });
 }
 
 /**
@@ -211,20 +204,7 @@ export async function updateArticleContent(
  */
 export async function updateArticleRawText(bookId: string, rawText: string): Promise<void> {
   if (!isDesktop()) return;
-  const db = await getDb();
-  await db.execute(
-    `INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)
-     ON CONFLICT(book_id) DO UPDATE SET raw_text = excluded.raw_text`,
-    [bookId, rawText],
-  );
-}
-
-/**
- * 导入侧：订阅收录把文章的来源改成条目网址。契约 books.patch 不开放改来源，随导入类工具（任务 15）收进服务。
- */
-async function updateImportedSourceUrl(id: string, sourceUrl: string | undefined): Promise<void> {
-  const db = await getDb();
-  await db.execute('UPDATE books SET source_url = ? WHERE id = ?', [sourceUrl ?? null, id]);
+  await getApi().call('books.setContent', { id: bookId, rawText });
 }
 
 /**
@@ -345,15 +325,12 @@ export async function importBook(
 
   const assertNotDuplicate = async (filePath: string) => {
     if (!isDesktop()) return;
-    const db = await getDb();
     // 网址来源另按 source_url 查：远程 PDF 的 file_path 是本地下载路径，用户贴的网址只记在 source_url
-    const existing = isUrlSource
-      ? await db.select<BookRow[]>(
-          'SELECT id FROM books WHERE file_path = ? OR source_url = ? OR source_url = ? LIMIT 1',
-          [filePath, inputPath, normalizedUrl],
-        )
-      : await db.select<BookRow[]>('SELECT id FROM books WHERE file_path = ? LIMIT 1', [filePath]);
-    if (existing.length > 0) throw new DuplicateBookError(existing[0].id);
+    const existing = await getApi().call('books.findDuplicate', {
+      filePaths: [filePath],
+      ...(isUrlSource ? { sourceUrls: [inputPath, normalizedUrl] } : {}),
+    });
+    if (existing) throw new DuplicateBookError(existing);
   };
   await assertNotDuplicate(inputPath);
   // 新布局：本地文件另按内容查重（同一份文件从别处再导一次也认得出），任何格式都查
@@ -361,9 +338,8 @@ export async function importBook(
   if (folderRoot() && source.type === 'path' && !isUrlSource) {
     const hash = localHash = await localFileHash(inputPath);
     if (hash) {
-      const db = await getDb();
-      const same = await db.select<Array<{ id: string }>>('SELECT id FROM books WHERE file_hash = ? OR source_hash = ? LIMIT 1', [hash, hash]);
-      if (same.length > 0) throw new DuplicateBookError(same[0].id);
+      const same = await getApi().call('books.findDuplicate', { hashes: [hash] });
+      if (same) throw new DuplicateBookError(same);
     }
   }
   // 解析器（pdf.js、epub.js、Readability……）很重，导入时才加载，不进首包
@@ -442,28 +418,17 @@ export async function importBook(
   // EPUB 解析出的章节：生成文字版用，免得再解析一遍
   let epubChapters: Array<{ title: string; text: string }> | undefined;
   if (isDesktop()) {
-    const db = await getDb();
-    await db.execute(
-      `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, filePath, title, author, parsed.language,
-       parsed.coverData, parsed.format, parsed.mediaPath ?? null, JSON.stringify(parsed.toc), now, sourceUrl,
-       feedId ?? null]
-    );
-    if (localHash) {
-      await db.execute('UPDATE books SET source_hash = ? WHERE id = ?', [localHash, id])
-        .catch(err => console.warn('[importBook] source_hash', err));
-    }
-
+    const api = getApi();
     // 导入不再自动分类：书一律落 topic_id=NULL（落在「未归类」），放进主题由用户手动进行。
     // deepParse 照常跑——它服务的是阅读与正文落库，与归类无关。
-    if (parsed.rawText) {
-      await db.execute(
-        'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
-        [id, parsed.rawText],
-      ).catch(err => console.warn('[content_raw article]', err));
-    }
+    await api.call('books.create', {
+      book: {
+        id, filePath, title, author: author ?? '', language: parsed.language ?? '',
+        coverData: parsed.coverData ?? null, format: parsed.format, mediaPath: parsed.mediaPath ?? null,
+        toc: (parsed.toc ?? []) as unknown[], createdAt: now, sourceUrl, sourceHash: localHash, feedId: feedId ?? null,
+      },
+      ...(parsed.rawText ? { rawText: parsed.rawText } : {}),
+    });
 
     deepParsing = parser.deepParse(parseSource).then(async result => {
       epubChapters = result.chapters;
@@ -476,14 +441,12 @@ export async function importBook(
         onDeepParseError?.(id, isLowInfoTitle(title) ? 'SCANNED_PDF_LOW_INFO' : 'SCANNED_PDF');
         return;
       }
-      const db = await getDb();
-      await db.execute('UPDATE books SET total_chars = ? WHERE id = ?', [result.totalChars, id]);
+      const api = getApi();
+      await api.call('books.patch', { id, patch: { totalChars: Math.max(0, Math.round(result.totalChars)) } });
       if (result.rawText) {
         // PDF：deepParse 完成后才有正文
-        await db.execute(
-          'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
-          [id, result.rawText],
-        ).catch(err => console.warn('[content_raw pdf]', err));
+        await api.call('books.setContent', { id, rawText: result.rawText })
+          .catch(err => console.warn('[content_raw pdf]', err));
       }
       onStatsReady?.(id, result.totalChars);
     }).catch(err => {
@@ -535,13 +498,7 @@ async function importPlainFile(path: string, hash: string | null, opts: ImportBo
   const now = Date.now();
   const title = clampTitle(getFileName(path));
   const format = plainFileFormat(path);
-  const db = await getDb();
-  await db.execute(
-    `INSERT INTO books
-       (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, source_hash)
-     VALUES (?, ?, ?, '', '', NULL, ?, NULL, '[]', ?, NULL, ?)`,
-    [id, path, title, format, now, hash],
-  );
+  await getApi().call('books.create', { book: { id, filePath: path, title, format, createdAt: now, sourceHash: hash } });
   const book = toBook({
     id, file_path: path, title,
     author: '', language: '',
@@ -577,12 +534,8 @@ export async function importResolvedPodcastEpisode(
   opts: ImportBookOptions = {},
 ): Promise<Book> {
   if (isDesktop()) {
-    const db = await getDb();
-    const existing = await db.select<BookRow[]>(
-      'SELECT id FROM books WHERE file_path = ? OR source_url = ? LIMIT 1',
-      [episode.episodeUrl, episode.episodeUrl],
-    );
-    if (existing.length > 0) throw new DuplicateBookError(existing[0].id);
+    const existing = await getApi().call('books.findDuplicate', { filePaths: [episode.episodeUrl], sourceUrls: [episode.episodeUrl] });
+    if (existing) throw new DuplicateBookError(existing);
   }
   return importPodcastEpisode(episode.episodeUrl, episode, opts, feedId);
 }
@@ -632,18 +585,14 @@ export async function importYouTubeVideo(
   const now = Date.now();
   const finalTitle = clampTitle(title || `YouTube ${videoId}`);
   if (isDesktop()) {
-    const db = await getDb();
-    await db.execute(
-      `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
-       VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?, ?)`,
-      [id, url, finalTitle, channel, '', coverData, now, url, feedId ?? null],
-    );
     // 简介只当阅读页的「简介」；文字稿另在 transcript_segments
-    if (description) {
-      await db.execute('INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)', [id, description])
-        .catch(err => console.warn('[content_raw youtube]', err));
-    }
+    await getApi().call('books.create', {
+      book: {
+        id, filePath: url, title: finalTitle, author: channel, format: 'transcript', coverData: coverData ?? null,
+        createdAt: now, sourceUrl: url, feedId: feedId ?? null,
+      },
+      ...(description ? { rawText: description } : {}),
+    });
   }
   const book = toBook({
     id, file_path: url, title: finalTitle,
@@ -671,20 +620,14 @@ async function importPodcastEpisode(
   const title = episode.title || '未命名单集'; // i18n-exception: 落库的书名兜底值，不随界面语言变
 
   if (isDesktop()) {
-    const db = await getDb();
-    await db.execute(
-      `INSERT INTO books
-         (id, file_path, title, author, language, cover_data, format, media_path, toc, created_at, source_url, feed_id)
-       VALUES (?, ?, ?, ?, ?, ?, 'transcript', NULL, '[]', ?, ?, ?)`,
-      [id, url, title, episode.podcastName, '', episode.coverData ?? null, now, episode.episodeUrl, feedId ?? null],
-    );
     // 单集简介（show notes）只当阅读页的「简介」；转写类 AI 读取一律从 transcript_segments 组文本
-    if (episode.description) {
-      await db.execute(
-        'INSERT INTO content_raw (book_id, raw_text) VALUES (?, ?)',
-        [id, episode.description],
-      ).catch(err => console.warn('[content_raw podcast]', err));
-    }
+    await getApi().call('books.create', {
+      book: {
+        id, filePath: url, title, author: episode.podcastName ?? '', format: 'transcript', coverData: episode.coverData ?? null,
+        createdAt: now, sourceUrl: episode.episodeUrl, feedId: feedId ?? null,
+      },
+      ...(episode.description ? { rawText: episode.description } : {}),
+    });
   }
 
   const book = toBook({
@@ -751,7 +694,7 @@ export async function removeBook(id: string): Promise<void> {
   }
 }
 
-/** 改书名 / 作者（books.patch）。sourceUrl 只有订阅收录会改，属于导入侧，见 updateImportedSourceUrl */
+/** 改书名 / 作者 / 来源网址（books.patch）。sourceUrl 只有订阅收录会改（文章来源改成条目网址） */
 export async function updateBookMeta(
   id: string,
   data: Partial<Pick<Book, 'title' | 'author' | 'sourceUrl'>>
@@ -761,7 +704,7 @@ export async function updateBookMeta(
   if (data.title !== undefined) patch.title = data.title;
   if (data.author !== undefined) patch.author = data.author;
   if (patch.title !== undefined || patch.author !== undefined) await getApi().call('books.patch', { id, patch });
-  if (data.sourceUrl !== undefined) await updateImportedSourceUrl(id, data.sourceUrl);
+  if (data.sourceUrl !== undefined) await getApi().call('books.patch', { id, patch: { sourceUrl: data.sourceUrl ?? null } });
 }
 
 /**
@@ -826,11 +769,9 @@ export async function saveUiLanguage(lang: UiLanguage): Promise<void> {
  */
 export async function hasExistingLibrary(): Promise<boolean> {
   if (!isDesktop()) return false;
-  const db = await getDb();
-  const rows = await db.select<Array<{ n: number }>>(
-    'SELECT (SELECT COUNT(*) FROM books) + (SELECT COUNT(*) FROM topics) AS n'
-  );
-  return Number(rows[0]?.n ?? 0) > 0;
+  const api = getApi();
+  if ((await api.call('books.list', {})).length > 0) return true;
+  return (await api.call('topics.legacyGroups', {})).length > 0;
 }
 
 // 通用面板宽度读写（AI 对话面板、右侧画布/知识图谱面板）
@@ -847,91 +788,17 @@ export async function savePanelWidthByKey(key: PanelWidthKey, width: number): Pr
   await getApi().call('settings.set', { key, value: Math.round(width) });
 }
 
-// ── 主题组织（BEV-159 / C）─────────────────────────────────────────────────
-// 三原则：来源标识（source 列）/ 手动优先（手动动作置 'user'，AI 永不覆盖）/ 轻重分工（主题只组织不研究）。
+// ── 旧分组表（BEV-159）────────────────────────────────────────────────────
+// 主题的身份早已是主题文件 / 文件夹；旧分组表只剩老数据迁移与分组名回显在读（增删改与 AI 归类随架构 v2 任务 B4 删除）。
 
 export async function getAllTopics(): Promise<Topic[]> {
   if (!isDesktop()) return [];
-  const db = await getDb();
   // 创建时间倒序：新建的主题永远出现在主题视图最上面（验收反馈）
-  const rows = await db.select<Array<{ id: string; name: string; summary: string | null; source: string | null }>>(
-    'SELECT id, name, summary, source FROM topics ORDER BY created_at DESC',
-  );
+  const rows = await getApi().call('topics.legacyGroups', {});
   return rows.map(r => ({
     id: r.id,
     name: r.name,
-    source: r.source === 'user' ? 'user' : 'ai',
+    source: r.source,
     ...(r.summary ? { summary: r.summary } : {}),
   }));
-}
-
-/** 新建用户主题（source='user'，AI 永不解散/改名）。同名主题已存在时报错。 */
-export async function createTopic(name: string): Promise<Topic> {
-  const normalized = name.trim();
-  if (!normalized) throw new Error(i18n.t('import:topic.nameEmpty'));
-  if (!isDesktop()) return { id: crypto.randomUUID(), name: normalized, source: 'user' };
-  const db = await getDb();
-  const dup = await db.select<Array<{ id: string }>>(
-    'SELECT id FROM topics WHERE name = ? COLLATE NOCASE LIMIT 1',
-    [normalized],
-  );
-  if (dup.length > 0) throw new Error(i18n.t('import:topic.nameExists', { name: normalized }));
-  const id = crypto.randomUUID();
-  const now = Date.now();
-  await db.execute(
-    "INSERT INTO topics (id, name, source, created_at, updated_at) VALUES (?, ?, 'user', ?, ?)",
-    [id, normalized, now, now],
-  );
-  return { id, name: normalized, source: 'user' };
-}
-
-/** 主题改名。手动动作 → source 置 'user'（此后 AI 不得解散/改名，AC4）。 */
-export async function renameTopic(id: string, name: string): Promise<void> {
-  const normalized = name.trim();
-  if (!normalized) throw new Error(i18n.t('import:topic.nameEmpty'));
-  if (!isDesktop()) return;
-  const db = await getDb();
-  const dup = await db.select<Array<{ id: string }>>(
-    'SELECT id FROM topics WHERE name = ? COLLATE NOCASE AND id != ? LIMIT 1',
-    [normalized, id],
-  );
-  if (dup.length > 0) throw new Error(i18n.t('import:topic.nameExists', { name: normalized }));
-  await db.execute(
-    "UPDATE topics SET name = ?, source = 'user', updated_at = ? WHERE id = ?",
-    [normalized, Date.now(), id],
-  );
-}
-
-/**
- * 删除主题（BEV-194：「主题即研究」概念合并后唯一的破坏性操作，硬删、无撤销）。
- * 走 Rust 单事务命令 `delete_topic_with_degrade`，一次性原子完成：
- * - 该主题名下所有项目 + 其 project 锚画布产出（归纳/连线/领地/内容节点）及无 FK 关联裸表硬删
- * - 主题内书籍回到未归类（topic_id NULL / topic_source 'ai'，交还 AI 重聚类）；书本体与数据键在
- *   book_id，永不丢失
- * - 删 topics 行
- * 多表破坏性写需原子性，故不再在前端裸跑多条 execute（详见 packages/core/src/commands 的 delete_topic_with_degrade）。
- */
-export async function deleteTopic(id: string): Promise<void> {
-  if (!isDesktop()) return;
-  await invoke('delete_topic_with_degrade', { topicId: id });
-}
-
-/**
- * 把内容移动到主题（topicId=null 表示移回未归类）。手动动作 → topic_source 置 'user'：
- * 这本书被钉住（📌），AI 重聚类永不再挪它（AC4 硬约束）。
- * source 参数仅供「撤销移动」还原现场使用（撤回到 'ai' 时书重新交还给 AI 管理）。
- *
- * BEV-233：跨主题移动时同步「主题对应项目」的成员关系，根治「移动书、节点不跟随 / 旧主题留残影」——
- * 概念节点已挂书（BEV-229）天然跟随，但旧主题的 project 仍把它算成员（成员同步历史上只加不减），
- * 故此处即时清旧项目、接新项目。三个调用方（移动 / 撤销 / 新建主题并移入）共用；撤销因 old↔new 对称而回滚。
- */
-export async function moveBookToTopic(
-  bookId: string,
-  topicId: string | null,
-  source: TopicSource = 'user',
-): Promise<void> {
-  if (!isDesktop()) return;
-  // BEV-298 P1：跨 4 条 SQL 的多步写在连接池下无可靠事务（见 canvasService 手动事务注记），
-  // 整体搬入主进程单事务命令，语义与原前端实现逐句对应（详见 packages/core/src/commands 的 move_book_to_topic）。
-  await invoke('move_book_to_topic', { input: { bookId, topicId, source } });
 }

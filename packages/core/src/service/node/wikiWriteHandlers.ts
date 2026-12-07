@@ -19,6 +19,9 @@ import { wikiCommit, wikiListTree, wikiReadFile } from '../../wiki/index.js';
 import {
   aiEditStatements,
   hashText,
+  localChangeRels,
+  localChangeStatements,
+  localChangesNeedRows,
   message,
   Planner,
   planAddAliases,
@@ -237,6 +240,41 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
       }).then(async ({ rel, title }) => {
         const read = await wiki.read(rel);
         return { rel, title, hash: read?.hash ?? '', version: read?.version ?? 0 };
+      }),
+
+    // 1.8（架构 v2 任务 B4）：审查与归属的一行，原界面 reviewEngine.getReviewRow 的查询
+    'pages.reviewState': async ({ rel }) => {
+      const root = await requireRoot();
+      const [row] = await db.select<PageStateRow[]>(
+        'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at FROM wiki_page_state WHERE root = ? AND rel = ?',
+        [root, rel],
+      );
+      if (!row) return null;
+      return {
+        rel: row.rel,
+        hash: row.last_seen_hash,
+        editedByUser: row.edited_by_user === 1,
+        editedByAi: row.edited_by_ai === 1,
+        reviewSnapshot: row.review_snapshot,
+        reviewedAt: row.reviewed_at ?? null,
+      };
+    },
+
+    /**
+     * 1.8（架构 v2 任务 B4）：界面自己改了盘之后的库内记账，原界面 pageAttribution（markUserEdit / noteAppRewrite /
+     * moveRelStates）、reviewEngine.saveSnapshot 与 bookLocationService（rekey / clear）的语句，一个事务写完。
+     * 语句与写入命令规划时用的是同一套（wikiWrite/txn）。
+     */
+    'files.noteLocalChanges': changes =>
+      enqueue(async () => {
+        const root = await requireRoot();
+        const rows = localChangesNeedRows(changes) ? await stateRows(root) : [];
+        const statements = await localChangeStatements(root, rows, changes);
+        if (statements.length === 0) return null;
+        await repo.executeBatch(statements);
+        wiki.noteDbWrite('UPDATE wiki_page_state', localChangeRels(changes));
+        if (changes.moves?.length || changes.removed?.length) wiki.noteDbWrite('UPDATE books', []);
+        return null;
       }),
 
     'pages.markReviewed': ({ rel }) =>

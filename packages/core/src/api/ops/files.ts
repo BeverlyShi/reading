@@ -3,7 +3,7 @@ import { Type } from 'typebox';
 
 import type { McpAliasOutcome, McpDeleteOutcome, McpMoveOutcome, McpPlacedImport } from '../../tools/types.js';
 import { command, query } from '../op.js';
-import { DirRel, Id, Opaque, Rel, WikiEntry } from '../schema.js';
+import { DirRel, Id, Nullable, Opaque, Rel, WikiEntry } from '../schema.js';
 
 const RelMoveT = Type.Object({ from: Rel, to: Rel });
 
@@ -48,6 +48,24 @@ export const FILES = {
     Type.Object({ entries: Type.Array(FileEntry, { minItems: 1 }), withContents: Type.Boolean() }),
     Opaque<McpDeleteOutcome[]>('McpDeleteOutcome[]'),
     { atomic: true, emits: ['entry', 'page', 'backlinks', 'book'] },
+  ),
+  'files.noteLocalChanges': command(
+    '1.8：界面自己经主进程改了盘（还没改走写入命令的那些流程）之后，把库那一侧的记账一个事务做完：' +
+      'userEdits = 用户 / app 替用户写的页（打「用户」标，指纹与审查快照推到这一版）；snapshots = 只改审查快照（审查里「保留」）；' +
+      'appRewrites = app 替用户改写（改链接、同步状态）：标位不动，指纹正是 before 的推到 after，给了 snapshot（调用方按 pages.reviewState 读到的快照改写好的）就把审查快照换成它，库里本来没有快照的不补；' +
+      'moves = 挪了文件 / 文件夹（页面状态改键、原文位置换前缀）；removed = 删了的文件 / 文件夹（落在里面的原文位置置空，页面状态留着）。' +
+      '按 userEdits → snapshots → appRewrites → moves → removed 的顺序做',
+    Type.Object({
+      userEdits: Type.Optional(Type.Array(Type.Object({ rel: Rel, content: Type.String() }))),
+      snapshots: Type.Optional(Type.Array(Type.Object({ rel: Rel, snapshot: Type.String() }))),
+      appRewrites: Type.Optional(
+        Type.Array(Type.Object({ rel: Rel, before: Type.String(), after: Type.String(), snapshot: Type.Optional(Nullable(Type.String())) })),
+      ),
+      moves: Type.Optional(Type.Array(RelMoveT)),
+      removed: Type.Optional(Type.Array(Rel)),
+    }),
+    Type.Null(),
+    { callers: ['ui'], atomic: true, emits: ['page', 'book'] },
   ),
   'files.reconcile': command(
     '1.6.0：外部改动（访达、内置助手的 bash、外部客户端直接改盘）之后对账：按 paths（盘上动过的 rel）认出挪动 / 改名 / 新增 / 删除，' +

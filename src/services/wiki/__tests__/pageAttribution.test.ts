@@ -1,38 +1,20 @@
 /**
- * pageAttribution.test.ts — 编辑者归属的对账逻辑（问题导向知识库 · 批 2d）
+ * pageAttribution.test.ts — 界面改盘之后的归属记账（问题导向知识库 · 批 2d；架构 v2 任务 B4 起语句在 core，经契约）
  *
- * ports 接真 sqlite（node:sqlite 内存库 + 生产迁移），这样 upsert 与批量语句的 SQL
- * 本身也一并验到；表结构漂了测试就红。
+ * ports 接真 sqlite（node:sqlite 内存库 + 生产迁移），记账语句用服务里同一份 core 的 localChangeStatements，
+ * 这样 upsert 与批量语句的 SQL 本身也一并验到；表结构漂了测试就红。外部改动的对账在服务里（WikiIndexService.attribute），
+ * 这里用 aiEditStatements 模拟它记的那一笔。
  */
-import { describe, it, expect, beforeEach } from 'vitest';
-import { DatabaseSync } from 'node:sqlite';
-import { migrate, type BatchStatement } from '@/services/db';
-import { hashContent, markUserEdit, moveRelState, reconcile, type PageAttributionPorts } from '../pageAttribution';
+import { describe, it, expect } from 'vitest';
+import { hashContent, markUserEdit, moveRelStates, noteAppRewrite } from '../pageAttribution';
+import { makeSqliteExec, migrateExec, noteAiEdit, sqliteStatePorts } from './sqliteStatePorts';
 
 const ROOT = '/wiki';
 
-function makePorts() {
-  const sqlite = new DatabaseSync(':memory:');
-  const exec = {
-    async execute(sql: string, params?: unknown[]) {
-      if (params && params.length) {
-        const r = sqlite.prepare(sql).run(...(params as never[]));
-        return { rowsAffected: Number(r.changes), lastInsertId: Number(r.lastInsertRowid) };
-      }
-      sqlite.exec(sql);
-      return { rowsAffected: 0, lastInsertId: 0 };
-    },
-    async select<T>(sql: string, params: unknown[] = []): Promise<T> {
-      return sqlite.prepare(sql).all(...(params as never[])) as T;
-    },
-  };
-  const ports: PageAttributionPorts = {
-    select: exec.select,
-    executeBatch: async (statements: BatchStatement[]) => {
-      for (const s of statements) await exec.execute(s.sql, s.params);
-    },
-  };
-  return { ports, exec };
+async function makePorts() {
+  const exec = makeSqliteExec();
+  await migrateExec(exec);
+  return { exec, ports: sqliteStatePorts(exec) };
 }
 
 describe('hashContent', () => {
@@ -43,116 +25,13 @@ describe('hashContent', () => {
   });
 });
 
-describe('reconcile', () => {
-  let ports: PageAttributionPorts;
-  let exec: ReturnType<typeof makePorts>['exec'];
-
-  beforeEach(async () => {
-    ({ ports, exec } = makePorts());
-    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
-  });
-
-  const rows = () => exec.select<Array<{ rel: string; last_seen_hash: string; edited_by_user: number; edited_by_ai: number }>>(
-    'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai FROM wiki_page_state ORDER BY rel',
-  );
-
-  it('新页：库里没有的页面视为 AI 凭空写出来的', async () => {
-    const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: '正文' }], ports);
-    expect(attribution.get('questions/a.md')).toEqual({ user: false, ai: true });
-    expect(await rows()).toEqual([
-      { rel: 'questions/a.md', last_seen_hash: await hashContent('正文'), edited_by_user: 0, edited_by_ai: 1 },
-    ]);
-  });
-
-  it('内容变了：打 AI 标并推进指纹，用户标位保留', async () => {
-    await markUserEdit(ROOT, 'questions/a.md', '第一版', ports);
-    const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: '第二版' }], ports);
-
-    expect(attribution.get('questions/a.md')).toEqual({ user: true, ai: true });
-    const [row] = await rows();
-    expect(row.last_seen_hash).toBe(await hashContent('第二版'));
-    expect(row.edited_by_user).toBe(1);
-    expect(row.edited_by_ai).toBe(1);
-  });
-
-  it('内容没变：一个字都不动', async () => {
-    await reconcile(ROOT, [{ rel: 'questions/a.md', content: '正文' }], ports);
-    const before = await rows();
-    const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: '正文' }], ports);
-    expect(await rows()).toEqual(before);
-    expect(attribution.get('questions/a.md')).toEqual({ user: false, ai: true });
-  });
-
-  it('存量用户页没有快照：内容没变时对账把当前全文补记成快照', async () => {
-    await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
-    await exec.execute('UPDATE wiki_page_state SET review_snapshot = NULL, reviewed_at = NULL');
-    await reconcile(ROOT, [{ rel: 'questions/a.md', content: '用户写的' }], ports);
-    const [row] = await exec.select<Array<{ review_snapshot: string | null; edited_by_ai: number }>>(
-      'SELECT review_snapshot, edited_by_ai FROM wiki_page_state WHERE rel = ?', ['questions/a.md'],
-    );
-    expect(row.review_snapshot).toBe('用户写的');
-    expect(row.edited_by_ai).toBe(0);
-  });
-
-  it('存量用户页没有快照但内容已经变了：不补快照（不知道用户那一版是什么），只打 AI 标', async () => {
-    await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
-    await exec.execute('UPDATE wiki_page_state SET review_snapshot = NULL, reviewed_at = NULL');
-    await reconcile(ROOT, [{ rel: 'questions/a.md', content: 'AI 改过的' }], ports);
-    const [row] = await exec.select<Array<{ review_snapshot: string | null; edited_by_ai: number }>>(
-      'SELECT review_snapshot, edited_by_ai FROM wiki_page_state WHERE rel = ?', ['questions/a.md'],
-    );
-    expect(row.review_snapshot).toBeNull();
-    expect(row.edited_by_ai).toBe(1);
-  });
-
-  it('AI 写的页没有快照：对账不补（没有用户内容就不审）', async () => {
-    await reconcile(ROOT, [{ rel: 'questions/ai.md', content: 'AI 写的' }], ports);
-    await reconcile(ROOT, [{ rel: 'questions/ai.md', content: 'AI 写的' }], ports);
-    const [row] = await exec.select<Array<{ review_snapshot: string | null }>>(
-      'SELECT review_snapshot FROM wiki_page_state WHERE rel = ?', ['questions/ai.md'],
-    );
-    expect(row.review_snapshot).toBeNull();
-  });
-
-  it('用户刚保存过：紧接着的对账不把自己的保存误判成 AI', async () => {
-    await markUserEdit(ROOT, 'questions/a.md', '用户写的');
-    // 上一行走默认 ports（非桌面环境下是空实现），这里换成真库再来一次
-    await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
-    const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: '用户写的' }], ports);
-
-    expect(attribution.get('questions/a.md')).toEqual({ user: true, ai: false });
-    const [row] = await rows();
-    expect(row.edited_by_ai).toBe(0);
-  });
-
-  it('从磁盘消失的页面记录保留，仍出现在归属里', async () => {
-    await reconcile(ROOT, [
-      { rel: 'questions/a.md', content: 'A' },
-      { rel: 'questions/b.md', content: 'B' },
-    ], ports);
-    const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: 'A' }], ports);
-
-    expect((await rows()).map(r => r.rel)).toEqual(['questions/a.md', 'questions/b.md']);
-    expect(attribution.get('questions/b.md')).toEqual({ user: false, ai: true });
-  });
-
-  it('只看当前根：别的根的同名页不干扰', async () => {
-    await markUserEdit('/other', 'questions/a.md', '别处的', ports);
-    const attribution = await reconcile(ROOT, [{ rel: 'questions/a.md', content: '这里的' }], ports);
-
-    expect(attribution.size).toBe(1);
-    expect(attribution.get('questions/a.md')).toEqual({ user: false, ai: true });
-  });
-});
-
 describe('markUserEdit', () => {
   it('重复保存只有一行，AI 标位不被抹掉', async () => {
-    const { ports, exec } = makePorts();
-    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+    const { ports, exec } = await makePorts();
 
-    await reconcile('/wiki', [{ rel: 'questions/a.md', content: 'AI 写的' }], ports);
-    await markUserEdit('/wiki', 'questions/a.md', '用户改的', ports);
-    await markUserEdit('/wiki', 'questions/a.md', '用户又改的', ports);
+    await noteAiEdit(exec, ROOT, 'questions/a.md', 'AI 写的');
+    await markUserEdit(ROOT, 'questions/a.md', '用户改的', ports);
+    await markUserEdit(ROOT, 'questions/a.md', '用户又改的', ports);
 
     const rows = await exec.select<Array<{ edited_by_user: number; edited_by_ai: number; last_seen_hash: string }>>(
       'SELECT edited_by_user, edited_by_ai, last_seen_hash FROM wiki_page_state',
@@ -164,18 +43,16 @@ describe('markUserEdit', () => {
   });
 
   it('新建行与更新行都把审查快照推到这一版全文', async () => {
-    const { ports, exec } = makePorts();
-    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+    const { ports, exec } = await makePorts();
     const snapshotRows = () => exec.select<Array<{ rel: string; review_snapshot: string | null; reviewed_at: number | null }>>(
       'SELECT rel, review_snapshot, reviewed_at FROM wiki_page_state ORDER BY rel',
     );
 
-    // 新建行
-    await markUserEdit('/wiki', 'questions/new.md', '新建的', ports);
+    await markUserEdit(ROOT, 'questions/new.md', '新建的', ports);
     // 更新行：对账先插了一行（没有快照），用户再保存
-    await reconcile('/wiki', [{ rel: 'questions/old.md', content: 'AI 写的' }], ports);
+    await noteAiEdit(exec, ROOT, 'questions/old.md', 'AI 写的');
     expect((await snapshotRows())[1].review_snapshot).toBeNull();
-    await markUserEdit('/wiki', 'questions/old.md', '用户改的', ports);
+    await markUserEdit(ROOT, 'questions/old.md', '用户改的', ports);
 
     const [created, updated] = await snapshotRows();
     expect(created.review_snapshot).toBe('新建的');
@@ -185,36 +62,54 @@ describe('markUserEdit', () => {
   });
 
   it('外部改动对账不碰快照：快照停在用户上次保存的那一版', async () => {
-    const { ports, exec } = makePorts();
-    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+    const { ports, exec } = await makePorts();
 
-    await markUserEdit('/wiki', 'questions/a.md', '用户写的', ports);
-    await reconcile('/wiki', [{ rel: 'questions/a.md', content: 'AI 改的' }], ports);
+    await markUserEdit(ROOT, 'questions/a.md', '用户写的', ports);
+    await noteAiEdit(exec, ROOT, 'questions/a.md', 'AI 改的');
 
-    const [row] = await exec.select<Array<{ review_snapshot: string | null }>>('SELECT review_snapshot FROM wiki_page_state');
-    expect(row.review_snapshot).toBe('用户写的');
+    expect((await ports.reviewState(ROOT, 'questions/a.md'))).toMatchObject({
+      reviewSnapshot: '用户写的', editedByUser: true, editedByAi: true, hash: await hashContent('AI 改的'),
+    });
   });
 });
 
-describe('moveRelState', () => {
-  it('审查快照正是迁移前那一版就换成迁移后的全文；已有待审查改动的快照原样带走', async () => {
-    const { ports, exec } = makePorts();
-    await migrate(exec as unknown as Parameters<typeof migrate>[0]);
+describe('noteAppRewrite', () => {
+  it('指纹正是改写前那一版就推到改写后，快照用同一个改写过一遍，标位不动', async () => {
+    const { ports } = await makePorts();
+    await markUserEdit(ROOT, 'a.md', '见 [[旧]]', ports);
 
-    // 用户写过、没有待审查改动：迁移顺手加的出处行不该变成一条「新增」
-    await markUserEdit('/wiki', 'sources/a.md', '用户写的', ports);
-    await moveRelState('/wiki', 'sources/a.md', '输出/a.md', { from: '用户写的', to: '[[book:b1]]\n\n用户写的' }, ports);
-    // 外部改过、还没审：快照停在用户那一版，改动照旧待审查
-    await markUserEdit('/wiki', 'sources/b.md', '用户那一版', ports);
-    await reconcile('/wiki', [{ rel: 'sources/b.md', content: 'AI 改的' }], ports);
-    await moveRelState('/wiki', 'sources/b.md', '输出/b.md', { from: 'AI 改的', to: '[[book:b1]]\n\nAI 改的' }, ports);
+    const rewrite = (text: string) => text.replace('[[旧]]', '[[新]]');
+    await noteAppRewrite(ROOT, 'a.md', { before: '见 [[旧]]', after: '见 [[新]]' }, rewrite, ports);
 
-    const rows = await exec.select<Array<{ rel: string; review_snapshot: string | null }>>(
-      'SELECT rel, review_snapshot FROM wiki_page_state ORDER BY rel',
-    );
-    expect(rows).toEqual([
-      { rel: '输出/a.md', review_snapshot: '[[book:b1]]\n\n用户写的' },
-      { rel: '输出/b.md', review_snapshot: '用户那一版' },
-    ]);
+    expect(await ports.reviewState(ROOT, 'a.md')).toMatchObject({
+      hash: await hashContent('见 [[新]]'), reviewSnapshot: '见 [[新]]', editedByUser: true, editedByAi: false,
+    });
+  });
+
+  it('上次对账之后外部又改过：指纹原样留着，下一轮对账照旧认出那次外部改动；没有行就不写', async () => {
+    const { ports, exec } = await makePorts();
+    await markUserEdit(ROOT, 'a.md', '用户那一版 [[旧]]', ports);
+    await noteAiEdit(exec, ROOT, 'a.md', 'AI 改的 [[旧]]');
+
+    const rewrite = (text: string) => text.replace('[[旧]]', '[[新]]');
+    await noteAppRewrite(ROOT, 'a.md', { before: '盘上不是这一版', after: '改写后' }, rewrite, ports);
+    await noteAppRewrite(ROOT, 'none.md', { before: 'x', after: 'y' }, rewrite, ports);
+
+    expect(await ports.reviewState(ROOT, 'a.md')).toMatchObject({ hash: await hashContent('AI 改的 [[旧]]'), reviewSnapshot: '用户那一版 [[新]]' });
+    expect(await ports.reviewState(ROOT, 'none.md')).toBeNull();
+  });
+});
+
+describe('moveRelStates', () => {
+  it('整行搬到新 rel（文件夹按前缀），旧行删掉；落在里面的原文位置同一笔换前缀', async () => {
+    const { ports, exec } = await makePorts();
+    await markUserEdit(ROOT, '甲/笔记.md', '用户写的', ports);
+    await exec.execute("INSERT INTO books (id, file_path, title, created_at, rel_path) VALUES ('b1', '/wiki/甲/书.pdf', '书', 0, '甲/书.pdf')");
+
+    await moveRelStates(ROOT, [{ from: '甲', to: '乙' }], ports);
+
+    expect(await ports.reviewState(ROOT, '甲/笔记.md')).toBeNull();
+    expect(await ports.reviewState(ROOT, '乙/笔记.md')).toMatchObject({ reviewSnapshot: '用户写的', editedByUser: true });
+    expect(await exec.select('SELECT rel_path, file_path FROM books')).toEqual([{ rel_path: '乙/书.pdf', file_path: '/wiki/乙/书.pdf' }]);
   });
 });
