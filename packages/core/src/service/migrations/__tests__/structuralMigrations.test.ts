@@ -2,6 +2,7 @@
  * 要挪文件的两个内容迁移（版本 3 内容总结、版本 4 学习计划）：老库样本在服务里无头迁移。
  * 走任务 14a 的写入事务：挪文件、改反链、状态改键一条事务；迁完之后外部又按老结构写的，盯着再迁；计划文件夹改名对回登记。
  */
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -143,7 +144,7 @@ describe('内容总结迁成总结（新布局）', () => {
     await svc.migrator.idle();
     expect(await exists('sources/新总结.md')).toBe(false);
     expect(await read('待整理/新总结.md')).toBe('---\n---\n\n[[book:nope]]\n\n新的\n');
-    expect(svc.migrator.lastResult).toMatchObject({ sweep: true, failures: [] });
+    expect(svc.migrator.lastResult).toMatchObject({ sweep: true, failures: [], snapshotTag: 'pre-content-sweep-legacy-source-pages' });
     expect(await readContentVersion(svc.repo.db, root)).toBe(latestContentVersion());
   });
 });
@@ -203,6 +204,8 @@ describe('学习计划装进计划文件夹', () => {
     await svc.migrator.idle();
     expect(svc.migrator.lastResult?.failures).toEqual([]);
     expect(await readContentVersion(svc.repo.db, root)).toBe(latestContentVersion());
+    // 迁移前打了回滚点（这一轮第一个跑的是版本 4）；之后挪动触发的对回登记表不再打
+    expect(execFileSync('git', ['tag', '-l'], { cwd: root, encoding: 'utf8' }).trim().split('\n')).toEqual(['pre-content-migration-v4']);
 
     expect(await exists('学习/Agent 学习/Agent 学习指南.md')).toBe(true);
     expect(await read('学习/Agent 学习/01 基础/01 基础.md')).toBe('第一单元\n');
@@ -227,6 +230,8 @@ describe('学习计划装进计划文件夹', () => {
     svc.migrator.noteMoves(0);
     await svc.migrator.idle();
     expect(await readJson('学习/.data/plans.json')).toEqual({ plans: [{ id: 'agent', folder: 'Agent 计划' }] });
+    // 只改登记表：不打回滚点
+    expect(svc.migrator.lastResult?.snapshotTag).toBeNull();
   });
 
   it('老数据坏了：这个主题记失败、什么都不动，版本停在 3', async () => {

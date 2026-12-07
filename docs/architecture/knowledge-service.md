@@ -72,6 +72,27 @@
 - `repo.executeBatch(statements)`：一个事务里跑完一批，支持 CAS（`expected_rows`）。
 - 主进程那边要原子写多条，一律用 `executeBatch`，不要自己 BEGIN / COMMIT（跨进程的事务没法保证独占）。
 
+### 5.1 备份与原子落盘（任务 A2，`core/service/node/backups.ts`）
+
+数据目录 `backups/` 下三类，全部 `VACUUM INTO` 到隐藏临时名再改名（看得见的备份一定完整）：
+
+| 目录 | 何时 | 保留 |
+|---|---|---|
+| `backups/` | 手动：`system.backup`、「开始整理」前 | 不自动清理 |
+| `backups/pre-migration/` | 服务启动发现要跑 schema 迁移（库版本 > 0）时先备份，文件名带迁移前版本 `reading-sby-v<from>-<时间>.db` | 最近 3 份 |
+| `backups/daily/` | 启动 2 分钟后、30 秒没有请求时看今天有没有，没有就备一份；之后每小时再看 | 最近 7 天各一份 + 再往前 4 周各一份（≤ 11） |
+
+迁移前备份失败：`startKnowledgeService` 抛 `MigrationBackupError`、一条迁移都不跑；进程入口（desktop `service/entry.ts`）
+不退出，改起 `startBlockedService`：`system.info` 报 `ready: false`，其余契约操作回 unavailable，`x.sql.*` / `x.cmd`
+回备份失败的原因——界面的 `getDb()` 因此也迁不了这个库（它的迁移不备份）。用户腾出空间后重启再来。
+
+wiki 落盘：`wikiWriteFile` 的普通页面 / 数据文件分支与主题原生文档一样经 `atomicWriteFile`（同目录 `.page-write-*.tmp`、fsync、改名；
+`.` 开头的名字文件监听、列树、索引都不看）。写到一半出错原文件不变。
+
+内容迁移的回滚点：`ContentMigrator.runFor` 在每轮第一个真要跑的迁移之前调 `wikiSnapshotTag(root, 'pre-content-migration-v<版本>')`
+（`core/wiki/index.ts`）：提交现状、在 HEAD 打轻量标签；同名标签已指着别的提交就加 `-2`、`-3`，最早的回滚点不覆盖。打不上整轮不跑。
+盯着的重跑（`sweepFor`）在第一条要挪文件的事务前打 `pre-content-sweep-<迁移 id>`；只改登记表的对回（`snapshot: false`）不打。
+
 ## 6. 原子命令的意图日志（`core/service/node/intentLog.ts`）
 
 契约里标 `atomic` 的命令同时动 SQLite 与文件，SQLite 事务管不到文件。做法：

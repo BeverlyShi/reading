@@ -392,9 +392,10 @@ describe('wiki_ensure_gitignore', () => {
     const text = fs.readFileSync(path.join(root, '.gitignore'), 'utf8');
     expect(text).toContain('*.[Pp][Dd][Ff]');
     expect(text).toContain('*.[Mm][Pp]4');
-    // 三段由 app 维护：忽略二进制、assets/ 插图反向放行、文字版目录，各一行注释
-    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(3);
+    // 四段由 app 维护：忽略二进制、assets/ 插图反向放行、文字版目录、原子写的临时文件，各一行注释
+    expect(text.split('\n').filter(line => line.startsWith('#'))).toHaveLength(4);
     expect(text.split('\n')).toContain('.reading/texts/');
+    expect(text.split('\n')).toContain('.*.tmp');
     expect(await wikiEnsureGitignore(root)).toBe(false);
     expect(fs.readFileSync(path.join(root, '.gitignore'), 'utf8')).toBe(text);
   });

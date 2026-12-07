@@ -29,8 +29,9 @@ export interface MigrationContext {
    * 一条规划型写入（挪文件、建文件、改反链、状态改键，任务 14a 的规划器）：和写入命令排同一条队，
    * 规划 → 经意图日志执行（要么全成要么全回滚）→ 动到的路径进索引、发变更批次（origin service）。
    * 失败抛错，调用方记失败；服务里没有写入命令（测试不给）时抛错。
+   * 盯着的重跑里第一条之前先打 git 回滚点（opts.snapshot === false 不打：只改登记表这类）。
    */
-  plan<T>(message: string | null, fn: (p: Planner) => Promise<T>): Promise<T>;
+  plan<T>(message: string | null, fn: (p: Planner) => Promise<T>, opts?: { snapshot?: boolean }): Promise<T>;
   /** 记一笔失败（单页 / 单个主题）：版本不前进，下次再迁 */
   fail(rel: string | null, error: unknown): void;
   /** 这一项本次会话（重跑里）失败过，先不碰，下次启动再迁 */

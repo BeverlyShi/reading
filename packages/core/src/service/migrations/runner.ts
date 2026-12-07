@@ -13,12 +13,15 @@
  *   · 带 watch 的迁移版本过了之后也盯着：文件监听报上来老结构（外部 AI 照老规矩写的）、或有挪动时只重跑这一个，版本号不动。
  *     重跑里失败的（根 + 页）本次会话不再重试，下次启动再迁；
  *   · 结局写诊断日志（content-migrated / content-migration-failed）。
+ *   · 回滚点（任务 A2）：每轮第一个真要跑的迁移之前，把 wiki 根现状提交一次 git 并打标签
+ *     `pre-content-migration-v<版本>`（见 wikiSnapshotTag）；打不上就整轮不跑、版本不动，下次启动再试。
+ *     盯着的重跑在第一条要挪文件的事务前打 `pre-content-sweep-<迁移 id>`（对回登记表这种只改登记表的不打）。
  */
 import fs from 'node:fs/promises';
 
 import type { ChangeBus } from '../../api/client.js';
 import type { SqlExecutor } from '../../db/types.js';
-import { wikiCommit, wikiListTree, wikiReadFile, wikiStatPaths, wikiWriteFile } from '../../wiki/index.js';
+import { wikiCommit, wikiListTree, wikiReadFile, wikiSnapshotTag, wikiStatPaths, wikiWriteFile } from '../../wiki/index.js';
 import type { DiagRecord } from '../node/diagLog.js';
 import type { IntentLog } from '../node/intentLog.js';
 import { rewritePage } from './pageRewrite.js';
@@ -63,6 +66,8 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export interface MigrationRunResult {
   root: string;
+  /** 这一轮开始前打的 git 回滚点标签（没有迁移真跑就是 null） */
+  snapshotTag: string | null;
   from: number;
   to: number;
   /** 改动过的文件 */
@@ -181,14 +186,20 @@ export class ContentMigrator {
   /** 重跑盯着的迁移：只跑版本已经过了的（没过的由 runFor 按版本跑），版本号不动 */
   async sweepFor(root: string, ids: readonly string[]): Promise<MigrationRunResult> {
     const from = await readContentVersion(this.opts.db, root);
-    const result: MigrationRunResult = { root, from, to: from, changed: [], failures: [], deferred: [], planned: 0, sweep: true };
+    const result: MigrationRunResult = { root, snapshotTag: null, from, to: from, changed: [], failures: [], deferred: [], planned: 0, sweep: true };
     const due = this.migrations.filter((m) => ids.includes(m.id) && m.version <= from);
     if (due.length === 0) return result;
     const uiLanguage = await this.uiLanguage();
     for (const migration of due) {
       const failures: Array<{ rel: string | null; error: string }> = [];
       const counter = { planned: 0 };
-      const ctx = this.contextFor(root, uiLanguage, result.changed, failures, counter, (rel) => !this.sweepFailed.has(`${root}\0${rel}`));
+      // 回滚点：第一条要挪文件的事务之前才打（只改登记表的不打，免得每次挪动都留一个标签）
+      const beforePlan = async () => {
+        if (result.snapshotTag) return;
+        // i18n-exception: git 提交信息与标签名是数据
+        result.snapshotTag = await wikiSnapshotTag(root, `pre-content-sweep-${migration.id}`, `wiki: 内容迁移重跑（${migration.id}）之前的回滚点`);
+      };
+      const ctx = this.contextFor(root, uiLanguage, result.changed, failures, counter, (rel) => !this.sweepFailed.has(`${root}\0${rel}`), beforePlan);
       try {
         await migration.run(ctx);
       } catch (e) {
@@ -223,6 +234,7 @@ export class ContentMigrator {
       failed: result.failures.length,
       deferred: result.deferred,
       ...(result.sweep ? { sweep: true } : {}),
+      ...(result.snapshotTag ? { snapshotTag: result.snapshotTag } : {}),
       ms,
     });
     for (const f of result.failures.slice(0, 20)) {
@@ -233,7 +245,7 @@ export class ContentMigrator {
   async runFor(root: string): Promise<MigrationRunResult> {
     const { db } = this.opts;
     const from = await readContentVersion(db, root);
-    const result: MigrationRunResult = { root, from, to: from, changed: [], failures: [], deferred: [], planned: 0 };
+    const result: MigrationRunResult = { root, snapshotTag: null, from, to: from, changed: [], failures: [], deferred: [], planned: 0 };
     const pending = this.migrations.filter((m) => m.version > from);
     if (pending.length === 0) return result;
     // 根目录不在（外接盘没插、被删了）：什么都不动，下次再看
@@ -252,6 +264,15 @@ export class ContentMigrator {
         result.deferred.push(migration.id);
         advancing = false;
         continue;
+      }
+      if (!result.snapshotTag) {
+        try {
+          result.snapshotTag = await this.snapshot(root, migration.version);
+        } catch (e) {
+          // 没有回滚点不改写用户文件：整轮停下，版本不动
+          result.failures.push({ migration: migration.id, rel: null, error: `迁移前打回滚点失败：${errText(e)}` });
+          break;
+        }
       }
       try {
         await migration.run(ctx);
@@ -274,6 +295,12 @@ export class ContentMigrator {
     return result;
   }
 
+  /** 迁移前回滚点：提交现状、打 `pre-content-migration-v<版本>` 标签（版本 = 这一轮第一个要跑的迁移） */
+  private snapshot(root: string, version: number): Promise<string> {
+    // i18n-exception: git 提交信息与标签名是数据
+    return wikiSnapshotTag(root, `pre-content-migration-v${version}`, `wiki: 内容迁移 v${version} 之前的回滚点`);
+  }
+
   private contextFor(
     root: string,
     uiLanguage: UiLanguage,
@@ -282,6 +309,8 @@ export class ContentMigrator {
     counter: { planned: number },
     /** 重跑时：本次会话失败过的跳过（plan 前按 fail 的口径查） */
     allow: (rel: string) => boolean = () => true,
+    /** 重跑时：要改写用户文件的规划型写入之前（打回滚点；抛错就不写） */
+    beforePlan?: () => Promise<void>,
   ): MigrationContext {
     const { db, intents } = this.opts;
     const planRunner = this.opts.plan;
@@ -317,8 +346,9 @@ export class ContentMigrator {
       },
       tree: () => wikiListTree(root),
       stat: (rels) => wikiStatPaths(root, rels),
-      async plan(message, fn) {
+      async plan(message, fn, opts) {
         if (!planRunner) throw new Error('服务里没有写入命令，挪文件的迁移跑不了');
+        if (opts?.snapshot !== false) await beforePlan?.();
         const out = await planRunner(root, message, fn);
         counter.planned += 1;
         return out;

@@ -215,7 +215,7 @@ export class DataDoctor {
     const fixed = results.reduce((n, r) => n + r.fixed, 0);
     const report: DoctorReport = { at: now(), reason, ms: Math.round(performance.now() - t0), found, fixed, issues: found - fixed, checks: results };
     this.record(report);
-    // 先落盘再让 lastReport 看到：读到内存里这份的人，盘上也已经是它
+    // 先落盘再挂到内存：lastReport() 看得到这份时，doctor-last.json 也一定已经写好
     await this.persist(report).catch(() => {});
     this.last = report;
     return report;

@@ -357,7 +357,7 @@ export const learningPlansMigration: ContentMigration = {
     // 对回登记表：失败不拦版本（下次挪动 / 启动再对）
     for (const [i, topic] of topics.entries()) {
       if (!has(i * 2 + 1) && !has(i * 2)) continue;
-      await ctx.plan(RECONCILE_COMMIT, p => planReconcileFolders(p, topic)).catch(() => 0);
+      await ctx.plan(RECONCILE_COMMIT, p => planReconcileFolders(p, topic), { snapshot: false }).catch(() => 0);
     }
   },
 };
