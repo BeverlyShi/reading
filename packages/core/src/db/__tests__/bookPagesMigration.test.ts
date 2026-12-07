@@ -19,7 +19,7 @@ async function run(db: TestDb, statements: BookPagesStatement[]) {
 describe('book pages migration v114', () => {
   it('建表，空白页 has_text = 0，按页码升序读回', async () => {
     const db = await makeMigratedDb();
-    expect(latestSchemaVersion()).toBe(115);
+    expect(latestSchemaVersion()).toBe(116);
     await seedBook(db, 'b1');
     await run(db, bookPagesStatements('b1', [
       { page: 2, text: '  ' },
@@ -69,7 +69,7 @@ describe('book pages migration v114', () => {
     await run(db, bookPagesStatements('b1', [{ page: 1, text: 'x' }]));
     await db.execute('UPDATE schema_version SET version = 113');
     await migrate(db);
-    expect(await db.select('SELECT version FROM schema_version')).toEqual([{ version: 115 }]);
+    expect(await db.select('SELECT version FROM schema_version')).toEqual([{ version: 116 }]);
     expect(await listBookPages(db, 'b1')).toEqual([{ page: 1, text: 'x', hasText: true }]);
     db.close();
   });

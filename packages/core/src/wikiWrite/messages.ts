@@ -26,6 +26,10 @@ const MESSAGES = {
     en: '“{rel}” changed after you read it (the user may be editing it), so nothing was written. Read the page again before editing.',
   },
   notTopic: { zh: '「{rel}」不是主题', en: '“{rel}” is not a topic' },
+  aiSourceWrite: {
+    zh: '「{rel}」是原文快照（网页正文或转写稿），只读，这次没有写入。读后的内容请新建一篇总结写，正文里用 [[book:<书籍 id>]] 引用它。',
+    en: '“{rel}” is a source snapshot (web article or transcript) and is read-only, so nothing was written. Write what you took from it in a new summary and cite it with [[book:<book id>]].',
+  },
 } as const satisfies Record<string, Record<WriteLang, string>>;
 
 export type MessageKey = keyof typeof MESSAGES;
@@ -44,4 +48,14 @@ export class WriteRuleError extends Error {
 
 export function fail(lang: WriteLang, key: MessageKey, vars?: Record<string, string>): never {
   throw new WriteRuleError(message(lang, key, vars));
+}
+
+/**
+ * 盘上这一页是不是原文快照（新布局里页头 `type: source` 的网页正文 / 转写稿；老布局 `sources/` 下的是内容总结，不算）。
+ * AI（内置助手、外部 Claude）改它由服务拒绝（R2，规范 r:08）。只看页头，不解析整页
+ */
+export function isSourceSnapshotText(rel: string, text: string | null): boolean {
+  if (text === null || rel.startsWith('sources/') || !rel.toLowerCase().endsWith('.md')) return false;
+  const head = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text.replace(/^\uFEFF/, ''));
+  return !!head && /^type:[ \t]*["']?source["']?[ \t]*$/m.test(head[1]);
 }

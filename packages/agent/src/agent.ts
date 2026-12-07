@@ -30,14 +30,14 @@ import {
   agentUsage, DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, resolveAgentModel, type ResolvedAgentModel, type WenjiModelId,
 } from './models.js';
 import { agentHome, attachmentsDir, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
-import { rememberedSection, systemPrompt, type Lang } from './prompt.js';
+import { claudeMdForAgent, systemPrompt, type Lang } from './prompt.js';
 import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
 import { deepseekPageFallback, fetchUrlTool } from './tools/fetchUrl.js';
 import { createBookTextReader } from './tools/bookTextRead.js';
 import { createFsTools, hasRipgrep } from './tools/fsTools.js';
-import { ReadVersions } from './tools/wikiWriter.js';
+import { ReadVersions, wikiServiceClient, type ServiceClient } from './tools/wikiWriter.js';
 import { submitResultTool } from './tools/submitResult.js';
 import { createWenjiTools, type ToolOverride } from './tools/tools.js';
 import { activateTools, loadedFromBranch, toolLoadModeFrom, toolSearchTool, type ToolLoadMode } from './tools/toolSearch.js';
@@ -368,12 +368,12 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       noPromptTemplates: true,
       noThemes: true,
       systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined, apps),
-      // 只带 wiki 根目录那一份 CLAUDE.md，而且只带「记住的事」那一节（见 rememberedSection）：上层目录、Pi 配置目录里的都不要
+      // 只带 wiki 根目录那一份 CLAUDE.md，而且只带用户区（见 claudeMdForAgent）：上层目录、Pi 配置目录里的都不要
       agentsFilesOverride: base => ({
         agentsFiles: base.agentsFiles
           .filter(f => wikiClaudeMd.has(realOr(f.path)))
           .flatMap(f => {
-            const content = rememberedSection(f.content);
+            const content = claudeMdForAgent(f.content);
             return content ? [{ path: f.path, content }] : [];
           }),
       }),
@@ -478,9 +478,40 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
           ms: Date.now() - turnStartedAt,
         });
         lastStats = { ...stats.tokens, cost: stats.cost };
-        emit({ type: 'done', aborted: event.aborted, tokens: stats.tokens.total, cost: stats.cost });
+        const done = { type: 'done' as const, aborted: event.aborted, tokens: stats.tokens.total, cost: stats.cost };
+        // 这一轮的检查点收尾（W3）：改过文件就带上，界面出「撤销这一轮」；收尾失败不拦 done
+        const turn = openCheckpoint;
+        openCheckpoint = null;
+        if (!turn) emit(done);
+        else {
+          void endCheckpoint(turn).then(
+            checkpoint => emit(checkpoint && checkpoint.files.length > 0 ? { ...done, checkpoint } : done),
+            () => emit(done),
+          );
+        }
       }
     });
+
+    /**
+     * 每轮检查点（W3）：一轮开始请服务提交现状当基线、记这一轮动到的文件，结束合成一个提交。
+     * 没有服务端口（命令行、评测台）或服务没响应就不记，照常干活
+     */
+    let openCheckpoint: { id: string; client: ServiceClient } | null = null;
+    const beginCheckpoint = async (prompt: string): Promise<void> => {
+      const client = wikiServiceClient();
+      if (!client) return;
+      try {
+        const { id, undoable } = await client.call('checkpoints.begin', { sessionId: session.sessionManager.getSessionId(), prompt });
+        openCheckpoint = undoable ? { id, client } : null;
+        if (!undoable) await client.call('checkpoints.end', { id }).catch(() => {});
+      } catch {
+        openCheckpoint = null;
+      }
+    };
+    const endCheckpoint = async (turn: { id: string; client: ServiceClient }): Promise<{ id: string; files: string[] } | null> => {
+      const out = await turn.client.call('checkpoints.end', { id: turn.id });
+      return out.undoable ? { id: out.id, files: out.files } : null;
+    };
 
     let current: WenjiModelId = modelId;
     return {
@@ -510,7 +541,16 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         if (session.isStreaming) await session.prompt(full, { ...opts, streamingBehavior: 'steer' });
         else {
           turnStartedAt = Date.now();
-          await session.prompt(full, opts);
+          await beginCheckpoint(text);
+          try {
+            await session.prompt(full, opts);
+          } catch (e) {
+            // 没走到 agent_settled 就失败了：检查点照样收尾，免得服务一直以为助手还在跑
+            const turn = openCheckpoint;
+            openCheckpoint = null;
+            if (turn) await endCheckpoint(turn).catch(() => null);
+            throw e;
+          }
         }
       },
       async stop() {

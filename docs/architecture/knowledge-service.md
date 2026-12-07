@@ -53,7 +53,7 @@
 | `system.info`、`system.backup` | 正式实现 |
 | `jobs.list / cancel` | 正式实现（架构 v2 任务 B3，见第 14 节） |
 | `photos.*`、`progress.saveChapterRead` | 正式实现（架构 v2 任务 B3，契约 1.7.0，`core/service/photos.ts`、`library.ts`）：照片集的库读写与阅读计时，原界面 photoService / bookAnalysisService 的裸 SQL 原样搬来；没有服务进程时界面进程内跑同一份。清点、导入、删照片文件仍在主进程 |
-| 1.8 的 `books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText`、`progress.addActiveSeconds`、`topics.legacyGroups`、`translations.*` | 正式实现（架构 v2 任务 B4，`core/service/library.ts`、`translations.ts`）：界面 bookService、bookLocationService、翻译、阅读时长、补抽补生成、转写读侧的裸 SQL 归并成这几样；没有服务进程时界面进程内跑同一份。书库的写经 `libraryDb` 包一层，写了 books / topics 就通知 wiki 索引（原来 x.sql 也这样通知） |
+| 1.9 的 `books.create / setContent / storedText / transcriptRows / findDuplicate / pendingText`、`progress.addActiveSeconds`、`topics.legacyGroups`、`translations.*` | 正式实现（架构 v2 任务 B4，`core/service/library.ts`、`translations.ts`）：界面 bookService、bookLocationService、翻译、阅读时长、补抽补生成、转写读侧的裸 SQL 归并成这几样；没有服务进程时界面进程内跑同一份。书库的写经 `libraryDb` 包一层，写了 books / topics 就通知 wiki 索引（原来 x.sql 也这样通知） |
 | `pages.reviewState`、`files.noteLocalChanges` | 正式实现（架构 v2 任务 B4，`node/wikiWriteHandlers.ts`，语句在 `core/wikiWrite/localChanges.ts`）：还由界面经主进程直接写盘的流程（编辑器保存、审查、界面一侧的改名 / 挪动），写完把归属、审查快照、原文位置的记账一个事务交给服务；与写入命令排同一条队 |
 | `pages.*`（读）、`topics.*`（读）、`files.aliases`、`system.setWikiRoot` | 正式实现（任务 9a，见第 8 节） |
 | `pages.write / create / markReviewed / relationMap`、`topics.*` 写、`files.mkdir / move / rename / delete / addAliases / removeAliases` | 正式实现（任务 14a，见第 11 节） |
@@ -246,6 +246,7 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
 | 2 | `retire-knowledge-pages` | 去掉退役的 `type: concept / entity`，`book_ids` 改成正文开头的书引用；CLAUDE.md 去掉对应规则。前提：根已是主题即文件夹布局 |
 | 3 | `legacy-source-pages` | `sources/X.md`（内容总结）迁成总结：新布局落进书所在的主题文件夹（不在主题里进 `待整理/`），老布局落 `输出/` 并写页头 topic；去 `book_id`、正文开头补书链接；反链、待办、主题介绍跟着改，状态行改键。盯着 `sources/*.md` |
 | 4 | `learning-plan-folders` | 老结构学习计划（`<主题>/.data/plan.json`）装进计划文件夹：指南与单元挪进去，写 `plan-<id>` / `progress-<id>` 与登记表 `plans`，老数据改名 `.bak`；每次跑顺带把改了名的计划文件夹对回登记表。盯着 `.data/plan(s).json` 与挪动 |
+| 5 | `claude-md-sections` | wiki 根 CLAUDE.md 分成 app 维护区（两个注释标记之间：规范全文 + 指纹 + 语言，`core/wiki/claudeMd.ts`）与用户区。逐字等于历史模板整份换新；改过的按二级标题切节，模板里有的节由维护区接替，不认识的节与「记住的事」原样进用户区；拆之前整份备份到 `.reading/backup/CLAUDE-<时间>.md`。版本过了也盯着 CLAUDE.md，且每次服务起来再跑一遍（`watch.onStart`）：规范更新只换维护区；维护区被改过（指纹不符）先把改过的那份降级标题挪进用户区再换新。要等布局整理完（老布局停在 4）。新根播种直接写新格式。内置助手每轮带整个用户区（`claudeMdForAgent`） |
 
 界面跟随这些批次（标签、最近、固定主题按 move 换键）随任务 14b 一起做；界面的树与索引照旧
 跟着服务批次更新。老数据改名 `.bak` 时，正开着那个计划模块的界面可能把它当外部删除出一张批注卡（启动时迁移先于打开页面，实际很少遇到）。
@@ -306,7 +307,15 @@ wiki 文件内容（页头格式等）的演进有自己的版本号，和 SQLit
   两个调用方：助手每条 bash 前后各列一遍 wiki 目录（跳过隐藏目录，超过 2 万条不列），有变化就调，结果摘要附在命令结果后告诉模型
   （`packages/agent/src/tools/bashReconcile.ts`）；界面监听收到 wikiFs 批次也调，再只做界面自己那份（界面状态改键、刷新树、
   通知开着的页、导入新放进来的原文、提示文件不见了）。同一批改动先后被两方对账只做一次（ReconciledMemory 记 60 秒）。
-  编辑者归属仍由监听按指纹判（没人认领的改动算 AI），「没人认领的算用户」要等 W3 有了每轮边界再做。
+  编辑者归属见下一条（W3）。
+- **助手每轮检查点与撤销 `checkpoints.*`**（架构 v2 · W3，契约 1.8.0，表 `agent_checkpoints` schema v116）：内置助手每轮开始调
+  `checkpoints.begin`，服务先把 wiki 里已有的改动提交一次作基线，开一条「轮」（`TurnTracker`，`core/service/node/checkpoints.ts`）；
+  轮内 origin agent 的写入、对账（bash 挪 / 删）记下动过的路径与挪动，停笔提交暂缓。`checkpoints.end` 收尾提交，返回本轮改了哪些文件，
+  界面在助手回复下挂「撤销这一轮」。`checkpoints.undo`：先反着挪回（Planner.relocate，反链一起改），页面按基线内容写回 / 删掉 / 重建
+  （经规划器，origin ui），其他文件按基线字节写回；轮后又被改过的文件算冲突不动，`force` 再覆盖；git 忽略的原文找不回（not_in_history）。
+  撤销本身也是一个检查点，可以再撤（重做）。会话从盘上重新载入后检查点条不显示（只在当次界面里）。
+  **编辑者归属**：监听看到没人认领的改动，有助手轮开着算 AI，否则算用户（新页标用户编辑、记审查快照）。
+- **原文快照只读**（R2，规范 r:08）：页头 `type: source` 的网页正文 / 转写稿，AI（origin 不是 ui）经 `pages.write` 或规划型命令（Planner.write kind ai）改它一律拒绝（precondition_failed，文字让模型另写总结引用它）；用户在界面里改不拦。判定 `wikiWrite/messages.ts` 的 isSourceSnapshotText（老布局 `sources/` 下是内容总结，不算）。
 - **主进程监听**：服务写的盘在主进程的监听看来是外部改动。主进程订阅服务批次，把 origin 不是 watcher / service 的批次里
   动过的路径登记成自写（`serviceWriteRels`），监听在防抖结束时再比一次丢掉（`core/wiki/watch.ts`）。
 - **从界面搬来的纯规则**（界面原位置再导出，一份代码）：审查引擎 `core/review/`、名字解析 `wikiIndex/names.ts`、

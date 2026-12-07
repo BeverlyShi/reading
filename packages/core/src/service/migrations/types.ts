@@ -47,6 +47,8 @@ export interface MigrationWatch {
   matches(rel: string): boolean;
   /** 有挪动 / 改名（任意来源的变更批次里带 move）也再跑一遍 */
   onMoves?: boolean;
+  /** 每个根在服务起来后（第一轮）也再跑一遍：内容跟着 app 版本走的（CLAUDE.md 维护区） */
+  onStart?: boolean;
 }
 
 export interface ContentMigration {

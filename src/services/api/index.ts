@@ -30,7 +30,7 @@ import { applyChangeMessage } from '@/stores/entityCache';
 import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
-const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'photos', 'translations', 'pages', 'topics', 'feeds', 'digests'] as const;
+const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'photos', 'translations', 'pages', 'topics', 'feeds', 'digests', 'checkpoints'] as const;
 
 /**
  * 任务 15 搬进服务的导入侧领域：检索、段落块、转写（books 的原文 / 转写稿 / 章节 / 逐页 / 索引进度随 books 领域）。

@@ -52,6 +52,7 @@ import { ServiceProbe, type ServiceProbeOptions } from './probe.js';
 import { registerWikiTxn } from './wikiTxn.js';
 import { createToolHandlers } from './toolHandlers.js';
 import { createWikiWriteHandlers } from './wikiWriteHandlers.js';
+import { createCheckpointHandlers, TurnTracker } from './checkpoints.js';
 
 export { DataDirLockedError, describeHolder, type LockHolder } from '../../db/lock.js';
 
@@ -524,18 +525,22 @@ async function assemble(opts: KnowledgeServiceOptions, dataDir: string): Promise
   for (const o of outcomes) note({ kind: 'intent-recovered', ...o });
   // wiki 索引：库迁完再起（要读 settings / books / wiki_page_state）。不等它建完就接待客户端：
   // 设置、裸 SQL 照常；索引类查询自己等 wiki.ready。界面没开（无头启动）也照样建好、照样监听
+  // 助手每轮检查点（W3）：进行中的一轮记助手动到的路径；监听认出的没人认领的改动，有一轮在跑算 AI、否则算用户
+  const turns = new TurnTracker();
   const wikiIndex = new WikiIndexService({
     db: repo.db,
     bus,
     note,
+    externalAuthor: () => (turns.active() ? 'ai' : 'user'),
     ...(opts.wikiIndex?.watch === false ? { watch: false } : {}),
     ...(opts.wikiIndex?.watchDebounceMs !== undefined ? { watchDebounceMs: opts.wikiIndex.watchDebounceMs } : {}),
   });
   wiki = wikiIndex;
   Object.assign(handlers, createWikiHandlers({ wiki: wikiIndex, db: repo.db, bus }));
   // 写入命令（任务 14a）：pages.write 撞写防护、建 / 挪 / 改名 / 删、关系地图
-  const wikiWrites = createWikiWriteHandlers({ wiki: wikiIndex, repo, bus, intents, note });
+  const wikiWrites = createWikiWriteHandlers({ wiki: wikiIndex, repo, bus, intents, note, turns });
   Object.assign(handlers, wikiWrites.handlers);
+  Object.assign(handlers, createCheckpointHandlers({ wiki: wikiIndex, repo, tracker: turns, runAs: (ctx, msg, plan) => wikiWrites.runAs(ctx, msg, plan) }));
   // 任务 15：资料原文、检索、段落块；转写在服务里跑
   Object.assign(handlers, createSourceHandlers({ db: repo.db }));
   const transcribe = new TranscribeService({

@@ -78,6 +78,11 @@ export interface WikiIndexServiceOptions {
   watch?: boolean;
   /** 监听的防抖（毫秒），测试改短 */
   watchDebounceMs?: number;
+  /**
+   * 没人认领的盘上改动（监听、启动时对账认出的）记给谁（W3 · 待定 ①）：服务里给的是「助手一轮在跑算 AI，否则算用户」。
+   * 不给按老口径一律算 AI
+   */
+  externalAuthor?: () => 'user' | 'ai';
 }
 
 /** 监听处理之前的索引留多久（对账在这段时间里来要） */
@@ -210,12 +215,16 @@ export class WikiIndexService {
   /** 最近一次建索引的耗时（毫秒），system 诊断与性能脚本用 */
   lastBuildMs = 0;
 
+  /** 没人认领的改动记给谁（见 WikiIndexServiceOptions.externalAuthor） */
+  private readonly externalAuthor: (() => 'user' | 'ai') | undefined;
+
   constructor(opts: WikiIndexServiceOptions) {
     this.db = opts.db;
     this.bus = opts.bus;
     this.note = opts.note ?? (() => {});
     this.watchEnabled = opts.watch !== false;
     this.watchDebounceMs = opts.watchDebounceMs;
+    this.externalAuthor = opts.externalAuthor;
     this.parser = DEFAULT_INDEX_PARSER;
     this.ready = this.enqueue(async () => {
       const repo = settingsRepo(this.db);
@@ -588,8 +597,9 @@ export class WikiIndexService {
 
   /**
    * 编辑者对账（任务 9b 从界面 pageAttribution.reconcile 搬来，口径不变）：
-   *   · 库里没有这一页 → 盘上凭空出现的，算 AI 写的（app 自己建的页建的那一刻就落了行）；
-   *   · 指纹变了 → 不是 app 存的那一版，AI 改过；
+   *   · 库里没有这一页 → 盘上凭空出现的（app 自己建的页建的那一刻就落了行）；
+   *   · 指纹变了 → 不是 app 存的那一版；
+   *   这两种记给谁看 externalAuthor（W3 起：助手一轮在跑算 AI，否则算用户在别处改的，同界面保存，快照跟上）；没给一律 AI。
    *   · 指纹没变 → 不动；唯一例外：用户写过而还没有审查快照的存量页，此刻盘上就是用户上次保存的那一版，补成快照。
    * 只改内存里的行并攒语句，调用方一次写库。两个标位只加不减。
    */
@@ -597,7 +607,16 @@ export class WikiIndexService {
     if (!this.root) return;
     const row = this.rows.get(rel);
     const now = Date.now();
+    const user = this.externalAuthor?.() === 'user';
     if (!row) {
+      if (user) {
+        this.rows.set(rel, { lastSeenHash: hash, editedByUser: true, editedByAi: false, reviewSnapshot: text });
+        writes.push([
+          'INSERT OR IGNORE INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at, updated_at) VALUES (?, ?, ?, 1, 0, ?, ?, ?)',
+          [this.root, rel, hash, text, now, now],
+        ]);
+        return;
+      }
       this.rows.set(rel, { lastSeenHash: hash, editedByUser: false, editedByAi: true, reviewSnapshot: null });
       writes.push([
         'INSERT OR IGNORE INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, updated_at) VALUES (?, ?, ?, 0, 1, ?)',
@@ -616,6 +635,16 @@ export class WikiIndexService {
       return;
     }
     row.lastSeenHash = hash;
+    if (user) {
+      // 用户自己在别处改的：同界面保存，审查快照跟到这一版（不出审查批注）
+      row.editedByUser = true;
+      row.reviewSnapshot = text;
+      writes.push([
+        'UPDATE wiki_page_state SET last_seen_hash = ?, edited_by_user = 1, review_snapshot = ?, reviewed_at = ?, updated_at = ? WHERE root = ? AND rel = ?',
+        [hash, text, now, now, this.root, rel],
+      ]);
+      return;
+    }
     row.editedByAi = true;
     writes.push([
       'UPDATE wiki_page_state SET last_seen_hash = ?, edited_by_ai = 1, updated_at = ? WHERE root = ? AND rel = ?',

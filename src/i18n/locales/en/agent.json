@@ -177,5 +177,13 @@
   },
   "assessment": {
     "contextLabel": "Unit {{n}}: {{title}}"
-  }
+  },
+  "cpChanged": "Changed {{count}} files in this turn",
+  "cpUndo": "Undo this turn's changes",
+  "cpUndoing": "Undoing…",
+  "cpUndone": "This turn's changes were undone",
+  "cpRedo": "Restore",
+  "cpConflicts": "{{count}} files changed again afterwards and were left alone: {{files}}",
+  "cpForce": "Undo these too",
+  "cpFailed": "Couldn't undo. Try again in a moment."
 }

@@ -39,6 +39,7 @@ import {
   touchedRels,
   txnIsEmpty,
   userEditStatements,
+  isSourceSnapshotText,
   WriteRuleError,
   type PageStateRow,
   type PlanContext,
@@ -52,6 +53,7 @@ import type { IntentLog } from './intentLog.js';
 import type { Repository } from './repository.js';
 import type { WikiIndexService } from './wikiIndex.js';
 import { runWikiTxn, WikiConflictError } from './wikiTxn.js';
+import type { TurnTracker } from './checkpoints.js';
 import { knownBooks, ReconciledMemory, reconcilePorts } from './externalReconcile.js';
 import { planExternalChanges } from '../../wikiWrite/externalChanges.js';
 import { planExternalReconcile } from '../../wikiWrite/externalReconcile.js';
@@ -68,6 +70,8 @@ export interface WikiWriteDeps {
   note?: (r: DiagRecord) => void;
   /** 停笔提交的等待（测试改短） */
   idleCommitMs?: number;
+  /** 助手每轮检查点（W3）：记助手动到的路径；有一轮在跑时助手的写入攒到收尾再提交 */
+  turns?: TurnTracker;
 }
 
 const LAYOUT_V2_KEY_PREFIX = 'wiki_layout_v2_done:';
@@ -97,6 +101,8 @@ export interface WikiWrites {
    * root 与服务当前的根对不上（换根还没换完）就抛错，不往别的根上写
    */
   runPlan<T>(root: string, message: string | null, plan: (p: Planner) => Promise<T>): Promise<T>;
+  /** 以某个发起方跑一条规划型写入（W3 撤销检查点用） */
+  runAs<T>(ctx: HandlerContext, gitMessage: string | null, plan: (p: Planner) => Promise<T>): Promise<T>;
   flush(): Promise<void>;
   close(): void;
 }
@@ -156,6 +162,8 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
   /** 执行事务，动到的路径进索引、按发起方发批次 */
   const apply = async (txn: WikiTxn, ctx: HandlerContext): Promise<void> => {
     if (txnIsEmpty(txn)) return;
+    // 助手一轮进行中：它的写入不单独提交，收尾时合成一个（checkpoints.end）
+    if (ctx.origin === 'agent' && deps.turns?.open()) txn = { ...txn, finish: txn.finish.filter(op => op.op !== 'gitCommit') };
     try {
       await runWikiTxn(intents, txn);
     } catch (e) {
@@ -165,6 +173,7 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
       throw e;
     }
     const rels = touchedRels(txn);
+    if (ctx.origin === 'agent') deps.turns?.track([...rels, ...txn.removed], txn.moves);
     for (const op of txn.finish) if (op.op === 'treeOrder') rels.push(...[...new Set([...op.moves.map(m => m.to), ...op.removed])].map(rel => `${rel.split('/')[0]}/.tree-order.json`));
     await wiki.applyWrite([...rels, ...txn.moves.flatMap(m => [m.from, m.to]), ...txn.removed], {
       origin: ctx.origin,
@@ -213,6 +222,10 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
         if (baseHash !== null && currentHash !== baseHash) {
           throw new ApiError('conflict', message(await lang(), 'conflict', { rel }), { rel, hash: currentHash });
         }
+        // AI 不改原文快照（规范 r:08，R2）
+        if (whoOf(ctx) === 'ai' && current !== content && isSourceSnapshotText(rel, current)) {
+          throw new ApiError('precondition_failed', message(await lang(), 'aiSourceWrite', { rel }), { rel });
+        }
         if (current !== content) {
           const [row] = await db.select<PageStateRow[]>(
             'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot, reviewed_at FROM wiki_page_state WHERE root = ? AND rel = ?',
@@ -227,7 +240,7 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
             moves: [],
             removed: [],
           }, ctx);
-          if (commit === false) scheduleCommit(root, rel);
+          if (commit === false && !(ctx.origin === 'agent' && deps.turns?.open())) scheduleCommit(root, rel);
         }
         const page = await wiki.page(rel);
         return { hash: await hashText(content), version: page?.version ?? 0 };
@@ -384,6 +397,8 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
         const txn = await planner.build('wiki: 跟上外部改动（主题与链接）');
         const rewritten = [...new Set(txn.ops.flatMap(op => (op.op === 'write' || op.op === 'create' ? [op.rel] : [])))];
         await apply(txn, ctx);
+        // 助手 bash 动过的盘（不经写入命令）：记进这一轮
+        if (ctx.origin === 'agent') deps.turns?.track([...paths, ...rewritten], plan.moves);
         reconciled.remember(plan);
         return {
           moves: plan.moves,
@@ -411,6 +426,7 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
 
   return {
     handlers,
+    runAs: (ctx, gitMessage, plan) => command(ctx, gitMessage, plan),
     runPlan: (root, gitMessage, plan) =>
       command(serviceCtx, gitMessage, async p => {
         if (p.root !== root) throw new Error(`wiki 根已经换了（${p.root}），不往 ${root} 上写`);

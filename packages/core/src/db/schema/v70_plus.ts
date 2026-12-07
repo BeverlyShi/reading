@@ -1050,4 +1050,26 @@ export const SCHEMA_V70_PLUS: Array<{ version: number; sql: string }> = [
       );
     `,
   },
+  {
+    // v116: 助手每轮检查点（架构 v2 · W3）：一轮开始记基线提交，结束记这一轮动到的文件与它们收尾时的指纹、挪动；
+    //  撤销按它逐文件核对，撤销本身也记一行（undo_of 指回去），可以再撤销。纯 CREATE IF NOT EXISTS，重放无害。
+    version: 116,
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_checkpoints (
+        id          TEXT PRIMARY KEY,
+        root        TEXT NOT NULL,
+        session_id  TEXT,
+        prompt      TEXT NOT NULL DEFAULT '',
+        base_commit TEXT,
+        commit_sha  TEXT,
+        files       TEXT NOT NULL DEFAULT '[]',
+        moves       TEXT NOT NULL DEFAULT '[]',
+        status      TEXT NOT NULL DEFAULT 'open',
+        undo_of     TEXT,
+        created_at  INTEGER NOT NULL,
+        finished_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS idx_checkpoints_session ON agent_checkpoints(session_id, created_at);
+    `,
+  },
 ];

@@ -105,6 +105,29 @@ afterEach(async () => {
   await fs.rm(wikiRoot, { recursive: true, force: true });
 });
 
+describe('原文快照只读（R2，规范 r:08）', () => {
+  it('助手写原文快照被拒，用户可以改；总结照常写', async () => {
+    await write('认知科学/一篇文章.md', '---\ntype: source\nbook_id: b9\n---\n网页正文\n');
+    const s = await prepared();
+    const agent = connect(s, 'agent');
+    const ui = connect(s, 'ui');
+    const rel = '认知科学/一篇文章.md';
+    const src = await agent.call('pages.read', { rel });
+    const err = await expectApiError(
+      agent.call('pages.write', { rel, content: `${src.content}助手加的\n`, baseHash: src.hash }),
+      'precondition_failed',
+    );
+    expect(err.message).toContain('原文快照');
+    expect(await read(rel)).toBe('---\ntype: source\nbook_id: b9\n---\n网页正文\n');
+
+    await ui.call('pages.write', { rel, content: `${src.content}用户批注\n`, baseHash: src.hash, commit: false });
+    expect(await read(rel)).toContain('用户批注');
+
+    const page = await agent.call('pages.read', { rel: '认知科学/工作记忆.md' });
+    await agent.call('pages.write', { rel: '认知科学/工作记忆.md', content: `${page.content}助手改的\n`, baseHash: page.hash });
+  });
+});
+
 describe('pages.write 撞写防护', () => {
   it('助手与用户读到同一版、各自改：后写的那个被拒绝并得到提示，盘上留先写的', async () => {
     const s = await prepared();

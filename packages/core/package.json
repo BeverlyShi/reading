@@ -28,6 +28,7 @@
     "./assessment": "./src/assessment.ts",
     "./planUnitPage": "./src/planUnitPage.ts",
     "./wiki": "./src/wiki/index.ts",
+    "./wiki/*": "./src/wiki/*.ts",
     "./refs": "./src/refs.ts",
     "./rules": "./src/rules/index.ts",
     "./rules/*": "./src/rules/*.ts",
