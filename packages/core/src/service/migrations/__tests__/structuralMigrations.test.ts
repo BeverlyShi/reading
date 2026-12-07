@@ -47,6 +47,8 @@ async function start(opts: { contentMigrations?: boolean } = {}): Promise<Knowle
     appVersion: '9.9.9',
     dataDir,
     dbFile: path.join(dataDir, 'app.db'),
+    // 迁移后自动体检在后台跑 git，不在 migrator.idle() 里；关掉，免得清理临时目录时撞上（ENOTEMPTY）
+    doctor: false,
     wikiIndex: { watch: false },
     ...opts,
   });
@@ -78,7 +80,7 @@ afterEach(async () => {
     await s.migrator.idle();
     s.close();
   }
-  await fs.rm(dataDir, { recursive: true, force: true });
+  await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
 });
 
 // ── 版本 3：内容总结 ─────────────────────────────────────────────────────────

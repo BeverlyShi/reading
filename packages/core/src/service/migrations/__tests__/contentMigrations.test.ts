@@ -62,7 +62,7 @@ async function writeTree(files: Record<string, string>): Promise<void> {
 const read = (rel: string) => fs.readFile(path.join(root, ...rel.split('/')), 'utf8');
 
 async function start(opts: { contentMigrations?: boolean } = {}): Promise<KnowledgeService> {
-  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: path.join(dataDir, 'app.db'), ...opts });
+  const s = await startKnowledgeService({ appVersion: '9.9.9', dataDir, dbFile: path.join(dataDir, 'app.db'), doctor: false, ...opts });
   services.push(s);
   return s;
 }
@@ -92,7 +92,7 @@ afterEach(async () => {
     await s.migrator.idle();
     s.close();
   }
-  await fs.rm(dataDir, { recursive: true, force: true });
+  await fs.rm(dataDir, { recursive: true, force: true, maxRetries: 3 });
 });
 
 describe('新布局老库', () => {
