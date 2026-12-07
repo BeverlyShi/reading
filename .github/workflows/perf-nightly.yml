@@ -1,0 +1,84 @@
+# 每晚性能报告（架构方案 v2 任务 A4）：main 上每晚跑一次 `pnpm perf`，结果写进运行摘要并存成产物。
+# 只报告、不拦合入：不在 pull_request 上跑，指标变慢也不让运行变红（脚本本身跑挂了才红）。
+#
+# 比较口径：每个指标和「前 7 次成功运行」的中位数比，慢 20% 以上标 🔴，并在运行页上打一条警告
+# （.github/scripts/perf-nightly-report.mjs）。历史从前几次运行的产物里取，产物保留 90 天。
+# 托管机器的 CPU 型号不固定，同型号历史够 3 次时只和同型号比；历史不到 3 次只列数字不标红（托管机器噪声大）。
+#
+# 预算与场景见 scripts/perf/README.md；绝对值只和同类机器比，跨机器只看量级。
+# 手动跑：Actions 页面选「每晚性能报告」→ Run workflow，或 `gh workflow run perf-nightly.yml --ref <分支>`。
+name: 每晚性能报告
+
+on:
+  schedule:
+    # UTC 19:00 = 新加坡时间凌晨 3 点
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+# 同时只跑一次；新的排队等旧的跑完（不取消，取消就少一个数据点）
+concurrency:
+  group: perf-nightly-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read # 下载前几次运行的产物
+
+jobs:
+  perf:
+    name: 性能预算场景
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: 安装依赖
+        run: pnpm install --frozen-lockfile
+
+      - name: 安装 xvfb 与中文字体
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xvfb fonts-noto-cjk
+
+      - name: 跑性能预算（构建 + 全部场景，每个场景 3 轮）
+        run: xvfb-run -a pnpm perf
+
+      - name: 取前几次运行的结果
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p perf-history
+          # 只取同一分支上、成功的运行：每晚的都在 main 上；手动在别的分支上跑的不混进 main 的历史
+          ids=$(gh api "repos/${{ github.repository }}/actions/workflows/perf-nightly.yml/runs?branch=${{ github.ref_name }}&status=success&per_page=10" \
+            --jq '.workflow_runs[].id' || true)
+          for id in $ids; do
+            [ "$id" = "${{ github.run_id }}" ] && continue
+            gh run download "$id" -R "${{ github.repository }}" -n perf-result -D "perf-history/$id" || echo "运行 $id 没有可用产物，跳过"
+          done
+          find perf-history -name '*.json' | wc -l
+
+      - name: 写报告
+        run: |
+          current=$(ls -t scripts/perf/.results/*.json | head -1)
+          node .github/scripts/perf-nightly-report.mjs --current "$current" --history perf-history --out "$GITHUB_STEP_SUMMARY"
+
+      - name: 存结果
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: perf-result
+          # 结果 json，失败时还有截图
+          path: scripts/perf/.results/
+          # .results 是点开头的目录，upload-artifact 默认跳过隐藏文件
+          include-hidden-files: true
+          retention-days: 90
+          if-no-files-found: warn

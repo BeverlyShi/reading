@@ -97,7 +97,7 @@ export function useBookHighlights(book: Pick<Book, 'id' | 'title'> | undefined, 
       const ok = await writeHighlightChange(root, { rel, id }, bookId, next);
       if (!ok) toast.error(t('highlight.gone'));
       useWikiStore.getState().noteExternalWrite(rel);
-      useWikiIndexStore.getState().updatePageSoon(rel);
+      void useWikiIndexStore.getState().syncPages([rel]);
       if (!ok) void reload();
     } catch (e) {
       toast.error(e instanceof Error && e.message ? e.message : t('highlight.failed'));

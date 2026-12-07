@@ -22,7 +22,7 @@ import path from 'node:path';
 import type { ChangeBus } from '../../api/client.js';
 import type { Origin } from '../../api/protocol.js';
 import type { Change } from '../../api/changes.js';
-import type { PageMeta, TopicMeta } from '../../api/schema.js';
+import type { PageMeta, SourceFile, TopicMeta } from '../../api/schema.js';
 import type { SqlExecutor } from '../../db/types.js';
 import { startWikiWatch, wikiCanonicalRoot, wikiListTree, wikiReadFile, type WikiWatchHandle } from '../../wiki/index.js';
 import {
@@ -49,10 +49,15 @@ import type { DiagRecord } from './diagLog.js';
 
 /** 页面在 wiki_page_state 里的那几列 */
 interface StateRow {
+  /** 上次见到的内容指纹：编辑者对账用（指纹变了又不是 app 存的那一版 = 外部 agent 改的） */
+  lastSeenHash: string;
   editedByUser: boolean;
   editedByAi: boolean;
   reviewSnapshot: string | null;
 }
+
+/** 一条待写库的语句 */
+type Write = [sql: string, params: unknown[]];
 
 /** 一个文件当前的内容指纹与版本号（版本号是本实例内的观察计数，见 PageMeta.version） */
 interface FileState {
@@ -102,13 +107,19 @@ async function statMtime(abs: string): Promise<number | null | undefined> {
   }
 }
 
+/** 根下现有的一级文件夹（隐藏的不算）：监听断过又接上时给界面对账用 */
+async function topLevelDirs(rootC: string): Promise<string[]> {
+  const entries = await fs.readdir(rootC, { withFileTypes: true }).catch(() => []);
+  return entries.filter(entry => entry.isDirectory() && !entry.name.startsWith('.')).map(entry => entry.name.normalize('NFC'));
+}
+
 // ── 审查状态 ────────────────────────────────────────────────────────
 
 /**
  * dirty = 用户在应用里写过这一页、有审查快照、且正文有待审查条目。口径是 core 的审查引擎（@reading/core/review，
  * 任务 14 从界面搬来，界面与服务同一份）：页头改动不审，块 id、空行数量不算改动。
  */
-export function reviewStateOf(type: WikiPage['type'], row: StateRow | undefined, content: string): 'clean' | 'dirty' {
+export function reviewStateOf(type: WikiPage['type'], row: Pick<StateRow, 'editedByUser' | 'reviewSnapshot'> | undefined, content: string): 'clean' | 'dirty' {
   if (!isReviewable(type)) return 'clean';
   try {
     return pageReviewState(row ? { editedByUser: row.editedByUser, reviewSnapshot: row.reviewSnapshot } : null, content);
@@ -262,10 +273,24 @@ export class WikiIndexService {
 
   // ── 查询（都等冷启动建完） ──────────────────────────────────────────
 
-  async snapshot(): Promise<{ seq: number; pages: PageMeta[]; warnings: string[]; readFailures: string[] }> {
+  async snapshot(): Promise<{
+    seq: number;
+    pages: PageMeta[];
+    warnings: string[];
+    readFailures: string[];
+    root: string | null;
+    sources: SourceFile[];
+  }> {
     await this.ready;
     // 队列里正在应用的一批要么已经发了批次、要么还没动索引：同步取，seq 与页面一致
-    return { seq: this.bus.currentSeq, pages: [...this.pages.values()], warnings: [...this.index.warnings], readFailures: [...this.index.readFailures] };
+    return {
+      seq: this.bus.currentSeq,
+      pages: [...this.pages.values()],
+      warnings: [...this.index.warnings],
+      readFailures: [...this.index.readFailures],
+      root: this.root,
+      sources: [...this.sources.values()],
+    };
   }
 
   async page(rel: string): Promise<PageMeta | null> {
@@ -362,6 +387,16 @@ export class WikiIndexService {
   }
 
   /**
+   * 立刻对一遍盘（pages.refresh）：给 rels 只重读这几页，不给就列树按修改时间整库对账。
+   * 排在同一条队列里，返回时引起的变更批次已经发出。返回那之后的 seq
+   */
+  async refresh(rels?: readonly string[]): Promise<number> {
+    await this.ready;
+    await this.enqueue(() => this.applyPathsNow(rels ?? [], undefined, !rels));
+    return this.bus.currentSeq;
+  }
+
+  /**
    * 服务自己写了盘（写入命令，任务 14）：这些路径立刻对账，变更批次记在发起方名下（origin + requestId，
    * 编辑器据此认出自己的保存）。挪动把同一页的 remove + upsert 合成 move；不是页面的路径（文件夹、原文、替身）发 entry 变更。
    * 服务进程里的写盘都登记了自写，自己的监听不会再报一遍。
@@ -420,24 +455,36 @@ export class WikiIndexService {
     this.pageJson.clear();
     this.topics.clear();
     this.topicJson.clear();
+    this.sources.clear();
     this.introText = null;
   }
 
   private startWatch(): void {
     if (!this.watchEnabled || !this.rootC || this.closed) return;
     const rootC = this.rootC;
+    const root = this.root;
     this.watcher = startWikiWatch(rootC, {
       onChange: rels => {
         if (this.rootC !== rootC) return;
+        // 原始路径先发（界面的外部改动收尾要「改动之前」的索引），再排队按页更新
+        this.publishFs(root, rels, false);
         void this.applyPaths(rels);
         for (const fn of this.pathListeners) fn(rels);
       },
       onResync: () => {
-        if (this.rootC === rootC) void this.rebuild('文件监听断开过，重新对账');
+        if (this.rootC !== rootC) return;
+        void topLevelDirs(rootC).then(dirs => { if (this.rootC === rootC) this.publishFs(root, dirs, true); });
+        void this.rebuild('文件监听断开过，重新对账');
       },
       log: message => this.note({ kind: 'wiki-index', level: 'warn', message }),
       ...(this.watchDebounceMs !== undefined ? { debounceMs: this.watchDebounceMs } : {}),
     });
+  }
+
+  /** 文件监听的一批原始路径推给界面（契约 wikiFs 变更，见 changes.ts） */
+  private publishFs(root: string | null, paths: string[], resync: boolean): void {
+    if (!root || paths.length === 0) return;
+    this.bus.publish('watcher', null, [{ entity: 'wikiFs', op: 'upsert', key: root, paths, resync }]);
   }
 
   private async loadBookLocations(): Promise<Map<string, string>> {
@@ -456,9 +503,14 @@ export class WikiIndexService {
 
   private async loadRows(rels?: readonly string[]): Promise<void> {
     if (!this.root) return;
-    type Raw = { rel: string; edited_by_user: number; edited_by_ai: number; review_snapshot: string | null };
-    const toRow = (r: Raw): StateRow => ({ editedByUser: r.edited_by_user === 1, editedByAi: r.edited_by_ai === 1, reviewSnapshot: r.review_snapshot });
-    const sql = 'SELECT rel, edited_by_user, edited_by_ai, review_snapshot FROM wiki_page_state WHERE root = ?';
+    type Raw = { rel: string; last_seen_hash: string; edited_by_user: number; edited_by_ai: number; review_snapshot: string | null };
+    const toRow = (r: Raw): StateRow => ({
+      lastSeenHash: r.last_seen_hash,
+      editedByUser: r.edited_by_user === 1,
+      editedByAi: r.edited_by_ai === 1,
+      reviewSnapshot: r.review_snapshot,
+    });
+    const sql = 'SELECT rel, last_seen_hash, edited_by_user, edited_by_ai, review_snapshot FROM wiki_page_state WHERE root = ?';
     if (!rels) {
       const rows = await this.db.select<Raw[]>(sql, [this.root]).catch(() => [] as Raw[]);
       this.rows = new Map(rows.map(r => [r.rel, toRow(r)]));
@@ -482,12 +534,62 @@ export class WikiIndexService {
     }
   }
 
-  /** 记下一个文件读到的内容：指纹、版本号、审查状态 */
-  private observe(rel: string, text: string, mtimeMs: number | null, type: WikiPage['type'] | null): void {
+  /** 记下一个文件读到的内容：指纹、版本号、编辑者对账（要写库的语句攒进 writes）、审查状态 */
+  private observe(rel: string, text: string, mtimeMs: number | null, type: WikiPage['type'] | null, writes: Write[]): void {
     const hash = contentHash(text);
     const prev = this.files.get(rel);
     this.files.set(rel, { hash, version: prev ? (prev.hash === hash ? prev.version : prev.version + 1) : 0, mtimeMs });
+    this.attribute(rel, text, hash, writes);
     if (type) this.review.set(rel, reviewStateOf(type, this.rows.get(rel), text));
+  }
+
+  /**
+   * 编辑者对账（任务 9b 从界面 pageAttribution.reconcile 搬来，口径不变）：
+   *   · 库里没有这一页 → 盘上凭空出现的，算 AI 写的（app 自己建的页建的那一刻就落了行）；
+   *   · 指纹变了 → 不是 app 存的那一版，AI 改过；
+   *   · 指纹没变 → 不动；唯一例外：用户写过而还没有审查快照的存量页，此刻盘上就是用户上次保存的那一版，补成快照。
+   * 只改内存里的行并攒语句，调用方一次写库。两个标位只加不减。
+   */
+  private attribute(rel: string, text: string, hash: string, writes: Write[]): void {
+    if (!this.root) return;
+    const row = this.rows.get(rel);
+    const now = Date.now();
+    if (!row) {
+      this.rows.set(rel, { lastSeenHash: hash, editedByUser: false, editedByAi: true, reviewSnapshot: null });
+      writes.push([
+        'INSERT OR IGNORE INTO wiki_page_state (root, rel, last_seen_hash, edited_by_user, edited_by_ai, updated_at) VALUES (?, ?, ?, 0, 1, ?)',
+        [this.root, rel, hash, now],
+      ]);
+      return;
+    }
+    if (row.lastSeenHash === hash) {
+      if (row.editedByUser && row.reviewSnapshot === null) {
+        row.reviewSnapshot = text;
+        writes.push([
+          'UPDATE wiki_page_state SET review_snapshot = ?, reviewed_at = ?, updated_at = ? WHERE root = ? AND rel = ?',
+          [text, now, now, this.root, rel],
+        ]);
+      }
+      return;
+    }
+    row.lastSeenHash = hash;
+    row.editedByAi = true;
+    writes.push([
+      'UPDATE wiki_page_state SET last_seen_hash = ?, edited_by_ai = 1, updated_at = ? WHERE root = ? AND rel = ?',
+      [hash, now, this.root, rel],
+    ]);
+  }
+
+  /** 对账攒下的语句写库（失败只记日志：归属是锦上添花，下一次读到这页再对） */
+  private async flushWrites(writes: Write[]): Promise<void> {
+    for (const [sql, params] of writes) {
+      try {
+        await this.db.execute(sql, params);
+      } catch (e) {
+        this.note({ kind: 'wiki-index', level: 'warn', message: `编辑者对账写库失败：${e instanceof Error ? e.message : String(e)}` });
+        return;
+      }
+    }
   }
 
   private async fullBuild(): Promise<void> {
@@ -514,11 +616,13 @@ export class WikiIndexService {
     const prevFiles = this.files;
     this.files = new Map();
     this.review.clear();
+    const writes: Write[] = [];
     for (const [rel, text] of texts) {
       const prev = prevFiles.get(rel);
       if (prev) this.files.set(rel, prev);
-      this.observe(rel, text, mtimes.get(rel) ?? null, index.byRel.get(rel)?.type ?? null);
+      this.observe(rel, text, mtimes.get(rel) ?? null, index.byRel.get(rel)?.type ?? null, writes);
     }
+    await this.flushWrites(writes);
     this.index = index;
     // 冷启动 / 重建：不发逐页批次（调用方发 resync 或客户端本来就要拉快照），只刷新派生表
     this.derive(false);
@@ -544,7 +648,7 @@ export class WikiIndexService {
     }));
   }
 
-  private async applyPathsNow(raw: readonly string[], meta?: WriteMeta): Promise<void> {
+  private async applyPathsNow(raw: readonly string[], meta?: WriteMeta, force = false): Promise<void> {
     if (!this.rootC) return;
     const rootC = this.rootC;
     const t0 = performance.now();
@@ -555,8 +659,8 @@ export class WikiIndexService {
     const known = new Set(indexedRels(this.index));
 
     // 不是 .md 的：原文、图片、模块数据这类文件不进索引（原文位置下面统一重查）；
-    // 文件夹（挪进来 / 改名）或者消失了的文件夹（底下有索引过的页）要按列树对账
-    let reconcile = false;
+    // 文件夹（挪进来 / 改名）或者消失了的文件夹（底下有索引过的页）要按列树对账；force = 调用方要求整库对一遍
+    let reconcile = force;
     for (const rel of rels) {
       if (rel.toLowerCase().endsWith('.md')) continue;
       const st = await fs.lstat(path.join(rootC, rel)).catch(() => null);
@@ -608,9 +712,11 @@ export class WikiIndexService {
       parser: this.parser,
       ...(nextTopicDirs ? { topicDirs: nextTopicDirs } : {}),
     });
+    const writes: Write[] = [];
     for (const u of updates) {
-      if (u.text !== null) this.observe(u.rel, u.text, u.mtimeMs, next.byRel.get(u.rel)?.type ?? null);
+      if (u.text !== null) this.observe(u.rel, u.text, u.mtimeMs, next.byRel.get(u.rel)?.type ?? null, writes);
     }
+    await this.flushWrites(writes);
     this.index = next;
     if (meta) await this.publishEntries(rels, meta, foldMoves(this.derive(true), meta.moves ?? []));
     else this.bus.publish('watcher', null, this.derive(true));
@@ -748,8 +854,23 @@ export class WikiIndexService {
     if (diff) for (const rel of this.topicJson.keys()) if (!nextTopics.has(rel)) changes.push({ entity: 'topic', op: 'remove', key: rel });
     this.topics = nextTopics;
     this.topicJson = nextTopicJson;
+
+    // 替身 / 原文快照
+    const nextSources = new Map<string, SourceFile>();
+    for (const [rel, bookId] of this.index.sourceRefs ?? []) nextSources.set(rel, { rel, kind: 'ref', bookId });
+    for (const [rel, bookId] of this.index.sourceSnapshots ?? []) nextSources.set(rel, { rel, kind: 'snapshot', bookId });
+    if (diff) {
+      for (const [rel, source] of nextSources) {
+        const prev = this.sources.get(rel);
+        if (!prev || prev.kind !== source.kind || prev.bookId !== source.bookId) changes.push({ entity: 'source', op: 'upsert', key: rel, data: source });
+      }
+      for (const rel of this.sources.keys()) if (!nextSources.has(rel)) changes.push({ entity: 'source', op: 'remove', key: rel });
+    }
+    this.sources = nextSources;
     return changes;
   }
+
+  private sources = new Map<string, SourceFile>();
 
   private prevBacklinks = new Map<string, string[]>();
 }

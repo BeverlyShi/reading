@@ -110,7 +110,7 @@ async function rewritePageBody<T>(
   await writeFile(root, rel, next);
   await markUserEdit(root, rel, next).catch(() => {});
   useWikiStore.getState().noteExternalWrite(rel);
-  useWikiIndexStore.getState().updatePageSoon(rel);
+  void useWikiIndexStore.getState().syncPages([rel]);
   return out.result;
 }
 

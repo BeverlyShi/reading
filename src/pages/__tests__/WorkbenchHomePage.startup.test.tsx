@@ -2,11 +2,13 @@
  * WorkbenchHomePage.startup.test.tsx — app 启动直接停在工作台首页时，首页自己把 wiki 根读出来，
  * 索引跟着建好、待办跟着加载（以前要等进一次主题首页，由 QuestionsPage 的 useWikiTree 代劳）。
  *
- * wikiStore / wikiIndexStore / todoStore 都用真的，只把磁盘（wikiService）换成内存文件，
- * 归属对账与审查行（落库那部分）桩掉。待办的根照 App 的做法由 useTodoAutoComplete 跟着 wikiStore 设。
+ * wikiStore / wikiIndexStore / todoStore 都用真的，只把磁盘（wikiService）换成内存文件、知识库服务换成从内存盘建索引的桩，
+ * 审查行（落库那部分）桩掉。待办的根照 App 的做法由 useTodoAutoComplete 跟着 wikiStore 设。
  */
 import { render, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { __setApiForTests } from '@/services/api';
+import { fakeWikiApi } from '@/stores/__tests__/fakeWikiApi';
 import { useTodoAutoComplete } from '@/hooks/useTodoAutoComplete';
 import { useWikiIndexStore, __resetWikiIndexScheduling } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
@@ -53,11 +55,16 @@ beforeEach(() => {
   __resetWikiIndexScheduling();
   useWikiStore.setState({ root: null, tree: [] });
   useWikiIndexStore.setState({ indexedRoot: null });
+  __setApiForTests(fakeWikiApi('/wiki', () => disk.files));
   disk.files = new Map(Object.entries({
     'questions/在研究.md': '---\nstatus: 部分回答\nbook_ids: []\n---\n\n',
     'questions/待研究.md': '---\nstatus: 未解答\nbook_ids: []\n---\n\n',
     '待办.md': '- [ ] 搞清楚 KV cache [[在研究]]\n- [x] 写周报 ✅ 2026-09-30\n',
   }));
+});
+
+afterEach(() => {
+  __setApiForTests(null);
 });
 
 describe('直接启动在工作台首页', () => {

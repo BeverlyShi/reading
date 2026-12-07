@@ -72,6 +72,12 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
 - `pnpm dev:branch <分支>` — 开一个 worktree 开发分支，并起该分支的 Electron 开发版（带内置助手）。
   端口从 1430 起自动挑空闲的（跳过预览独占的 1420），几个 worktree 可同时开；界面热更新，
   主进程（`packages/desktop/src`、core）改了自动重启窗口
+  - **数据默认隔离**：每个 worktree 用自己的数据目录 `.claude/dev-data/<分支>`，第一次启动从真实数据拷快照
+    （库用 VACUUM INTO，wiki 根 Mac 上 APFS 克隆，库里指向真实数据的路径改指拷贝），窗口标题带「快照数据」。
+    `--fresh-data` 重拷，`--real-data` 用真实目录。worktree 删了，快照在下次跑 dev:branch 时清掉
+  - 一份数据目录同一时刻只有一个进程能写：知识库服务启动时拿数据目录下的 `reading.lock`（持锁进程死了自动接管），
+    拿不到就弹窗。schema 迁移只由服务跑；无头 MCP、内置助手、评测脚本都不迁移。评测（`pnpm eval`）必须给
+    `READING_DATA_DIR`，默认拒绝真实目录（真要用加 `READING_EVAL_REAL_DATA=1`）
   - worktree 里**不要直接 `pnpm add`**（node_modules 是软链接主仓库的，会报
     ERR_PNPM_UNEXPECTED_VIRTUAL_STORE，绕过去装也只该落在 worktree 本地）。装新依赖的
     正确姿势：回主仓库 `pnpm add --filter @reading/<包> <依赖>`，再重跑
@@ -80,6 +86,8 @@ worktree 开发目录里天然没有 `.env`（gitignore，纯净检出），所�
   Electron 开发版，独占 1420；没在跑就顺手起一个。1420 若被换壳前的 Tauri 预览占着会报错，
   先 Cmd+Q 关掉它再重跑。早于 PR#720 的老分支没有 Electron 壳，会退回 Tauri dev（没有助手）
   预览默认连云端中转（Claude 插件/连接器能直接用），本机开着正式版时用 `WENJI_RELAY=0 pnpm sw <分支>` 避免互相顶掉
+  预览默认用真实数据；起预览时真实数据被占着（正式版开着等）就自动退到快照（`.claude/dev-data/_preview`，每次重拷），
+  窗口标题注明「快照数据」，且默认不连中转
 
 ## 架构文档
 
