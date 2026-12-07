@@ -65,13 +65,18 @@ export class ReadVersions {
   }
 }
 
-type ServiceClient = Pick<ApiClient, 'call'>;
+export type ServiceClient = Pick<ApiClient, 'call'>;
 
 let serviceClient: ServiceClient | null = null;
 
 /** host 接上服务端口后登记；null = 撤掉（测试）。没登记 = 命令行 / 评测台，直写 */
 export function setWikiWriteClient(next: ServiceClient | null): void {
   serviceClient = next;
+}
+
+/** host 登记的服务端口（没有 = 命令行 / 评测台） */
+export function wikiServiceClient(): ServiceClient | null {
+  return serviceClient;
 }
 
 /** 写一页的方式：服务（origin agent）或直写 */

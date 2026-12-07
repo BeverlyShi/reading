@@ -206,10 +206,13 @@ export class Planner {
     return content;
   }
 
-  /** 一次挪动（文件或文件夹）：盘上挪，之后规划里的 rel 都按新位置算 */
-  move(from: string, to: string): void {
+  /**
+   * 一次挪动（文件或文件夹）：盘上挪，之后规划里的 rel 都按新位置算。
+   * onDisk = 盘上已经挪好了（外部改动对账，见 externalReconcile.ts）：不再出挪动这一步，只让后面的规划按新位置算
+   */
+  move(from: string, to: string, opts: { onDisk?: boolean } = {}): void {
     if (!from || !to || from === to) return;
-    this.struct.push({ op: 'move', from, to });
+    if (!opts.onDisk) this.struct.push({ op: 'move', from, to });
     this.moveList.push({ from, to });
     const rekey = <V>(map: Map<string, V>) => {
       for (const [rel, value] of [...map]) {
@@ -282,8 +285,10 @@ export class Planner {
    * 挪文件 / 文件夹（relocate 的规划版）：原文旁边的摘录页一并挪；按 rel 记的状态（编辑者与审查快照、原文位置、
    * 左栏顺序、地图坐标）跟着改；别的页正文里写死路径指向被挪的页的引用改成新路径（app 改写，不算谁编辑）。
    * 返回实际规划的挪动（含摘录页）。
+   * onDisk = 盘上已经挪好了（外部改动对账）：不出挪动这一步、摘录页不跟着挪（外面挪的就是外面那样），其余收尾照做；
+   * 这时 ctx.read 要按挪动之后的位置读（调用方包好）。
    */
-  async relocate(moves: ReadonlyArray<RelMove>): Promise<RelMove[]> {
+  async relocate(moves: ReadonlyArray<RelMove>, opts: { onDisk?: boolean } = {}): Promise<RelMove[]> {
     const index = this.ctx.index;
     const sources = new Set<string>([
       ...[...this.bookRel.values()],
@@ -291,7 +296,7 @@ export class Planner {
     ].map(rel => this.current(rel)));
     const known = new Set(this.knownRels().map(rel => this.current(rel)));
     const all: RelMove[] = moves.filter(move => move.from && move.to && move.from !== move.to);
-    for (const move of [...all]) {
+    for (const move of opts.onDisk ? [] : [...all]) {
       if (!sources.has(move.from)) continue;
       const from = excerptRelForSource(move.from);
       if (!known.has(from) || all.some(item => item.from === from)) continue;
@@ -300,7 +305,7 @@ export class Planner {
     if (all.length === 0) return [];
     // 动手前记下：被挪的页（规划开始时的 rel）→ 挪到哪
     const before = this.moveList.length;
-    for (const move of all) this.move(move.from, move.to);
+    for (const move of all) this.move(move.from, move.to, opts);
     const added = this.moveList.slice(before);
     // 写死路径的引用：谁引了被挪的页，按规划开始时的索引反链找
     const pairs: RelMove[] = [];

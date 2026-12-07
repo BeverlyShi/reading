@@ -49,6 +49,10 @@ import type { IntentLog } from './intentLog.js';
 import type { Repository } from './repository.js';
 import type { WikiIndexService } from './wikiIndex.js';
 import { runWikiTxn, WikiConflictError } from './wikiTxn.js';
+import { knownBooks, ReconciledMemory, reconcilePorts } from './externalReconcile.js';
+import { planExternalChanges } from '../../wikiWrite/externalChanges.js';
+import { planExternalReconcile } from '../../wikiWrite/externalReconcile.js';
+import { applyRelMoves, topicDirsOfTree } from '../../wikiIndex/layout.js';
 
 /** 停笔多久提交一次 git（同界面自动保存原来的口径） */
 export const IDLE_COMMIT_MS = 6000;
@@ -195,6 +199,7 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
   };
 
   const topicRows = () => db.select<TopicRow[]>('SELECT id, name, source FROM topics');
+  const reconciled = new ReconciledMemory();
 
   const handlers: PartialHandlers = {
     'pages.write': ({ rel, content, baseHash, commit }, ctx) =>
@@ -304,6 +309,58 @@ export function createWikiWriteHandlers(deps: WikiWriteDeps): WikiWrites {
 
     'files.delete': ({ entries, withContents }, ctx) =>
       command(ctx, `wiki: 删除 ${entries.map(entry => entry.rel).join('、')}`, p => planDeleteEntries(p, entries, withContents)),
+
+    'files.reconcile': ({ paths, known }, ctx) =>
+      enqueue(async () => {
+        const empty = {
+          moves: [], renames: [], imports: [], missingBooks: [], removed: [], modifiedPages: [], addedPages: [],
+          newTopics: [], removedTopics: [], rewritten: [], structural: false,
+        };
+        const root = await requireRoot();
+        const layout = await db.select<Array<{ value: string }>>('SELECT value FROM settings WHERE key = ?', [`${LAYOUT_V2_KEY_PREFIX}${root}`]);
+        if (paths.length === 0 || layout.length === 0) return empty;
+        // 改动之前的盘面：调用方知道的 + 改动之前的索引（页面、原文快照、主题文件夹）
+        const before = await wiki.indexBefore(paths);
+        const knownDirs = new Set(known?.dirs ?? []);
+        const knownFiles = new Set([...(known?.files ?? []), ...before.byRel.keys(), ...(before.sourceSnapshots?.keys() ?? [])]);
+        if (!known) for (const rel of knownFiles) for (let at = rel.indexOf('/'); at > 0; at = rel.indexOf('/', at + 1)) knownDirs.add(rel.slice(0, at));
+        const topicDirs = before.topicDirs && before.topicDirs.size > 0
+          ? before.topicDirs
+          : topicDirsOfTree([...knownFiles].map(relPath => ({ relPath, isDir: false })));
+        const books = await knownBooks(root, db);
+        const plan = reconciled.recall(
+          await planExternalChanges(paths, { knownFiles, knownDirs, topicDirs, books }, reconcilePorts(root, db)),
+          knownFiles,
+        );
+        const todo = reconciled.pending(plan);
+        // 盘上已经挪好了：规划按改动之前的索引，读写落在挪动之后的位置
+        const base = await planContext(root, whoOf(ctx));
+        const planner = new Planner({
+          ...base,
+          index: before,
+          read: rel => readOrNull(root, applyRelMoves(rel, plan.moves) ?? rel),
+        });
+        const rows = await topicRows();
+        await planExternalReconcile(planner, todo, { topicRows: rows, newTopicId: () => randomUUID(), now: Date.now() });
+        // i18n-exception: git 提交信息是数据
+        const txn = await planner.build('wiki: 跟上外部改动（主题与链接）');
+        const rewritten = [...new Set(txn.ops.flatMap(op => (op.op === 'write' || op.op === 'create' ? [op.rel] : [])))];
+        await apply(txn, ctx);
+        reconciled.remember(plan);
+        return {
+          moves: plan.moves,
+          renames: plan.renames,
+          imports: plan.imports,
+          missingBooks: plan.missingBooks,
+          removed: plan.removed,
+          modifiedPages: plan.modifiedPages,
+          addedPages: plan.addedPages,
+          newTopics: plan.newTopics.map(t => t.dir),
+          removedTopics: plan.removedTopics,
+          rewritten,
+          structural: plan.structural,
+        };
+      }),
 
     'files.addAliases': ({ bookIds, destDir }, ctx) =>
       command(ctx, `wiki: 放替身到 ${destDir}`, async p => planAddAliases(p, bookIds, destDir)),

@@ -80,6 +80,9 @@ export interface WikiIndexServiceOptions {
   watchDebounceMs?: number;
 }
 
+/** 监听处理之前的索引留多久（对账在这段时间里来要） */
+const RECENT_BEFORE_MS = 30_000;
+
 export function contentHash(text: string): string {
   return createHash('sha256').update(text, 'utf8').digest('hex');
 }
@@ -410,6 +413,29 @@ export class WikiIndexService {
     return this.enqueue(() => this.applyPathsNow(rels, meta));
   }
 
+  /** 最近几批监听改动处理之前的索引（外部改动对账用，见 indexBefore） */
+  private recentBefore: Array<{ at: number; paths: string[]; index: WikiIndex }> = [];
+
+  private rememberBefore(rels: readonly string[]): void {
+    const now = Date.now();
+    this.recentBefore = this.recentBefore.filter(e => now - e.at < RECENT_BEFORE_MS);
+    this.recentBefore.push({ at: now, paths: rels.map(logicalRel), index: this.index });
+  }
+
+  /**
+   * 外部改动对账（files.reconcile）要的「改动之前」的索引：这批路径最近已经被监听处理过，就取最早那一批处理之前的；
+   * 还没处理过（监听还在防抖）就是当前的。排在队列里取
+   */
+  indexBefore(paths: readonly string[]): Promise<WikiIndex> {
+    return this.ready.then(() => this.enqueue(async () => {
+      const now = Date.now();
+      const wanted = paths.map(logicalRel);
+      const touches = (a: string, b: string) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+      const hit = this.recentBefore.find(e => now - e.at < RECENT_BEFORE_MS && e.paths.some(rel => wanted.some(w => touches(rel, w))));
+      return hit?.index ?? this.index;
+    }));
+  }
+
   /** 当前索引（写入规划用；排在队列里取，拿到的是处理完前面各批之后的） */
   currentIndex(): Promise<WikiIndex> {
     return this.ready.then(() => this.enqueue(async () => this.index));
@@ -461,6 +487,7 @@ export class WikiIndexService {
     this.topicJson.clear();
     this.sources.clear();
     this.introText = null;
+    this.recentBefore = [];
   }
 
   private startWatch(): void {
@@ -472,7 +499,11 @@ export class WikiIndexService {
         if (this.rootC !== rootC) return;
         // 原始路径先发（界面的外部改动收尾要「改动之前」的索引），再排队按页更新
         this.publishFs(root, rels, false);
-        void this.applyPaths(rels);
+        // 记下这批处理之前的索引：外部改动对账（files.reconcile）按改动之前的名字认反链、改链接
+        void this.enqueue(async () => {
+          this.rememberBefore(rels);
+          await this.applyPathsNow(rels);
+        });
         for (const fn of this.pathListeners) fn(rels);
       },
       onResync: () => {
