@@ -147,7 +147,7 @@ const LEGACY_PAGE_DIRS = ['sources', 'excerpts', 'concepts', 'entities', '输出
  *   · 老布局 `questions/<题>.md` → `questions/<题>.tiptap.json`；
  *   · 新布局（主题即文件夹）文件夹里的 `主题.md` → 同目录 `主题.tiptap.json`（根目录与老目录里的不算）。
  */
-function topicNativeRel(rel: string): string | null {
+export function topicNativeRel(rel: string): string | null {
   if (!rel.toLowerCase().endsWith('.md')) return null;
   if (rel.startsWith('questions/')) return `${rel.slice(0, -3)}.tiptap.json`;
   const segs = rel.split('/');
@@ -883,6 +883,7 @@ export {
   isSelfWrite,
   noteSelfWrite,
   SELF_WRITE_TTL_MS,
+  serviceWriteRels,
   startWikiWatch,
   WATCH_DEBOUNCE_MS,
   type WikiWatchHandle,

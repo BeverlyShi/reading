@@ -15,6 +15,7 @@ import { useKnowledgeMapLayout } from './useKnowledgeMapLayout';
 import { estimatePinWidth, offscreenPins, PIN_HEIGHT, type PinTarget } from './mapPins';
 import { useMapHoverStore } from '@/stores/mapHoverStore';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { useLatest } from '@/hooks/useLatest';
 
 const TYPES: RelationMapNodeType[] = MAP_CATEGORIES.flatMap(category => category.types);
 const typeLabel = (type: RelationMapNodeType) => mapCategoryOf(type).label;
@@ -667,12 +668,9 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
   }, [candidatesOpen, onClose, embedded]);
 
   // 原生监听只挂一次，经 ref 调到本次渲染的 moveView / settleView
-  const moveViewRef = useRef(moveView);
-  moveViewRef.current = moveView;
-  const settleViewRef = useRef(settleView);
-  settleViewRef.current = settleView;
-  const farZoomInRef = useRef(farZoomIn);
-  farZoomInRef.current = farZoomIn;
+  const moveViewRef = useLatest(moveView);
+  const settleViewRef = useLatest(settleView);
+  const farZoomInRef = useLatest(farZoomIn);
   useEffect(() => {
     const svg = svgRef.current;
     if (!svg) return;
@@ -901,8 +899,7 @@ export function KnowledgeMap({ root, graph, centerId, openRels, canPrune, loadin
     pointerDown: (event: ReactPointerEvent<SVGGElement>, node: RelationMapNode) => { if (satelliteBooks.has(node.id)) event.stopPropagation(); else pointerDown(event, node.id); },
     hover: setHoverId,
   };
-  const nodeActions = useRef(nodeActionsNow);
-  nodeActions.current = nodeActionsNow;
+  const nodeActions = useLatest(nodeActionsNow);
   const nodeHandlers = useMemo(() => new Map(graph.nodes.map(node => [node.id, {
     onClick: () => nodeActions.current.click(node),
     onDoubleClick: () => nodeActions.current.open(node),

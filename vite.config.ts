@@ -31,9 +31,20 @@ function currentGitBranch(): string {
   }
 }
 
+// React Compiler：编译期自动给组件和 hook 做记忆化（等于处处 memo/useMemo/useCallback），
+// 父组件重渲时没变的子树直接跳过。违反 React 规则（渲染中读写 ref、改 props 等）的组件编译器会整个跳过、照旧运行，
+// eslint 的 react-hooks 编译器规则（eslint.config.js）把这些点出来。
+// REACT_COMPILER=0 关掉（对比前后渲染次数、排查是不是编译器引起的问题时用）。
+// @ts-expect-error process is a nodejs global
+const reactCompiler = process.env.REACT_COMPILER !== "0";
+
 // https://vite.dev/config/
 export default defineConfig(async () => ({
-  plugins: [react(), tailwindcss(), reactModulePlugin()],
+  plugins: [
+    react(reactCompiler ? { babel: { plugins: [["babel-plugin-react-compiler", { target: "19" }]] } } : {}),
+    tailwindcss(),
+    reactModulePlugin(),
+  ],
   // 后台线程都按 ES 模块起（new Worker(..., { type: 'module' })）；markdown 解析线程的依赖里有动态 import，
   // 默认的 iife 格式不支持拆块
   worker: { format: 'es' as const },

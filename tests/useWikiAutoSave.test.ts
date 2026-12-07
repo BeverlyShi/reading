@@ -52,7 +52,7 @@ describe('自动保存', () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(400); });
     expect(writeFile).toHaveBeenCalledTimes(1);
-    expect(writeFile).toHaveBeenCalledWith('/wiki', 'questions/甲.md', '改了很多', { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', 'questions/甲.md', '改了很多', expect.objectContaining({ commit: false }));
     // 归属得在写完立刻推上去，否则自己的保存会被对账当成外部 agent 改的
     expect(markUserEdit).toHaveBeenCalledWith('/wiki', 'questions/甲.md', '改了很多');
     expect(onSaved).toHaveBeenCalledWith('改了很多');
@@ -89,7 +89,7 @@ describe('自动保存', () => {
     });
 
     expect(writeFile).toHaveBeenCalledTimes(1);
-    expect(writeFile).toHaveBeenCalledWith('/wiki', 'questions/甲.md', '甲的新内容', { commit: false });
+    expect(writeFile).toHaveBeenCalledWith('/wiki', 'questions/甲.md', '甲的新内容', expect.objectContaining({ commit: false }));
     expect(commitWiki).toHaveBeenCalledWith('/wiki', 'questions/甲.md');
   });
 

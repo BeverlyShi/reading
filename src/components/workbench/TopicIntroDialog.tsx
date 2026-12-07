@@ -6,7 +6,7 @@
  * 行里的状态括号被改了，保存后同步到主题页页头（topicIntroSync.syncStatusesFromIntro）。
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -18,6 +18,7 @@ import { commitWiki } from '@/services/wiki/wikiService';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import { useWikiStore } from '@/stores/wikiStore';
 import { useTranslation } from 'react-i18next';
+import { useLatest } from '@/hooks/useLatest';
 
 export function TopicIntroDialog({ root, open, onOpenChange }: {
   root: string;
@@ -52,8 +53,7 @@ function TopicIntroBody({ root, onClose }: { root: string; onClose: () => void }
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   // 读盘只按根跑一次：onClose 是调用方的内联函数，每次重渲染都变，不能进依赖
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
+  const closeRef = useLatest(onClose);
 
   useEffect(() => {
     let alive = true;

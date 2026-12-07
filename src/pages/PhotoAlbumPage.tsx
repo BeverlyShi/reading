@@ -30,6 +30,7 @@ import { useMarqueeSelect } from '@/components/photos/useMarqueeSelect';
 import { formatDateRange, formatDayLabel, formatDayYear, groupByDay, UNKNOWN_DAY, type PhotoDay } from '@/components/photos/photoDays';
 import type { ReaderEmbedded } from '@/types/reader';
 import { useBook } from '@/hooks/data';
+import { useLatest } from '@/hooks/useLatest';
 
 const EMPTY_PHOTOS: Photo[] = [];
 const EMPTY_VIDEOS: AlbumVideo[] = [];
@@ -108,8 +109,7 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
   const allKeys = useMemo<ReadonlySet<string>>(() => new Set(days.flatMap(dayKeys)), [days]);
   const { selected, pick, toggleMany, replace, clear } = usePhotoSelection(visibleOrder, allKeys);
   const selecting = selected.size > 0;
-  const selectedRef = useRef(selected);
-  selectedRef.current = selected;
+  const selectedRef = useLatest(selected);
   const box = useMarqueeSelect({
     container: gridEl,
     scrollerRef,

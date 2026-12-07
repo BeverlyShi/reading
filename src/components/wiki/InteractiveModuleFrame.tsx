@@ -16,6 +16,7 @@ import {
 } from '@/services/wiki/topicData';
 import { useWikiStore } from '@/stores/wikiStore';
 import { createModuleRuntime, MODULE_CHANNEL } from './interactiveModuleRuntime';
+import { useLatest } from '@/hooks/useLatest';
 
 const EMPTY_TEXTS: ModuleTexts = {};
 const NO_PERMISSIONS: readonly ModulePermission[] = [];
@@ -102,8 +103,7 @@ export function InteractiveModuleFrame({ html, format = 'html', code = '', title
   const { t } = useTranslation('editor');
   const frame = useRef<HTMLIFrameElement>(null);
   const root = useWikiStore(s => s.root);
-  const current = useRef({ state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage, format, code });
-  current.current = { state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage, format, code };
+  const current = useLatest({ state, onStateChange, texts, textEditing, onTextsChange, onFinishTextEditing, root, page, topic, moduleId, title, permissions, readOnly, onOpenPage, format, code });
   const [asks, setAsks] = useState<PendingAsk[]>([]);
   const caller = useRef<ReturnType<typeof createModuleCaller> | null>(null);
   if (!caller.current) {

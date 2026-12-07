@@ -33,6 +33,9 @@ const opt = (n, d) => {
   return i >= 0 ? argv[i + 1] : d;
 };
 const ROUNDS = Number(opt('rounds', 3));
+// 冷启动画出概览后等多久再测交互（ms）。启动期的迁移、建索引、后台补文字版（挂载后 5s / 8s 才起）会落进这段，
+// 冷启动变快后它们相对场景的时间点会挪：比较前后两版时加 --settle 12000 让它们都跑完再测，避免互相污染。
+const SETTLE_MS = Number(opt('settle', 4000));
 const ONLY = opt('only', '')?.split(',').filter(Boolean);
 const WORK = opt('work', path.join(os.tmpdir(), 'reading-perf'));
 const want = name => !ONLY?.length || ONLY.includes(name);
@@ -114,7 +117,7 @@ async function appRound(round, out) {
     await dismissOnboarding(page);
     await installMeters(page);
     // 首屏的加载、迁移、建索引都算启动；让它跑完再测交互，避免互相污染
-    await page.waitForTimeout(4000);
+    await page.waitForTimeout(SETTLE_MS);
 
     // 打开主题
     await openTopicsGrid(page);

@@ -30,14 +30,26 @@ import { adaptLibraryChanges } from './libraryChanges';
 
 /** 由知识库服务进程实现的领域（与 packages/core/src/service/node/runtime.ts 的 handlers 对应） */
 const SERVICE_DOMAINS = ['settings', 'system', 'models', 'books', 'progress', 'pages', 'topics'] as const;
-/** 领域还没整个搬过去、但这几个操作已经由服务实现的（任务 9a 的 wiki 索引查询） */
-const SERVICE_OPS: readonly string[] = ['files.aliases'];
 
 /**
  * 任务 15 搬进服务的导入侧领域：检索、段落块、转写（books 的原文 / 转写稿 / 章节 / 逐页 / 索引进度随 books 领域）。
  * 这三个领域没有进程内实现：没有服务进程（测试、浏览器预览）时回 unavailable。
  */
 const SERVICE_IMPORT_DOMAINS = ['search', 'chunks', 'transcribe'] as const;
+
+/**
+ * 领域还没整个搬进服务、但已经由服务实现的单个操作（任务 9a 的 files.aliases、任务 14a 的 wiki 写入命令）。领域整个挪进 SERVICE_DOMAINS 后从这里删
+ */
+const SERVICE_OPS: ReadonlySet<string> = new Set([
+  // pages.* / topics.* 已随任务 9b 整个挪进 SERVICE_DOMAINS
+  'files.aliases',
+  'files.mkdir',
+  'files.move',
+  'files.rename',
+  'files.delete',
+  'files.addAliases',
+  'files.removeAliases',
+]);
 
 /** 界面的数据库连接（经平台层；Electron 里也是发给服务的裸 SQL），懒取 */
 const uiDb: SqlExecutor = {
@@ -74,9 +86,13 @@ export function hasServiceApi(): boolean {
 }
 
 function isServiceOpName(op: string): boolean {
-  if (SERVICE_OPS.includes(op)) return true;
-  if (SERVICE_IMPORT_DOMAINS.some(d => op.startsWith(`${d}.`))) return true;
+  if (SERVICE_OPS.has(op) || SERVICE_IMPORT_DOMAINS.some(d => op.startsWith(`${d}.`))) return true;
   return SERVICE_DOMAINS.some(d => op.startsWith(`${d}.`));
+}
+
+/** 这个操作现在由知识库服务进程接待（Electron 里有服务连接，且操作已搬进服务）；测试与浏览器预览里为 false */
+export function servedByService(op: string): boolean {
+  return typeof window !== 'undefined' && !!window.wenji?.api && isServiceOpName(op);
 }
 
 function build(): ApiClient {

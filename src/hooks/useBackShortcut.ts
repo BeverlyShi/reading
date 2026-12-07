@@ -5,7 +5,8 @@
  * Esc 先关弹层，这一下不该连页面一起退回去。助手悬浮面板（.ag-panel）不算弹层。
  * 给 null 就不挂（页面不在二级页状态时）。key 告诉调用方是哪一种：有勾选时 Esc 可以先清勾选。
  */
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
+import { useLatest } from '@/hooks/useLatest';
 
 export type BackKey = 'escape' | 'bracket';
 
@@ -17,8 +18,7 @@ function isEditable(target: EventTarget | null): boolean {
 }
 
 export function useBackShortcut(onBack: ((key: BackKey) => void) | null): void {
-  const latest = useRef(onBack);
-  latest.current = onBack;
+  const latest = useLatest(onBack);
   const active = !!onBack;
 
   useEffect(() => {

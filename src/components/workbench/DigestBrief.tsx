@@ -11,7 +11,7 @@
  * 停在哪一天报给 MCP 的 get_app_context（publishDigestDate）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlarmClock, ChevronLeft, ChevronRight } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
@@ -26,9 +26,12 @@ import { useFeedTabRequestStore } from '@/stores/feedTabRequestStore';
 import { useTopicTabRequestStore } from '@/stores/topicTabRequestStore';
 import type { PeekOpenOptions } from '@/components/wiki/peekContext';
 import { DigestCalendar } from '@/pages/InboxPage/DigestCalendar';
-import { DigestDocument } from '@/pages/InboxPage/DigestDocument';
-import { DigestOnboardingDialog } from '@/pages/InboxPage/DigestOnboardingDialog';
 import { useWikiStructure } from '@/hooks/data';
+import { useOpenedOnce } from '@/hooks/useOpenedOnce';
+
+// 速递正文带编辑器（tiptap）与公式渲染，定时生成的引导弹窗也不小：都按需加载，概览的骨架先画出来
+const DigestDocument = lazy(() => import('@/pages/InboxPage/DigestDocument').then(m => ({ default: m.DigestDocument })));
+const DigestOnboardingDialog = lazy(() => import('@/pages/InboxPage/DigestOnboardingDialog').then(m => ({ default: m.DigestOnboardingDialog })));
 
 /** 报头日期用的宋体（速递是内容不是界面，按设计规范的正文例外处理） */
 const SERIF = 'font-serif';
@@ -55,6 +58,8 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
   /** 用户选的那一天；null = 跟着默认走（今天，今天没有就最近一期） */
   const [picked, setPicked] = useState<string | null>(null);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  // 引导弹窗第一次打开才加载、挂上，之后一直挂着（关闭动画照旧）
+  const onboardingMounted = useOpenedOnce(onboardingOpen);
 
   const loadDates = useCallback(() => {
     listDigestDates(root).then(setDates).catch(() => setDates([])).finally(() => setLoaded(true));
@@ -131,6 +136,7 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
       </header>
       <div className="min-h-0 flex-1">
         {loaded && (
+          <Suspense fallback={null}>
           <DigestDocument
             root={root}
             date={date}
@@ -143,9 +149,14 @@ export function DigestBrief({ root, onOpenPage, onShowItems }: {
             onStart={() => setOnboardingOpen(true)}
             onShowItems={onShowItems}
           />
+          </Suspense>
         )}
       </div>
-      <DigestOnboardingDialog open={onboardingOpen} onOpenChange={setOnboardingOpen} />
+      {onboardingMounted && (
+        <Suspense fallback={null}>
+          <DigestOnboardingDialog open={onboardingOpen} onOpenChange={setOnboardingOpen} />
+        </Suspense>
+      )}
     </article>
   );
 }

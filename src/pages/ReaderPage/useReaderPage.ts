@@ -30,6 +30,7 @@ import { useReaderLocate } from './hooks/useReaderLocate';
 import { useReaderHighlights } from './hooks/useReaderHighlights';
 import { isMagazineIssueBook } from '@/services/feed/magazineFeeds';
 import { getProgress, useBook } from '@/hooks/data';
+import { useLatest } from '@/hooks/useLatest';
 
 export interface UseReaderPageParams {
   bookId: string;
@@ -215,8 +216,7 @@ export function useReaderPage({ bookId, active = true, embedded, locate, onLocat
     closeBubble();
   }, [location?.cfi, closeBubble]);
 
-  const onPositionChangeRef = useRef(onPositionChange);
-  onPositionChangeRef.current = onPositionChange;
+  const onPositionChangeRef = useLatest(onPositionChange);
   useEffect(() => {
     if (location?.cfi) onPositionChangeRef.current?.(location.cfi);
   }, [location?.cfi]);

@@ -6,6 +6,7 @@ import type { SelectionParams } from '@/types/translation';
 import { attachSelectionListeners } from './epub/selection/attachSelectionListeners';
 import { tidyEpubDocument } from './epub/tidyEpubContent';
 import { styleMagazineDocument } from './epub/magazineContent';
+import { useLatest } from '@/hooks/useLatest';
 
 
 export interface EpubLocation {
@@ -137,18 +138,12 @@ export function useEpub(
     displayStartedRef.current = false;
   }
   if (!displayStartedRef.current) initialCfiRef.current = initialCfi;
-  const onMouseMoveRef = useRef(onIframeMouseMove);
-  onMouseMoveRef.current = onIframeMouseMove;
-  const onSelectedRef = useRef(onSelected);
-  onSelectedRef.current = onSelected;
-  const bookIdRef = useRef(bookId);
-  bookIdRef.current = bookId;
-  const onCenterClickRef = useRef(onCenterClick);
-  onCenterClickRef.current = onCenterClick;
-  const onBlankClickRef = useRef(onBlankClick);
-  onBlankClickRef.current = onBlankClick;
-  const onSelectionClearedRef = useRef(onSelectionCleared);
-  onSelectionClearedRef.current = onSelectionCleared;
+  const onMouseMoveRef = useLatest(onIframeMouseMove);
+  const onSelectedRef = useLatest(onSelected);
+  const bookIdRef = useLatest(bookId);
+  const onCenterClickRef = useLatest(onCenterClick);
+  const onBlankClickRef = useLatest(onBlankClick);
+  const onSelectionClearedRef = useLatest(onSelectionCleared);
 
   const resizeObserverRef  = useRef<ResizeObserver | null>(null);
   const resizeDebounceRef  = useRef<ReturnType<typeof setTimeout> | null>(null);
