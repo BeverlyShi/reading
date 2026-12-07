@@ -28,6 +28,7 @@ import { APP_DB_URL, isServiceCommand, type ServiceCommand } from '../legacy.js'
 import { ServiceServer, type ExtensionOps } from '../server.js';
 import { createSettingsHandlers } from '../settings.js';
 import { createSystemHandlers } from '../system.js';
+import { ContentMigrator, registerRewritePage } from '../migrations/index.js';
 import { sqlShape, type DiagLog, type DiagRecord } from './diagLog.js';
 import { IntentLog } from './intentLog.js';
 import { openRepository, type BatchStatement, type Repository } from './repository.js';
@@ -52,6 +53,11 @@ export interface KnowledgeServiceOptions {
   diag?: DiagLog;
   /** 启动时把库的 schema 迁到最新（默认 true）。迁完才接待客户端，界面的 getDb() 再迁就是空跑 */
   migrate?: boolean;
+  /**
+   * wiki 内容迁移（默认 true）：ready 之后在后台按内容版本号跑一轮，换 wiki 根时再跑。
+   * 不挡启动：没有界面（无头）也照样跑。见 ../migrations/runner.ts
+   */
+  contentMigrations?: boolean;
 }
 
 async function schemaVersion(ex: SqlExecutor): Promise<number> {
@@ -85,6 +91,8 @@ export interface KnowledgeService {
   bus: ChangeBus;
   repo: Repository;
   intents: IntentLog;
+  /** wiki 内容迁移器（测试里 await migrator.idle() 等后台那轮跑完） */
+  migrator: ContentMigrator;
   isReady(): boolean;
   close(): void;
 }
@@ -235,19 +243,32 @@ export async function startKnowledgeService(opts: KnowledgeServiceOptions): Prom
 
   if (opts.migrate !== false) await migrateSchema(repo, note);
   // 原子命令的计划在各领域搬进服务时登记（任务 9 / 14 起）；登记完再恢复上次没收尾的
+  registerRewritePage(intents, repo.db);
   const outcomes = await intents.recover();
   for (const o of outcomes) note({ kind: 'intent-recovered', ...o });
   ready = true;
   note({ kind: 'service-start', version: opts.appVersion, pendingIntents: await intents.pendingCount() });
+
+  const migrator = new ContentMigrator({ db: repo.db, intents, bus, note });
+  let unsubscribeRoot = () => {};
+  if (opts.contentMigrations !== false) {
+    void migrator.schedule();
+    // 换 wiki 根（界面经 settings.set 写 wiki_root）：新根按它自己的版本号跑
+    unsubscribeRoot = bus.subscribe((m) => {
+      if (m.type === 'changes' && m.changes.some((c) => c.entity === 'setting' && c.key === 'wiki_root')) void migrator.schedule();
+    });
+  }
 
   return {
     server,
     bus,
     repo,
     intents,
+    migrator,
     isReady: () => ready,
     close() {
       ready = false;
+      unsubscribeRoot();
       server.closeAll();
       repo.close();
     },
