@@ -8,6 +8,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
+import { MOTION, usePresence } from '@/lib/motion';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, Clock, Paperclip, Pencil, Pin, Plus, Search, Square, SquarePen, TextQuote, Trash2, TriangleAlert, Upload, X } from '@/components/ui/icons';
 import { AGENT_MODEL_IDS, AGENT_QUOTE_MAX, attachmentKind, modelCanRead, type AgentAttachmentKind, type AgentModelId, type PageChange } from '@reading/core/agent';
 import {
@@ -671,7 +672,13 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
   const setPanelOpen = useAgentStore(s => s.setPanelOpen);
   const pinned = useAgentStore(s => s.pinned);
   const setPinned = useAgentStore(s => s.setPinned);
+  // 收起时面板多挂 200ms 播退场（缩回悬浮球 + 淡出，agent.css 的 ag-panel-out）；中途再点开直接回到打开
+  const panel = usePresence(panelOpen, MOTION.exitPanel);
   const rootRef = useRef<HTMLDivElement>(null);
+  // 退场中途又点开：面板没重挂，输入框不会自己再抢焦点（退场时 inert 把焦点放掉了），这里补一下
+  useEffect(() => {
+    if (panelOpen) rootRef.current?.querySelector<HTMLTextAreaElement>('.ag-panel textarea')?.focus();
+  }, [panelOpen]);
   const view = useAgentStore(s => s.view);
   const setView = useAgentStore(s => s.setView);
   const newChat = useAgentStore(s => s.newChat);
@@ -758,9 +765,12 @@ export function AgentWidget({ onOpenPage }: { onOpenPage: (rel: string) => void 
   return (
     // 面板浮在阅读器上时，阅读器挂在 window 上的滚轮拦截（useReaderReconcile）会把面板里的滚动也吞掉：放行
     <div ref={rootRef} className="ag-root" data-wheel-passthrough>
-      {panelOpen && (
+      {panel.mounted && (
         <section
           className="ag-panel"
+          data-state={panel.state}
+          // 退场中的面板只是一张画：不收焦点、不吃点击、读屏不读
+          inert={panel.state === 'closed'}
           role="dialog"
           aria-label={t('title')}
           {...dragHandlers}
