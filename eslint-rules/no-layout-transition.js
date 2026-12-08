@@ -14,8 +14,10 @@
 const LAYOUT_PROPS = new Set([
   'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height',
   'left', 'top', 'right', 'bottom', 'inset',
+  // 2026-12 动效补齐：这几样同样每帧重排 / 重绘，不走合成层
+  'margin', 'padding', 'grid-template-rows', 'grid-template-columns', 'clip-path',
 ]);
-const MOTION_KEYS = new Set(['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'left', 'top', 'right', 'bottom', 'inset']);
+const MOTION_KEYS = new Set(['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'left', 'top', 'right', 'bottom', 'inset', 'margin', 'padding', 'gridTemplateRows', 'gridTemplateColumns', 'clipPath']);
 const MOTION_PROPS = new Set(['animate', 'initial', 'exit', 'whileHover', 'whileTap', 'whileFocus', 'whileDrag', 'whileInView']);
 
 const kebab = name => name.replace(/[A-Z]/g, ch => `-${ch.toLowerCase()}`);

@@ -98,6 +98,15 @@
 }
 
 :root {
+  /* 动效（design-spec §7，和 src/lib/motion.ts 的 MOTION 一致）：进场三档，退场约 2/3 */
+  --motion-micro: 150ms;
+  --motion-panel: 300ms;
+  --motion-reveal: 450ms;
+  --motion-exit-micro: 100ms;
+  --motion-exit-panel: 200ms;
+  --ease-out: cubic-bezier(.22,1,.36,1);
+  --ease-in: cubic-bezier(.4,0,1,1);
+  --ease-stamp: cubic-bezier(.34,1.56,.64,1);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -645,4 +654,37 @@ body {
 /* 侧栏分界线拖动中（usePanelResize 挂 data-resizing）：宽度直接跟手，关掉 shadcn 侧栏的 200ms 宽度过渡 */
 [data-slot="sidebar-wrapper"][data-resizing] :is([data-slot="sidebar-gap"], [data-slot="sidebar-container"]) {
   transition: none;
+}
+
+/* ── 动效工具类（design-spec §7.2）────────────────────────────────
+   配 src/lib/motion.ts 的 usePresence：元素带 data-state="open|closed"，closed 期间保持挂载播退场。
+   只动 transform / opacity。减少动态效果时统一成 100ms 纯透明度（文件末尾）。
+   - motion-pop：小弹层、浮条、卡片（scale .98 + 淡），原点由使用处 origin-* 定
+   - motion-fade：只淡入淡出
+   - motion-drop：从上方落下的面板（目录、笔记），translateY -4px
+   - motion-rise：底部条，translateY 8px，进 300 退 200
+   - motion-enter：只有进场的淡入（页面切换、结果出现），不需要 data-state */
+@keyframes motion-pop-in { from { opacity: 0; transform: scale(.98); } }
+@keyframes motion-pop-out { to { opacity: 0; transform: scale(.98); } }
+@keyframes motion-fade-in { from { opacity: 0; } }
+@keyframes motion-fade-out { to { opacity: 0; } }
+@keyframes motion-drop-in { from { opacity: 0; transform: translateY(-4px); } }
+@keyframes motion-drop-out { to { opacity: 0; transform: translateY(-4px); } }
+@keyframes motion-rise-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes motion-rise-out { to { opacity: 0; transform: translateY(8px); } }
+.motion-pop[data-state="open"] { animation: motion-pop-in var(--motion-micro) var(--ease-out); }
+.motion-pop[data-state="closed"] { animation: motion-pop-out var(--motion-exit-micro) var(--ease-in) forwards; pointer-events: none; }
+.motion-fade[data-state="open"] { animation: motion-fade-in var(--motion-micro) var(--ease-out); }
+.motion-fade[data-state="closed"] { animation: motion-fade-out var(--motion-exit-micro) var(--ease-in) forwards; pointer-events: none; }
+.motion-drop[data-state="open"] { animation: motion-drop-in var(--motion-micro) var(--ease-out); }
+.motion-drop[data-state="closed"] { animation: motion-drop-out var(--motion-exit-micro) var(--ease-in) forwards; pointer-events: none; }
+.motion-rise[data-state="open"] { animation: motion-rise-in var(--motion-panel) var(--ease-out); }
+.motion-rise[data-state="closed"] { animation: motion-rise-out var(--motion-exit-panel) var(--ease-in) forwards; pointer-events: none; }
+.motion-enter { animation: motion-fade-in var(--motion-micro) var(--ease-out); }
+
+/* 减少动态效果：全局一处。位移、缩放取消，只留 100ms 透明度；循环动画各自的 media 块里已停 */
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-micro: 100ms; --motion-panel: 100ms; --motion-reveal: 100ms; --motion-exit-micro: 100ms; --motion-exit-panel: 100ms; }
+  .motion-pop[data-state="open"], .motion-drop[data-state="open"], .motion-rise[data-state="open"] { animation-name: motion-fade-in; }
+  .motion-pop[data-state="closed"], .motion-drop[data-state="closed"], .motion-rise[data-state="closed"] { animation-name: motion-fade-out; }
 }
