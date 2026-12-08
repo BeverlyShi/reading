@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronDown, ChevronUp, Maximize2, Minus, MoveHorizontal, PanelLeft, Plus, Search, X } from '@/components/ui/icons';
+import { ChevronDown, ChevronUp, Maximize2, MessageSquare, Minus, MoveHorizontal, PanelLeft, Plus, Search, X } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { PdfZoom } from './pdfZoom';
@@ -20,9 +20,11 @@ export interface PdfFindState {
 }
 
 export function PdfToolbar({
-  numPages, currentPage, scale, zoom, thumbs, find, findFocusSeq,
+  notes, numPages, currentPage, scale, zoom, thumbs, find, findFocusSeq,
   onToggleThumbs, onJump, onZoomStep, onSetZoom, onFind, onFindStep, onCloseFind,
 }: {
+  /** 「笔记 N」：这本书还没有高亮就不出 */
+  notes?: { open: boolean; count: number; onToggle: () => void };
   numPages: number;
   currentPage: number;
   scale: number;
@@ -130,6 +132,20 @@ export function PdfToolbar({
       </Button>
 
       <div className="ml-auto flex items-center gap-0.5">
+        {notes && notes.count > 0 && (
+          <Button
+            variant="ghost"
+            aria-label={t('highlight.panelTitle')}
+            title={t('highlight.panelTitle')}
+            aria-pressed={notes.open}
+            data-notes-trigger
+            className={cn('h-7 gap-1 px-1.5 text-xs tabular-nums text-muted-foreground', notes.open && 'bg-muted text-foreground')}
+            onClick={notes.onToggle}
+          >
+            <MessageSquare className="size-3" />
+            {notes.count}
+          </Button>
+        )}
         {find ? (
           <>
             <span className="max-w-32 truncate pr-1 text-meta text-muted-foreground">{findStatus}</span>

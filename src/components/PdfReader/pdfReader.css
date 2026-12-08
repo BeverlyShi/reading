@@ -1,6 +1,6 @@
 /*
  * PDF 阅读器的叠加层：盖在页面图上，按 PDF 点摆放、整层按显示倍数缩放。
- * 只画色块（选区、查找命中、跳转后的闪烁），不放文字——划选由阅读器按字形坐标自己算（pdfPageText）。
+ * 只画色块（高亮、选区、查找命中、跳转后的闪烁），不放文字——划选由阅读器按字形坐标自己算（pdfPageText）。
  * 色块用 multiply 叠在图上：底下的字照样清楚。
  */
 .pdf-overlay {
@@ -17,6 +17,15 @@
 }
 .pdf-overlay > .pdf-sel {
   background: color-mix(in srgb, var(--link) 30%, transparent);
+}
+.pdf-overlay > .pdf-hl-yellow { background: var(--hl-yellow); }
+.pdf-overlay > .pdf-hl-green { background: var(--hl-green); }
+.pdf-overlay > .pdf-hl-blue { background: var(--hl-blue); }
+.pdf-overlay > .pdf-hl-pink { background: var(--hl-pink); }
+.pdf-overlay > .pdf-hl-purple { background: var(--hl-purple); }
+/* 写过笔记的多一道虚下划线（同文章） */
+.pdf-overlay > .pdf-hl-note {
+  border-bottom: 1.5px dotted var(--fg-4);
 }
 .pdf-overlay > .pdf-find {
   background: color-mix(in srgb, var(--warning) 40%, transparent);

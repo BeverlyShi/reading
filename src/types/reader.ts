@@ -5,12 +5,14 @@ export interface ReaderHandle {
   removeHighlight(): void;
   getProgress(): number;
   getCurrentPosition(): string;
-  /** 一处高亮此刻在哪（阅读区容器坐标）；不在当前视图里返回 null。只有能画高亮的阅读器（文章）实现 */
+  /** 一处高亮此刻在哪（阅读区容器坐标）；不在当前视图里返回 null。只有能画高亮的阅读器（文章、PDF）实现 */
   highlightAnchor?(id: string): HighlightAnchor | null;
   /** 滚到这处高亮并闪一下；落不回正文返回 false */
   revealHighlight?(id: string): boolean;
   /** 视口坐标上压着的是哪一处高亮（没有返回 null） */
   highlightAt?(x: number, y: number): string | null;
+  /** 清掉阅读器自己画的选区（PDF 的选区不是浏览器选区，removeAllRanges 管不着） */
+  clearSelection?(): void;
 }
 
 /**

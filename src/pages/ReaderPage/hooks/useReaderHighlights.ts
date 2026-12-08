@@ -71,7 +71,7 @@ export function useReaderHighlights({ book, isTransient, bubble, closeBubble, no
   };
 }) {
   const isEpub = book?.format === 'epub';
-  const supported = !isTransient && (isEpub || book?.format === 'article');
+  const supported = !isTransient && (isEpub || book?.format === 'article' || book?.format === 'pdf');
   const { highlights, add, change } = useBookHighlights(book, supported);
   const [card, setCard] = useState<HighlightCardState | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -90,9 +90,10 @@ export function useReaderHighlights({ book, isTransient, bubble, closeBubble, no
     if (!selectedText?.trim() || !cfiRange) return;
     closeBubble();
     clearSelection(contentAreaRef.current);
+    nonEpubReaderRef.current?.clearSelection?.();
     const id = add({ text: selectedText, position: cfiRange, color: lastColor });
     if (id && withNote) setCard({ id, mode: 'note', fresh: true });
-  }, [bubble, closeBubble, contentAreaRef, add, lastColor]);
+  }, [bubble, closeBubble, contentAreaRef, nonEpubReaderRef, add, lastColor]);
 
   const highlightSelection = useCallback(() => fromSelection(false), [fromSelection]);
   const noteSelection = useCallback(() => fromSelection(true), [fromSelection]);

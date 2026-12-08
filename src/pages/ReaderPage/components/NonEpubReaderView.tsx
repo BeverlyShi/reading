@@ -47,7 +47,7 @@ function ArticleMeta({ book }: { book: Book }) {
 /**
  * PDF / 文章 / 纯文本分支。没有文档头。
  * 文章打开就是一张页面：页面名 + 元信息 + 正文，排版与总结页一致，没有字体设置与进度胶囊（进度照记，只是不显示）。
- * 文章上能高亮、写笔记：右上角的「笔记」打开这篇的全部高亮与笔记。
+ * 文章与 PDF 上能高亮、写笔记：文章右上角、PDF 工具栏上的「笔记」打开这本的全部高亮与笔记。
  * PDF 保留页码 / 进度胶囊。
  */
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
@@ -78,6 +78,12 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
               book={book}
               onProgress={vm.handleNonEpubProgress}
               onSelect={vm.handleSelected}
+              highlights={hl.supported ? hl.highlights : undefined}
+              activeHighlightId={hl.card?.id}
+              onHighlightClick={hl.openMenu}
+              onNoteMarkerClick={hl.openNote}
+              // PDF 有自己的工具栏，「笔记 N」放在那一排，不再浮一组右上角图标（会压住查找按钮）
+              notes={hl.supported ? { open: hl.panelOpen, count: hl.highlights.length, onToggle: () => hl.setPanelOpen(open => !open) } : undefined}
             />
           )}
           {book.format === 'article' && (
