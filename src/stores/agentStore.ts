@@ -46,6 +46,7 @@ import {
   deleteAgentSession,
   getAgentModel,
   listAgentSessions,
+  noteToAgent,
   onAgentEvent,
   renameAgentSession,
   saveAgentModel,
@@ -510,6 +511,10 @@ export const useAgentStore = create<AgentState>((set, get) => {
         const { getApi } = await import('@/services/api');
         const out = await getApi().call('checkpoints.undo', { id: target, ...(force ? { force } : {}) });
         const conflicts = out.conflicts.map(c => c.rel);
+        // 告诉助手文件回退 / 恢复了：不然接着聊它以为页面还是它改完的样子（只记进会话，不触发回答）
+        if (out.restored.length > 0 || conflicts.length > 0) {
+          void noteToAgent({ kind: 'undo', redo, restored: out.restored, conflicts }).catch(() => {});
+        }
         if (redo) {
           // 重做本身也是检查点：之后「撤销这一轮」撤的就是它
           patch(out.undoId ? { id: out.undoId, state: 'ready', undoId: null, conflicts } : { state: 'undone', conflicts });

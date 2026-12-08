@@ -850,7 +850,7 @@ export function TranscriptReaderPage({
           onSave={handleActionBarSave}
           onCopy={handleActionBarCopy}
           onAskAi={aiCompanionAvailable() && book ? () => {
-            if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id) })) closeBubble();
+            if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id), ...(book.relPath ? { path: book.relPath } : {}) })) closeBubble();
           } : undefined}
         />
       )}

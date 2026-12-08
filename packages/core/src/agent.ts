@@ -174,10 +174,10 @@ export function splitAttachmentBlock(text: string): { text: string; attachments:
 // 路径或短 ID，模型要上下文、要改那一页时自己去读。界面上只显示原文那一行，出处不显示。
 
 export type AgentQuoteSource =
-  /** wiki 页面 / 文档：path 可填回 browse_topics 的 read（title）、edit_page */
+  /** wiki 页面 / 文档：path 是 wiki 里的相对路径，助手 read 读、edit 改 */
   | { kind: 'page'; title: string; path: string }
-  /** 原文：short_id 可填回 browse_topics 的 read（title） */
-  | { kind: 'book'; title: string; short_id: string }
+  /** 原文：path 是原文文件在 wiki 里的相对路径（没落盘的资料没有），助手 read 读（PDF、EPUB 自动换成文字版） */
+  | { kind: 'book'; title: string; short_id: string; path?: string }
   /** 订阅文章：short_id 可填回 check_feeds 的 read（item） */
   | { kind: 'feed_item'; title: string; short_id: string };
 
@@ -205,10 +205,14 @@ const QUOTE_RE = /\n*<quote>\n([\s\S]*?)\n<\/quote>/;
 
 export function formatQuoteBlock(quote: AgentQuote | null | undefined, lang: 'zh' | 'en' = 'zh'): string {
   if (!quote) return '';
-  const where = quote.source.kind === 'page'
-    ? (lang === 'en' ? 'path can go into browse_topics read (title) or edit_page' : 'path 可填进 browse_topics 的 read（title）或 edit_page')
-    : quote.source.kind === 'book'
-      ? (lang === 'en' ? 'short_id can go into browse_topics read (title)' : 'short_id 可填进 browse_topics 的 read（title）')
+  // 只有内置助手用这段：出处指向它真有的工具（read / edit / check_feeds），不提外部 Claude 的 browse_topics、edit_page
+  const src = quote.source;
+  const where = src.kind === 'page'
+    ? (lang === 'en' ? 'path is the page in the wiki; read it with read, change it with edit' : 'path 是 wiki 里这一页，用 read 读、用 edit 改')
+    : src.kind === 'book'
+      ? (src.path
+        ? (lang === 'en' ? 'path is the source file in the wiki; read it with read (PDF and EPUB come back as text)' : 'path 是 wiki 里的原文文件，用 read 读（PDF、EPUB 会换成文字版）')
+        : (lang === 'en' ? 'the source has no file in the wiki, so its full text cannot be read; work from the selection' : '这份原文在 wiki 里没有文件，读不到全文，以选中的这段为准'))
       : (lang === 'en' ? 'short_id can go into check_feeds read (item)' : 'short_id 可填进 check_feeds 的 read（item）');
   const note = lang === 'en'
     ? `The user selected this passage and is asking about it; their message above is about this text. Source: ${where}. `
@@ -362,12 +366,20 @@ export function isAgentTaskSkill(value: unknown): value is AgentTaskSkill {
 /** task 的回复：任务失败也是正常回复（ok: false），不走请求失败 */
 export type AgentTaskResult = { ok: true; value: unknown } | { ok: false; error: string };
 
+/**
+ * 界面上发生、模型自己看不到、但接着聊要知道的事（只记进会话，不触发回答，下一轮随历史发给模型）。
+ * undo：用户点了「撤销这一轮」（redo = 撤销那次撤销，改动回来了）；restored = 真恢复了的文件，conflicts = 没能恢复的
+ */
+export type AgentNote = { kind: 'undo'; redo: boolean; restored: string[]; conflicts: string[] };
+
 export type AgentHostRequest =
   | { op: 'start'; options: AgentStartOptions }
   | { op: 'send'; text: string; attachments?: AgentAttachment[]; quote?: AgentQuote; context?: AgentContext }
   | { op: 'stop' }
   | { op: 'answer'; id: string; value: boolean | 'session' | AskAnswer[] | null }
   | { op: 'setModel'; model: AgentModelId }
+  /** 记一条界面上发生的事给模型（见 AgentNote） */
+  | { op: 'note'; note: AgentNote }
   | { op: 'close' }
   | { op: 'list' }
   | { op: 'rename'; path: string; name: string }

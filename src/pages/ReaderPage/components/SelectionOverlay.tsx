@@ -43,7 +43,7 @@ export function SelectionOverlay({ vm, sizeRef }: { vm: ReaderViewModel; sizeRef
 
   // AI 伴读：选中的这段连同这本书交给助手（short_id 让它能读全文）
   const askAi = aiCompanionAvailable() && book ? () => {
-    if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id) })) closeBubble();
+    if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id), ...(book.relPath ? { path: book.relPath } : {}) })) closeBubble();
   } : undefined;
 
   const menuLeft = Math.max(8, Math.min(bubble.x - CITE_MENU_W / 2, containerWidth - CITE_MENU_W - 8));

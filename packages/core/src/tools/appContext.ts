@@ -54,7 +54,8 @@ export interface AppContext {
   /** 当前页面（wiki 页 / 文档）：kind 用 browse_topics 的那套类型说法，path 可原样填回 browse_topics 的 read（path） */
   page?: { title: string; kind: string; path: string };
   /** 当前资料：path 可原样填回 browse_topics 的 read（path），short_id 填回 title；没落盘的资料没有 path */
-  book?: { title: string; short_id: string; path?: string };
+  /** excerpts：这份原文的摘录页（用户的高亮和笔记）在 wiki 里的路径，有这一页才带 */
+  book?: { title: string; short_id: string; path?: string; excerpts?: string };
   /** 当前订阅条目：short_id 可原样填回 check_feeds 的 read */
   feed_item?: { title: string; short_id: string };
   /** 正在看的速递是哪一天（YYYY-MM-DD）：可原样填回 check_feeds read 的 digest */

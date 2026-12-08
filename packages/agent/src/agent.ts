@@ -14,7 +14,7 @@ import { readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import type { AgentSession, ExtensionFactory, ToolDefinition } from '@earendil-works/pi-coding-agent';
-import { formatAttachmentBlock, formatContextBlock, formatQuoteBlock, type AgentAttachment, type AgentContext, type AgentQuote } from '@reading/core/agent';
+import { formatAttachmentBlock, formatContextBlock, formatQuoteBlock, type AgentAttachment, type AgentContext, type AgentNote, type AgentQuote } from '@reading/core/agent';
 import { isResultBinding, type ResultBinding } from '@reading/core/assessment';
 import { checkWikiFile } from '@reading/core/tools';
 import { getAppDataDir } from '@reading/core/paths';
@@ -25,12 +25,14 @@ import { readPiSettings, skillsDir as piSkillsDir } from './config.js';
 import { translateEvent, type WenjiEvent } from './events.js';
 import { failureBreakerExtension } from './extensions/failureBreaker.js';
 import { guardExtension, isInside, type SessionMode } from './extensions/guard.js';
+import { contextTrimExtension } from './extensions/contextTrim.js';
+import { dateRolloverExtension } from './extensions/dateRollover.js';
 import { appContextSource, userContextExtension, type UserContextSource } from './extensions/userContext.js';
 import {
   agentUsage, DEFAULT_MODEL, MissingApiKeyError, MODEL_IDS, resolveAgentModel, type ResolvedAgentModel, type WenjiModelId,
 } from './models.js';
 import { agentHome, attachmentsDir, piAgentDir, sessionsDir, workspaceDir } from './paths.js';
-import { claudeMdForAgent, systemPrompt, type Lang } from './prompt.js';
+import { claudeMdForAgent, formatNote, NOTE_TYPE, systemPrompt, type Lang } from './prompt.js';
 import { sandboxAvailable, writeSandboxProfile } from './sandbox.js';
 import { askUserTool, type AskAnswer, type AskQuestion } from './tools/askUser.js';
 import { createCodeTools } from './tools/codeTools.js';
@@ -155,6 +157,8 @@ export interface WenjiAgent {
   /** 回答确认（true / false / 'session' = 本次对话都允许）或提问（每题一个答案，null = 跳过） */
   answer(id: string, value: ConfirmAnswer | AskAnswer[] | null): void;
   setModel(id: WenjiModelId): Promise<void>;
+  /** 记一条界面上发生的事（撤销这一轮等）进会话：不触发回答，下一轮随历史发给模型 */
+  note(note: AgentNote): Promise<void>;
   dispose(): void;
 }
 
@@ -341,6 +345,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       return Array.isArray(value) ? value : null;
     };
 
+    const startedAt = new Date();
     const contextSource = opts.userContext === false || mode === 'background'
       ? null
       : opts.userContext ?? appContextSource(ports);
@@ -349,6 +354,10 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       // 重复失败熔断：同样的失败第二次提醒换办法，对同一个对象第三次直接拦下（见 extensions/failureBreaker.ts）
       failureBreakerExtension(lang),
       ...(contextSource ? [userContextExtension(contextSource, lang, { tmpDir: contextTmp })] : []),
+      // 跨天补报日期：系统提示词里的日期开会话时定下（见 extensions/dateRollover.ts）
+      dateRolloverExtension(lang, startedAt),
+      // 发给模型前给历史瘦身：旧位置行缩短、几轮前的大工具结果只留开头（见 extensions/contextTrim.ts）
+      contextTrimExtension(lang),
     ];
 
     const apps = opts.apps ?? defaultApps(lang);
@@ -367,7 +376,7 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
       additionalSkillPaths: [skillsDir],
       noPromptTemplates: true,
       noThemes: true,
-      systemPrompt: systemPrompt(lang, undefined, workspace ? { workspace, sandboxed: allowAll } : undefined, apps),
+      systemPrompt: systemPrompt(lang, startedAt, workspace ? { workspace, sandboxed: allowAll } : undefined, apps),
       // 只带 wiki 根目录那一份 CLAUDE.md，而且只带用户区（见 claudeMdForAgent）：上层目录、Pi 配置目录里的都不要
       agentsFilesOverride: base => ({
         agentsFiles: base.agentsFiles
@@ -565,6 +574,12 @@ export async function createWenjiAgent(opts: WenjiAgentOptions = {}): Promise<We
         if (!next) throw new Error(`Pi 的模型目录里没有 ${modelRef(id).provider}/${modelRef(id).model}`);
         await session.setModel(next);
         current = id;
+      },
+      async note(note) {
+        const content = formatNote(note, lang);
+        if (!content) return;
+        // 不触发回答；正在生成时 Pi 等这一轮结束再记（插在工具调用和结果之间会被模型服务拒）
+        await session.sendCustomMessage({ customType: NOTE_TYPE, content, display: false }, { triggerTurn: false });
       },
       dispose() {
         for (const done of [...pending.values()]) done(null);

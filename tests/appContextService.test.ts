@@ -98,6 +98,16 @@ describe('buildAppContext · 屏 → view', () => {
     expect(result.book).toEqual({ title: 'The Busy Brain Cure', short_id: 'b_abcdef', path: 'AI 编程/论文/brain.pdf' });
   });
 
+  it('原文旁边有摘录页（高亮和笔记）就带 excerpts，索引里没有就不带', () => {
+    const book = () => ({ title: 'The Busy Brain Cure', relPath: 'AI 编程/论文/brain.pdf' });
+    const withExcerpts = buildAppContext(input({ page: 'reader', bookId: 'abcdef123456' }, {
+      book,
+      page: rel => (rel === 'AI 编程/论文/brain 摘录.md' ? { title: 'brain 摘录', type: 'excerpt' } : PAGES[rel]),
+    }));
+    expect(withExcerpts.book?.excerpts).toBe('AI 编程/论文/brain 摘录.md');
+    expect(buildAppContext(input({ page: 'reader', bookId: 'abcdef123456' }, { book })).book).not.toHaveProperty('excerpts');
+  });
+
   it('阅读壳：书库里查不到这本书就省略 book；从资料列表进来没有主题', () => {
     const result = buildAppContext(input({ page: 'reader', bookId: 'gone', from: 'triage' }));
     expect(result.view).toBe('reader');

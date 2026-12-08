@@ -2,7 +2,7 @@
  * userContext.ts — 每轮发问前附一行「用户在哪」（内置助手没有 get_app_context，靠这一行知道现场）。
  *
  * 写明仅供参考，因为助手是全局的，用户问的不一定和当前页面有关。内容：在哪一屏；当前主题（文件夹路径、一句话简介）；
- * 页面 / 资料的标题和路径（助手直接 read）；订阅文章标题和短 ID；速递日期；选中文字（2000 字以内原样放，
+ * 页面 / 资料的标题和路径（助手直接 read）、资料的摘录页（高亮和笔记）路径；别的开着的标签；订阅文章标题和短 ID；速递日期；选中文字（2000 字以内原样放，
  * 再长存成工作区 tmp/ 下的临时文件，这行只给路径）；开着的应用和它的工具名（要先 tool_search 加载）。
  * app 没开、取不到、超时都不加，不拖慢发问。
  */
@@ -57,6 +57,15 @@ function selectionPart(raw: string, lang: Lang, opts: FormatOptions): string | n
   return en ? `selected: "${clipped}"` : `选中了：「${clipped}」`;
 }
 
+/** 位置行里最多列这么多个别的标签 */
+export const OPEN_TABS_MAX = 6;
+
+/** 开着的标签里除了眼前这一页 / 这本之外的（按标题去掉当前那个） */
+function otherTabs(ctx: Partial<AppContext>): { title: string; kind: string }[] {
+  const current = new Set([ctx.page?.title, ctx.book?.title].filter((t): t is string => !!t));
+  return (ctx.open_tabs ?? []).filter(t => t.title && !current.has(t.title));
+}
+
 /** 现场 → 一行字；没有现场返回 null */
 export function formatUserContext(ctx: Partial<AppContext> | null | undefined, lang: Lang, opts: FormatOptions = {}): string | null {
   if (!ctx || ctx.app_running === false) return null;
@@ -75,12 +84,21 @@ export function formatUserContext(ctx: Partial<AppContext> | null | undefined, l
   if (ctx.page) parts.push(en ? `page "${ctx.page.title}" (${ctx.page.kind}, ${ctx.page.path})` : `页面「${ctx.page.title}」（${ctx.page.kind}，${ctx.page.path}）`);
   if (ctx.book) {
     const where = ctx.book.path ?? (en ? `short ID ${ctx.book.short_id}` : `短 ID ${ctx.book.short_id}`);
-    parts.push(en ? `reading "${ctx.book.title}" (${where})` : `在读《${ctx.book.title}》（${where}）`);
+    const notes = ctx.book.excerpts
+      ? (en ? `; the user's highlights and notes are in ${ctx.book.excerpts}` : `；用户的高亮和笔记在 ${ctx.book.excerpts}`)
+      : '';
+    parts.push(en ? `reading "${ctx.book.title}" (${where}${notes})` : `在读《${ctx.book.title}》（${where}${notes}）`);
   }
   if (ctx.feed_item) {
     parts.push(en
       ? `feed article "${ctx.feed_item.title}" (short ID ${ctx.feed_item.short_id}, read it with check_feeds)`
       : `订阅文章「${ctx.feed_item.title}」（短 ID ${ctx.feed_item.short_id}，用 check_feeds 读）`);
+  }
+  const tabs = otherTabs(ctx);
+  if (tabs.length > 0) {
+    const shown = tabs.slice(0, OPEN_TABS_MAX).map(t => (en ? `"${t.title}"` : `「${t.title}」`)).join(en ? ', ' : '、');
+    const more = tabs.length > OPEN_TABS_MAX ? (en ? ` and ${tabs.length - OPEN_TABS_MAX} more` : ` 等 ${tabs.length} 个`) : '';
+    parts.push(en ? `other open tabs: ${shown}${more}` : `还开着标签 ${shown}${more}`);
   }
   if (ctx.digest) parts.push(en ? `briefing of ${ctx.digest}` : `${ctx.digest} 的速递`);
   const selection = ctx.selection ? selectionPart(ctx.selection, lang, opts) : null;

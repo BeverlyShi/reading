@@ -248,6 +248,10 @@ export function runHost(port: HostPort): void {
       case 'setModel':
         await need().setModel(request.model);
         return null;
+      case 'note':
+        // 对话已经关了就不记（撤销照样生效，只是没有会话可写）
+        await agent?.note(request.note);
+        return null;
       case 'close':
         close();
         return null;
