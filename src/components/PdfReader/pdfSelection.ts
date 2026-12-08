@@ -41,7 +41,7 @@ export function pageSpan(sel: PdfSelection | null, page: number, count: number):
   return end > start ? [start, end] : null;
 }
 
-const CJK_EDGE = /[⺀-鿿豈-﫿＀-￯　-〿]/;
+const CJK_EDGE = /[⺀-鿿豈-﫿＀-￯　-〿]/; // i18n-exception: 中日韩字符区间，不是文案
 
 /** 选中的文字：各页的那段按顺序接起来（跨页处同一段落里的接法：中日韩直接接，其余空一格） */
 export function selectionText(sel: PdfSelection, textAt: (page: number) => PdfPageText | undefined): string {

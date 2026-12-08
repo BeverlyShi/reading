@@ -47,7 +47,7 @@ function hasBox(g: PdfPageGlyphs, i: number): boolean {
   return g.boxes[i * 4 + 2] > 0 && g.boxes[i * 4 + 3] > 0;
 }
 
-const CJK = /[⺀-鿿豈-﫿＀-￯　-〿]/;
+const CJK = /[⺀-鿿豈-﫿＀-￯　-〿]/; // i18n-exception: 中日韩字符区间，不是文案
 const LATIN_LOWER = /^[a-zß-ÿ]/;
 
 /**
