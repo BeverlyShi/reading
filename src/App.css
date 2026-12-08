@@ -500,6 +500,9 @@ body {
   position: absolute;
   inset: 0;
   content-visibility: hidden;
+  /* 必须：content-visibility 只让里面的内容不可点，这层盒子自己照样参与命中测试；它是绝对定位，
+     会叠在当前（非定位）标签上面，吃掉当前标签的滚轮、点击和拖选（2026-12-08 触控板滚不动、选区浮条不出） */
+  pointer-events: none;
 }
 /* 只点名拖窗条本身：写成 [data-tab-hidden] * 的话，标签一藏一显，里面每个元素都要重算样式 */
 .shell-electron [data-tab-hidden] [data-drag-region] {
