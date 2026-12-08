@@ -86,25 +86,28 @@ export function flipFrom(el: Element, dx: number, dy = 0, duration: number = MOT
  */
 export function useFlipList<T extends HTMLElement>(deps: readonly unknown[], opts: { axis?: 'x' | 'y'; duration?: number } = {}) {
   const ref = useRef<T | null>(null);
-  const last = useRef(new Map<string, DOMRect>());
+  const last = useRef(new Map<string, { left: number; top: number }>());
   const axis = opts.axis ?? 'y';
   const duration = opts.duration ?? MOTION.micro;
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root) return;
-    const next = new Map<string, DOMRect>();
+    // 位置记成相对容器的：两次变化之间滚动过，整列不会跟着滚动距离乱飞
+    const base = root.getBoundingClientRect();
+    const next = new Map<string, { left: number; top: number }>();
     const viewH = typeof window === 'undefined' ? 0 : window.innerHeight;
     const viewW = typeof window === 'undefined' ? 0 : window.innerWidth;
     for (const el of root.querySelectorAll<HTMLElement>('[data-flip-key]')) {
       const key = el.dataset.flipKey!;
       const rect = el.getBoundingClientRect();
-      next.set(key, rect);
+      const rel = { left: rect.left - base.left, top: rect.top - base.top };
+      next.set(key, rel);
       const prev = last.current.get(key);
       if (!prev) continue;
       const inView = rect.bottom > 0 && rect.top < viewH && rect.right > 0 && rect.left < viewW;
       if (!inView) continue;
-      const dx = axis === 'x' ? prev.left - rect.left : 0;
-      const dy = axis === 'y' ? prev.top - rect.top : 0;
+      const dx = axis === 'x' ? prev.left - rel.left : 0;
+      const dy = axis === 'y' ? prev.top - rel.top : 0;
       if (Math.abs(dx) >= 1 || Math.abs(dy) >= 1) flipFrom(el, dx, dy, duration);
     }
     last.current = next;

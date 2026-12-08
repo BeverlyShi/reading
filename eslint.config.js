@@ -92,24 +92,10 @@ export default [
     },
   },
   {
-    // 存量白名单（2026-12 任务 8 加规则时已有的写法）：不是本任务独占的文件，先放过，任务 18 收口时清零。
-    // 逐条：
-    // - ui/sidebar.tsx：shadcn 全局侧栏的宽度 / 位置过渡（transition-[width]、[left,right,width]、[width,height,padding]）
-    // - wiki/RailPanel.tsx：右侧面板开合 transition-[width]
-    // - wiki/DocCard.tsx：卡片展开 transition-[max-width]
-    // - wiki/ReviewMargin.tsx：批注跟随 transition-[top]
-    // - TranscriptReaderPage.tsx、InboxPage/FeedEbookPane.tsx：进度条用 width 表示进度值，可改 transform: scaleX
-    // - agent/AgentMessages.tsx：问答卡片 Motion 动 height
-    // - InboxPage/index.tsx：「回到顶部」按钮避让浮条 transition-[bottom]，可改 translate-y
+    // 存量白名单（2026-12 任务 8 加规则时已有的写法）。2026-12-08 动效补齐清掉了其余 7 个，只剩：
+    // - agent/AgentMessages.tsx：问答卡片 Motion 动 height（和多步问答的嵌套 AnimatePresence 绑在一起，单独改）
     files: [
-      'src/components/ui/sidebar.tsx',
-      'src/components/wiki/RailPanel.tsx',
-      'src/components/wiki/DocCard.tsx',
-      'src/components/wiki/ReviewMargin.tsx',
-      'src/pages/TranscriptReaderPage.tsx',
-      'src/pages/InboxPage/FeedEbookPane.tsx',
       'src/components/agent/AgentMessages.tsx',
-      'src/pages/InboxPage/index.tsx',
     ],
     rules: { 'local/no-layout-transition': 'off' },
   },

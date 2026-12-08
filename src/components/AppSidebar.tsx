@@ -134,7 +134,7 @@ export function AppSidebar({
     collapsedWidth: SIDEBAR_RAIL_WIDTH,
     onOpenChange: setOpen,
     onWidthChange: next => onWidthChange?.(next),
-    // 宽度变量挂在 SidebarProvider 的外层上；拖动中 data-resizing 关掉侧栏的宽度过渡（见 App.css）
+    // 宽度变量挂在 SidebarProvider 的外层上；拖动中 data-resizing 让侧栏开合跳过 FLIP 动画（见 ui/sidebar.tsx）
     target: handle => handle.closest<HTMLElement>('[data-slot="sidebar-wrapper"]'),
     apply: (wrapper, px) => wrapper.style.setProperty('--sidebar-width', `${px}px`),
   });
