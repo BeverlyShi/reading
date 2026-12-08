@@ -1,17 +1,16 @@
 /**
- * PdfPage — 连续滚动里的一页：一张位图（后台线程画好的）+ 一层透明文字（划选、复制、查找标黄）。
+ * PdfPage — 连续滚动里的一页：一张位图（后台线程画好的）+ 一层叠加层（选区、查找命中的色块）。
  *
- * 显示尺寸（width / height）每帧都可能变（拖宽窄、面板开合）：位图和文字层都只靠 CSS 拉伸 / 缩放跟上，不重画；
+ * 显示尺寸（width / height）每帧都可能变（拖宽窄、面板开合）：位图靠 CSS 拉伸、叠加层靠 CSS 缩放跟上，不重画；
  * 只有 renderScale 变了（阅读器在尺寸停下来之后才改它）才重新要一张清晰的图。所以界面线程上没有画页的活。
+ *
+ * 没有 DOM 文字层：划选是阅读器按字形坐标自己算的（pdfPageText），这里只把算好的字区间画成矩形。
+ * 选区只传两个数字（selStart / selEnd），拖选时只有选区真变了的那一两页重渲。
  */
 
-import { memo, useEffect, useRef, useState } from 'react';
-import type { RefObject } from 'react';
-import type { SelectionParams } from '@/types/translation';
-import { toContainerCoords } from '@/lib/selectionCoords';
-import { writeSelectionAsBookRef } from '@/lib/readerCopy';
-import { PdfCancelled, type PdfDocHandle, type PdfTextRun } from '@/services/pdf/pdfiumClient';
-import { buildTextLayer, markTextLayer } from './pdfTextLayer';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { PdfCancelled, type PdfDocHandle } from '@/services/pdf/pdfiumClient';
+import { buildPageText, findInPage, rectsFor, type PdfPageText, type PdfRect } from './pdfPageText';
 
 interface PdfPageProps {
   doc: PdfDocHandle;
@@ -20,28 +19,40 @@ interface PdfPageProps {
   top: number;
   width: number;
   height: number;
-  /** 显示倍数（CSS 像素 / PDF 点）：文字层按它缩放 */
+  /** 显示倍数（CSS 像素 / PDF 点）：叠加层按它缩放 */
   scale: number;
   /** 画图用的倍数（已乘屏幕倍数、封过顶）；尺寸停下来才变 */
   renderScale: number;
   priority: number;
-  /** 同一本书各页的文字缓存：页挂上又卸掉不用再抽 */
-  textCache: Map<number, PdfTextRun[]>;
-  /** 文档内查找的词：文字层里含它的片段标出来 */
-  highlight?: string;
-  onSelect?: (params: SelectionParams) => void;
-  /** 复制原文时剪贴板要带的出处是哪本书；不给就走浏览器默认复制 */
-  bookId?: string;
-  /** 阅读器的滚动元素：选区坐标换算到它的坐标系（单页会随滚动移动，不能拿来当基准） */
-  rootRef?: RefObject<HTMLDivElement | null>;
+  /** 同一本书各页的字（排好行的）：页挂上又卸掉不用再抽，阅读器划选时也从这里读 */
+  textCache: Map<number, PdfPageText>;
+  /** 这一页被选中的字区间 [selStart, selEnd)；没选中给 -1 */
+  selStart: number;
+  selEnd: number;
+  /** 文档内查找的词：页里命中的地方标出来 */
+  findQuery?: string;
+  /** 跳到一段字后闪一下的字区间（-1 不闪） */
+  flashStart?: number;
+  flashEnd?: number;
 }
 
-export const PdfPage = memo(function PdfPage({ doc, index, top, width, height, scale, renderScale, priority, textCache, highlight, onSelect, bookId, rootRef }: PdfPageProps) {
+function Rects({ rects, className }: { rects: PdfRect[]; className: string }) {
+  return (
+    <>
+      {rects.map((r, i) => (
+        <div key={i} className={className} style={{ left: r.x, top: r.y, width: r.w, height: r.h }} />
+      ))}
+    </>
+  );
+}
+
+export const PdfPage = memo(function PdfPage({
+  doc, index, top, width, height, scale, renderScale, priority, textCache,
+  selStart, selEnd, findQuery, flashStart = -1, flashEnd = -1,
+}: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const textRef = useRef<HTMLDivElement>(null);
   const [painted, setPainted] = useState(false);
-  const highlightRef = useRef(highlight);
-  highlightRef.current = highlight;
+  const [text, setText] = useState<PdfPageText | null>(() => textCache.get(index) ?? null);
   const pageNum = index + 1;
   const size = doc.pages[index];
 
@@ -66,55 +77,33 @@ export const PdfPage = memo(function PdfPage({ doc, index, top, width, height, s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, index, renderScale]);
 
-  // 文字层：每页抽一次，按 PDF 点铺好，之后只改外层缩放
+  // 字：每页抽一次（后台线程），排好行放进缓存
   useEffect(() => {
-    const layer = textRef.current;
-    if (!layer) return;
     const cached = textCache.get(index);
-    if (cached) {
-      buildTextLayer(layer, cached);
-      markTextLayer(layer, highlightRef.current);
-      return;
-    }
+    if (cached) { setText(cached); return; }
     const req = doc.text(index, priority + 1);
     let alive = true;
-    req.promise.then(runs => {
-      textCache.set(index, runs);
-      if (!alive || !textRef.current) return;
-      buildTextLayer(textRef.current, runs);
-      markTextLayer(textRef.current, highlightRef.current);
-    }, () => { /* 撤掉或抽不出字（扫描页）：没有文字层 */ });
+    req.promise.then(glyphs => {
+      const built = buildPageText(glyphs);
+      textCache.set(index, built);
+      if (alive) setText(built);
+    }, () => { /* 撤掉或抽不出字（扫描页）：这页不能划选 */ });
     return () => { alive = false; req.cancel(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc, index, textCache]);
 
-  useEffect(() => { markTextLayer(textRef.current, highlight); }, [highlight]);
-
-  // 划选 → 选区操作条
-  const handleMouseUp = () => {
-    if (!onSelect) return;
-    const sel = window.getSelection();
-    if (!sel || sel.rangeCount === 0 || sel.isCollapsed) return;
-    const selectedText = sel.toString().trim();
-    if (!selectedText) return;
-    const root = rootRef?.current;
-    if (!root) return;
-    const range = sel.getRangeAt(0);
-    const coords = toContainerCoords(range.getBoundingClientRect(), root.getBoundingClientRect());
-    onSelect({
-      cfiRange: `page:${pageNum}`,
-      selectedText,
-      contextSentence: selectedText,
-      ...coords,
-    });
-  };
-
-  // 复制原文：整个选区当一段，位置只到页（跨页选区记起始页——文字层每页一个，事件就在它上）
-  const handleCopy = (event: React.ClipboardEvent) => {
-    if (writeSelectionAsBookRef(event.clipboardData, window.getSelection(), bookId, `page:${pageNum}`)) {
-      event.preventDefault();
-    }
-  };
+  const selRects = useMemo(
+    () => (text && selStart >= 0 && selEnd > selStart ? rectsFor(text, selStart, selEnd) : []),
+    [text, selStart, selEnd],
+  );
+  const findRects = useMemo(() => {
+    if (!text || !findQuery?.trim()) return [];
+    return findInPage(text, findQuery).flatMap(([s, e]) => rectsFor(text, s, e));
+  }, [text, findQuery]);
+  const flashRects = useMemo(
+    () => (text && flashStart >= 0 && flashEnd > flashStart ? rectsFor(text, flashStart, flashEnd) : []),
+    [text, flashStart, flashEnd],
+  );
 
   return (
     <div
@@ -125,12 +114,13 @@ export const PdfPage = memo(function PdfPage({ doc, index, top, width, height, s
     >
       <canvas ref={canvasRef} className="block size-full" style={painted ? undefined : { visibility: 'hidden' }} />
       <div
-        ref={textRef}
-        className="pdf-text-layer"
+        className="pdf-overlay"
         style={{ width: size.width, height: size.height, transform: `scale(${scale})` }}
-        onMouseUp={handleMouseUp}
-        onCopy={handleCopy}
-      />
+      >
+        <Rects rects={findRects} className="pdf-find" />
+        <Rects rects={flashRects} className="pdf-flash" />
+        <Rects rects={selRects} className="pdf-sel" />
+      </div>
     </div>
   );
 });

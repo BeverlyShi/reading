@@ -8,13 +8,17 @@ export interface PdfPageSize {
   height: number;
 }
 
-/** 一段文字：同一字体同一行连着的字，框是页面坐标（点） */
-export interface PdfTextRun {
+/**
+ * 一页的字：PDFium 文字页里的每个字（char index）一项，划选、复制、高亮、查找都按这个序号算。
+ * PDFium 自己补出来的词间空格、行尾换行也占序号，它们没有框（宽高为 0）。
+ */
+export interface PdfPageGlyphs {
+  /** 所有字的文字首尾相连 */
   text: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  /** 第 i 个字是 text 的 [offsets[i], offsets[i+1])，长度 = 字数 + 1 */
+  offsets: Uint32Array;
+  /** 第 i 个字的框：boxes[4i..4i+3] = x, y, 宽, 高（PDF 点，左上原点）；没有框的宽高为 0 */
+  boxes: Float32Array;
 }
 
 export type PdfWorkerRequest =
@@ -28,7 +32,7 @@ export type PdfWorkerRequest =
 export type PdfWorkerResult =
   | { type: 'open'; pages: PdfPageSize[] }
   | { type: 'render'; bitmap: ImageBitmap; width: number; height: number }
-  | { type: 'text'; runs: PdfTextRun[] }
+  | { type: 'text'; glyphs: PdfPageGlyphs }
   | { type: 'search'; pages: number[] }
   | { type: 'close' };
 

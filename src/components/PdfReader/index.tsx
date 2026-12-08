@@ -16,7 +16,7 @@ import { PdfThumbnails } from './PdfThumbnails';
 import { PdfToolbar, type PdfFindState } from './PdfToolbar';
 import { fitScale, steppedScale, type PdfZoom } from './pdfZoom';
 import { currentPageAt, layoutPages, PAGE_GAP, pageAtY, renderScaleFor, visibleRange, type PdfLayout } from './pdfLayout';
-import { parsePosition, formatPagePosition } from '@/types/reader';
+import { parsePosition, parsePdfRange, formatPagePosition } from '@/types/reader';
 import type { ReaderHandle } from '@/types/reader';
 import type { Book } from '@/types/book';
 import type { SelectionParams } from '@/types/translation';
@@ -24,7 +24,10 @@ import { isDesktop } from '@/services/env';
 import { LoadingVeil } from '@/components/LoadingVeil';
 import { resolveBookPath } from '@/services/sources/bookFolders';
 import { useWikiStore } from '@/stores/wikiStore';
-import { openPdf, PdfCancelled, PRIORITY_NEARBY, PRIORITY_VISIBLE, type PdfDocHandle, type PdfRequest, type PdfTextRun } from '@/services/pdf/pdfiumClient';
+import { openPdf, PdfCancelled, PRIORITY_NEARBY, PRIORITY_VISIBLE, type PdfDocHandle, type PdfRequest } from '@/services/pdf/pdfiumClient';
+import { buildPageText, rectsFor, type PdfPageText } from './pdfPageText';
+import { pageSpan } from './pdfSelection';
+import { usePdfSelection } from './usePdfSelection';
 import { getProgress } from '@/stores/entityCache';
 import { useLatest } from '@/hooks/useLatest';
 
@@ -53,6 +56,19 @@ function useSettled(value: number, ms: number): number {
   return settled;
 }
 
+/** 一页排好行的字：缓存里有就用，没有就找后台线程要（看得见的优先级），抽不出字（扫描页）给 null */
+async function loadPageText(doc: PdfDocHandle, cache: Map<number, PdfPageText>, index: number): Promise<PdfPageText | null> {
+  const cached = cache.get(index);
+  if (cached) return cached;
+  try {
+    const built = buildPageText(await doc.text(index, PRIORITY_VISIBLE).promise);
+    cache.set(index, built);
+    return built;
+  } catch {
+    return null;
+  }
+}
+
 /** 视野顶边落在哪页、在那页里的比例：倍数一变按它把视野放回原处 */
 interface ScrollAnchor {
   page: number;
@@ -68,7 +84,9 @@ function anchorOf(layout: PdfLayout, scrollTop: number): ScrollAnchor {
 export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
   ({ book, onProgress, onSelect }, ref) => {
     const { t } = useTranslation('reader');
+    const rootRef = useRef<HTMLDivElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
+    const pagesRef = useRef<HTMLDivElement>(null);
     const [doc, setDoc] = useState<PdfDocHandle | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [zoom, setZoom] = useState<PdfZoom>('width');
@@ -108,8 +126,8 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [book.id, book.filePath, book.relPath]);
 
-    // 每本书一份文字缓存（页挂上卸下不重抽）
-    const textCache = useMemo(() => new Map<number, PdfTextRun[]>(), [doc]);
+    // 每本书一份字的缓存（页挂上卸下不重抽；划选、复制都从这里读）
+    const textCache = useMemo(() => new Map<number, PdfPageText>(), [doc]);
 
     // ── 量阅读区：滚动容器一直挂着，开文档前就量好，第一张图就按真实宽度画 ─────────
     useLayoutEffect(() => {
@@ -131,6 +149,13 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     const settledScale = useSettled(scale, RERENDER_SETTLE_MS);
     const layout = useMemo(() => (doc && scale > 0 ? layoutPages(doc.pages, scale) : null), [doc, scale]);
     const viewport = box.height + PAGE_GAP * 2;
+
+    // ── 划选（按字形坐标自己算，见 usePdfSelection） ─────────────────────────
+    const pdfSel = usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, textCache, bookId: book.id, onSelect });
+    const { selection } = pdfSel;
+    // 换书 / 重开文档：旧选区作废
+    const clearSel = pdfSel.clear;
+    useEffect(() => { clearSel(); }, [doc, clearSel]);
 
     // ── 倍数一变：视野按原来那页的同一位置放回去 ─────────────────────────────
     const anchorRef = useRef<ScrollAnchor | null>(null);
@@ -241,6 +266,35 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
 
     const jumpToPage = useCallback((page: number) => { scrollToPage(page); }, [scrollToPage]);
 
+    // ── 跳到一段字（摘录、引用的角标点回来）：滚到那一行放在视野上部，闪一下 ─────────
+    const [flash, setFlash] = useState<{ page: number; start: number; end: number } | null>(null);
+    const flashTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    useEffect(() => () => clearTimeout(flashTimer.current), []);
+    const pageText = useCallback(
+      (index: number) => (doc ? loadPageText(doc, textCache, index) : Promise.resolve(null)),
+      [doc, textCache],
+    );
+    const revealRange = useCallback(async (page: number, start: number, end: number) => {
+      const el = scrollRef.current;
+      const current = layoutRef.current;
+      if (!el || !current || page < 0 || page >= current.tops.length) return false;
+      const pt = await pageText(page);
+      const first = pt ? rectsFor(pt, start, Math.min(end, pt.count))[0] : undefined;
+      const lay = layoutRef.current ?? current;
+      const s = lay.widths[page] / doc!.pages[page].width;
+      const y = lay.tops[page] + (first ? first.y * s : 0);
+      const top = Math.max(0, y - el.clientHeight / 3);
+      anchorRef.current = anchorOf(lay, top);
+      el.scrollTo({ top, behavior: 'smooth' });
+      setScrollTop(top);
+      if (first) {
+        clearTimeout(flashTimer.current);
+        setFlash({ page, start, end });
+        flashTimer.current = setTimeout(() => setFlash(null), 1300);
+      }
+      return true;
+    }, [pageText, doc]);
+
     useImperativeHandle(ref, () => ({
       // 还没排好版（PDF 刚在加载）：这一趟不算跳成，调用方过一会儿再来
       jumpTo: async (position: string) => {
@@ -248,14 +302,17 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
         if (parsed.type !== 'page') return false;
         // 显式跳转压过「恢复上次阅读进度」
         initialPositionApplied.current = true;
+        const range = parsePdfRange(position);
+        if (range && layoutRef.current) return revealRange(range.startPage - 1, range.start, range.startPage === range.endPage ? range.end : Infinity);
         return scrollToPage(parsed.page, true);
       },
       removeHighlight: () => { /* PDF 无段落高亮，空实现满足接口 */ },
       getProgress: () => (numPages ? Math.round((currentPage / numPages) * 100) : 0),
       getCurrentPosition: () => formatPagePosition(currentPage),
-    }), [currentPage, numPages, scrollToPage]);
+    }), [currentPage, numPages, scrollToPage, revealRange]);
 
     const onReaderKey = (event: KeyboardEvent<HTMLDivElement>) => {
+      if (pdfSel.onKeyDown(event)) { event.preventDefault(); return; }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
         event.preventDefault();
         setFind(prev => prev ?? { query: '', pages: [], at: 0 });
@@ -270,6 +327,8 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       const seen = visibleRange(layout, scrollTop, viewport, 0);
       const { first: from, last: to } = visibleRange(layout, scrollTop, viewport, 1);
       for (let index = from; index <= to; index++) {
+        // 中间整页选中时止点给一个够大的数，页面按自己的字数截
+        const span = pageSpan(selection, index, Number.MAX_SAFE_INTEGER);
         pages.push(
           <PdfPage
             key={index}
@@ -282,17 +341,18 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
             renderScale={renderScaleFor(doc.pages[index], settledScale, dpr)}
             priority={index >= seen.first && index <= seen.last ? PRIORITY_VISIBLE : PRIORITY_NEARBY}
             textCache={textCache}
-            highlight={find?.query}
-            onSelect={onSelect}
-            bookId={book.id}
-            rootRef={scrollRef}
+            selStart={span?.[0] ?? -1}
+            selEnd={span?.[1] ?? -1}
+            findQuery={find?.query}
+            flashStart={flash?.page === index ? flash.start : -1}
+            flashEnd={flash?.page === index ? flash.end : -1}
           />,
         );
       }
     }
 
     return (
-      <div tabIndex={-1} onKeyDown={onReaderKey} className="flex h-full min-h-0 flex-col outline-none">
+      <div ref={rootRef} tabIndex={-1} onKeyDown={onReaderKey} onCopy={pdfSel.onCopy} className="flex h-full min-h-0 flex-col outline-none">
         {doc && (
           <PdfToolbar
             numPages={numPages}
@@ -317,7 +377,13 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
           )}
           <div ref={scrollRef} onScroll={onScroll} className="min-w-0 flex-1 overflow-auto bg-muted px-4">
             {layout && (
-              <div className="relative" style={{ height: layout.totalHeight, minWidth: layout.maxWidth }}>
+              <div
+                ref={pagesRef}
+                className="relative select-none"
+                style={{ height: layout.totalHeight, minWidth: layout.maxWidth }}
+                onMouseDown={pdfSel.onMouseDown}
+                onMouseMove={pdfSel.onMouseMove}
+              >
                 {pages}
               </div>
             )}

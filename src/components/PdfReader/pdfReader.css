@@ -1,25 +1,31 @@
-/* PDF 阅读器的文字层：透明字盖在页面图上，只为划选 / 复制 / 查找标黄（代替原来 pdf.js 的 pdf_viewer.css） */
-.pdf-text-layer {
+/*
+ * PDF 阅读器的叠加层：盖在页面图上，按 PDF 点摆放、整层按显示倍数缩放。
+ * 只画色块（选区、查找命中、跳转后的闪烁），不放文字——划选由阅读器按字形坐标自己算（pdfPageText）。
+ * 色块用 multiply 叠在图上：底下的字照样清楚。
+ */
+.pdf-overlay {
   position: absolute;
   left: 0;
   top: 0;
   transform-origin: 0 0;
-  line-height: 1;
-  text-align: initial;
-  forced-color-adjust: none;
-  caret-color: transparent;
+  pointer-events: none;
 }
-.pdf-text-layer > span {
+.pdf-overlay > div {
   position: absolute;
-  white-space: pre;
-  color: transparent;
-  cursor: text;
-  transform-origin: 0 0;
-  font-family: sans-serif;
+  mix-blend-mode: multiply;
+  border-radius: 1px;
 }
-.pdf-text-layer > br {
-  user-select: none;
+.pdf-overlay > .pdf-sel {
+  background: color-mix(in srgb, var(--link) 30%, transparent);
 }
-.pdf-text-layer ::selection {
-  background: color-mix(in srgb, var(--link) 28%, transparent);
+.pdf-overlay > .pdf-find {
+  background: color-mix(in srgb, var(--warning) 40%, transparent);
+}
+.pdf-overlay > .pdf-flash {
+  background: color-mix(in oklab, var(--warning) 45%, transparent);
+  animation: pdf-flash 1.2s ease-out forwards;
+}
+@keyframes pdf-flash {
+  0%, 60% { opacity: 1; }
+  100% { opacity: 0; }
 }

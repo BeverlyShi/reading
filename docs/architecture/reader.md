@@ -96,11 +96,19 @@
 打开一本 500 页的书卡 0.3–0.5s，拖宽窄 / 面板开合时每帧换倍数重画，单帧卡到 245ms。
 
 - **排版纯计算**（`pdfLayout.ts`）：页面尺寸一开文档就全知道，按倍数算每页位置，只挂视野前后各 1 页；跳页直接设 `scrollTop`。
-- **尺寸变化不重画**：页框与文字层立刻跟新倍数（文字层按 PDF 点铺好，整层 `transform: scale`），位图先被 CSS 拉伸，
+- **尺寸变化不重画**：页框与叠加层立刻跟新倍数（叠加层按 PDF 点铺好，整层 `transform: scale`），位图先被 CSS 拉伸，
   倍数停住 150ms 才按新倍数要新图。倍数一变按视野顶边那页的同一比例放回滚动位置。
 - **贴图零拷贝**：后台线程把像素转成 ImageBitmap 转交过来，`bitmaprenderer` 直接放进 canvas。一页像素封顶 16M（放大到 400% 时降清晰度）。
 - **排队**：PDFium 一次一件事；看得见的页 > 预画 > 缩略图，同级后来的先做；滚走的页撤单（已开始的画完丢掉）。查找停手 250ms 才找。
-- **文字层**（`pdfTextLayer.ts`）：PDFium 给的 text run 每段一个透明 span，按原宽横向拉齐，选字 / 复制 / 查找标黄照旧走 DOM 选区。
+- **按字划选**（2026-12-08 起，取代透明 span 文字层）：后台线程按页给每个字的框和文字（`text` 请求 → `PdfPageGlyphs`，
+  序号 = PDFium 的 char index，补出来的空格 / 换行也占号），界面排成行、拼好整页文字（`pdfPageText.ts`：同段的行接空格、
+  中日韩直接接、行尾连字符去掉、段尾短行或大行距断段）。划选由 `usePdfSelection` 自己算：按下点落在哪个字前面、每帧最多算一次终点、
+  可跨页、贴边自动滚，双击按 `Intl.Segmenter` 选词、三击选行，Shift+点延伸，Esc 清掉。选区、查找命中、跳转闪烁都画在每页一层
+  按 PDF 点摆放、整层缩放的叠加层上（`PdfPage`，multiply 叠色）；页面只收这一页的两个数字，拖选时只有起止所在的页重渲。
+  不用浏览器选区的原因：span 的字体与原文对不齐，选区偏、拖着跳段。Cmd+C 走 copy 事件（`beforecopy` 里放行菜单的「拷贝」）。
+- **字级位置**：`page:<页>:<起>-<止>`，跨页 `page:<页>:<起>-<止页>:<止>`（`types/reader.ts formatPdfRange / parsePdfRange`）。
+  前缀仍是 `page:<页>`，只认页的老代码照旧当页码。引用、摘录、复制带出处都用它；`jumpTo` 认到字区间就滚到那一行并闪一下。
+  翻译的上下文句子按字区间在整页文字里找句末标点（同页才找）。
 - **没内嵌的中日韩字体**借系统字体（`pdfFonts.ts`，按平台列候选，后台线程同步读）：主进程 asset 协议只放行系统字体目录下的字体文件
   （`protocol.ts systemFontAllowed`）。不用 EmbedPDF 默认的 CDN 字体（不偷偷联网）。
 - 助手看页图（`pdfPageImage.ts`）、导入解析（`parsers/pdf.ts`）等后台用途仍是 pdf.js，没动。
@@ -110,7 +118,7 @@
 | 格式 | 渲染器 | 进度位置格式 | 选区 |
 |---|---|---|---|
 | EPUB | useEpub (epubjs) | `epubcfi(...)` | ✅ |
-| PDF | PdfReader (PDFium 后台线程, 只挂视野前后各 1 页) | `page:N` | ✅ |
+| PDF | PdfReader (PDFium 后台线程, 只挂视野前后各 1 页) | `page:N`（选区 `page:N:起-止`） | ✅ 按字 |
 | 文章 | ArticleReader | `para:N` | ✅ |
 | 转写 | PlainTextReader | `para:N` | ❌ |
 

@@ -13,7 +13,7 @@ import { createPdfiumEngine } from '@embedpdf/engines/pdfium-direct-engine';
 import type { PdfDocumentObject } from '@embedpdf/models';
 import wasmUrl from '@embedpdf/pdfium/pdfium.wasm?url';
 import { fontPlatform, readSync, systemFontFallback } from './pdfFonts';
-import type { PdfTextRun, PdfWorkerRequest, PdfWorkerResponse, PdfWorkerResult } from './pdfiumProtocol';
+import type { PdfPageGlyphs, PdfWorkerRequest, PdfWorkerResponse, PdfWorkerResult } from './pdfiumProtocol';
 
 type Engine = Awaited<ReturnType<typeof createPdfiumEngine>>;
 type QueuedRequest = Exclude<PdfWorkerRequest, { type: 'cancel' }>;
@@ -122,15 +122,8 @@ async function handle(req: QueuedRequest): Promise<{ result: PdfWorkerResult; tr
       const doc = docOf(req.docId);
       const page = doc.pages[req.page];
       if (!page) throw new Error(`No page ${req.page}`);
-      const { runs } = await pdf.getPageTextRuns(doc, page).toPromise();
-      const out: PdfTextRun[] = [];
-      for (const run of runs) {
-        // 换行符留在 run 尾：文字层里每段各占一个 span，复制出来的段落之间另补换行
-        const text = run.text.replace(/[\r\n]+$/, '');
-        if (!text.trim()) continue;
-        out.push({ text, x: run.rect.origin.x, y: run.rect.origin.y, w: run.rect.size.width, h: run.rect.size.height });
-      }
-      return { result: { type: 'text', runs: out } };
+      const glyphs = await readGlyphs(pdf, doc, req.page);
+      return { result: { type: 'text', glyphs }, transfer: [glyphs.offsets.buffer, glyphs.boxes.buffer] };
     }
     case 'search': {
       const doc = docOf(req.docId);
@@ -139,6 +132,36 @@ async function handle(req: QueuedRequest): Promise<{ result: PdfWorkerResult; tr
       return { result: { type: 'search', pages } };
     }
   }
+}
+
+/**
+ * 一页的字：框来自 getPageGlyphs（宽松框：含字体的上下伸，正好当选区 / 高亮的高度），
+ * 文字逐字取（getTextSlices 一字一片），这样字的序号和文字一一对得上，补出来的空格、换行也在。
+ */
+async function readGlyphs(pdf: Engine, doc: PdfDocumentObject, index: number): Promise<PdfPageGlyphs> {
+  const page = doc.pages[index];
+  const glyphs = await pdf.getPageGlyphs(doc, page).toPromise();
+  const count = glyphs.length;
+  const boxes = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const g = glyphs[i];
+    // 没有框的字（补出来的空格 / 换行）getPageGlyphs 留空位
+    if (!g || g.isEmpty) continue;
+    boxes[i * 4] = g.origin.x;
+    boxes[i * 4 + 1] = g.origin.y;
+    boxes[i * 4 + 2] = g.size.width;
+    boxes[i * 4 + 3] = g.size.height;
+  }
+  const slices = Array.from({ length: count }, (_, charIndex) => ({ pageIndex: index, charIndex, charCount: 1 }));
+  const chars = count > 0 ? await pdf.getTextSlices(doc, slices).toPromise() : [];
+  const offsets = new Uint32Array(count + 1);
+  let text = '';
+  for (let i = 0; i < count; i++) {
+    offsets[i] = text.length;
+    text += chars[i] ?? '';
+  }
+  offsets[count] = text.length;
+  return { text, offsets, boxes };
 }
 
 ctx.onmessage = event => {
