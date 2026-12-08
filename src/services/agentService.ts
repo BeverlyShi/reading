@@ -5,7 +5,7 @@
  * 两个偏好（上次选的模型、「执行命令」开关）存在 settings 表。
  */
 
-import type { AgentAttachment, AgentContext, AgentModelId, AgentQuote, AgentSessionInfo, AgentStarted, AskAnswer, WenjiEvent } from '@reading/core/agent';
+import type { AgentAttachment, AgentContext, AgentModelId, AgentNote, AgentQuote, AgentSessionInfo, AgentStarted, AskAnswer, WenjiEvent } from '@reading/core/agent';
 import type { ResultBinding } from '@reading/core/assessment';
 import { AGENT_MODEL_IDS } from '@reading/core/agent';
 import { invoke, listen } from '@/platform';
@@ -50,6 +50,8 @@ export const sendToAgent = (text: string, attachments: AgentAttachment[] = [], q
 export const stopAgent = () => call<void>('agent_stop');
 export const answerAgent = (id: string, value: boolean | 'session' | AskAnswer[] | null) => call<void>('agent_answer', { id, value });
 export const setAgentModel = (model: AgentModelId) => call<void>('agent_set_model', { model });
+/** 记一条界面上发生的事给助手（撤销这一轮等），不触发回答 */
+export const noteToAgent = (note: AgentNote) => call<void>('agent_note', { note });
 export const closeAgent = () => call<void>('agent_close');
 export const listAgentSessions = () => call<AgentSessionInfo[]>('agent_list_sessions');
 export const renameAgentSession = (path: string, name: string) => call<void>('agent_rename_session', { path, name });

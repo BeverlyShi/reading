@@ -10,7 +10,7 @@
 import path from 'node:path';
 import { app, utilityProcess, type UtilityProcess } from 'electron';
 import { isAgentTaskSkill } from '@reading/core/agent';
-import type { AgentAttachment, AgentContext, AgentHostMessage, AgentHostRequest, AgentModelId, AgentQuote } from '@reading/core/agent';
+import type { AgentAttachment, AgentContext, AgentHostMessage, AgentHostRequest, AgentModelId, AgentNote, AgentQuote } from '@reading/core/agent';
 import { isResultBinding } from '@reading/core/assessment';
 import { getApiKey } from '@reading/core/keychain';
 import { tr } from '@reading/core/uiLang';
@@ -160,6 +160,7 @@ registerCommand('agent_send', a => call({
 registerCommand('agent_stop', () => (child ? call({ op: 'stop' }) : null));
 registerCommand('agent_answer', a => call({ op: 'answer', id: String(a.id), value: a.value ?? null }));
 registerCommand('agent_set_model', a => call({ op: 'setModel', model: a.model as AgentModelId }));
+registerCommand('agent_note', a => (child && a.note && typeof a.note === 'object' ? call({ op: 'note', note: a.note as AgentNote }) : null));
 registerCommand('agent_close', () => (child ? call({ op: 'close' }) : null));
 registerCommand('agent_list_sessions', () => call({ op: 'list' }));
 registerCommand('agent_rename_session', a => call({ op: 'rename', path: String(a.path), name: String(a.name ?? '') }));

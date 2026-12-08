@@ -102,6 +102,11 @@
   `settings.json`（Pi 原生设置：自动整理、重试）、`skills/<名字>/SKILL.md`（daily-briefing、interactive-modules、learning-plan、unit-assessment，
   助手与插件共用）。读取在 `src/config.ts`；打包后拷成 `resources/pi-config`，主进程用 `WENJI_PI_DIR` 告诉助手。不用 Pi 的原生发现
   （会读 wiki 根的 `.pi/skills`、还会往 agentDir 写）。wiki 根 `CLAUDE.md` 读整个用户区（`core/wiki/claudeMd.ts` 的 `claudeMdForAgent`）。
+- **上下文**：系统提示词开会话时拼一次（SYSTEM.md + 规则全文 + 应用清单 + 执行命令节 + 日期；Pi 再接 CLAUDE.md 用户区与技能清单）。
+  每轮发问前由扩展附不显示的记录：`extensions/userContext.ts` 的位置行（经 `ui.appContext` 取现场：屏、主题、页面、资料及其摘录页、
+  别的开着的标签、订阅文章、速递、选中文字）、`extensions/dateRollover.ts` 的跨天日期。界面「撤销这一轮」后经 `agent_note` 记一条
+  `wenji_note`（哪些文件回退了），不触发回答。发给模型前 `extensions/contextTrim.ts` 给历史瘦身（只改这次请求的副本）：最近 2 轮原样，
+  更早的长位置行缩到开头、超过 4000 字的工具结果只留开头 1200 字并说明原长。历史超过 10 万 token 由 Pi 自动压缩，留最近约 2 万。
 - AI 改 `type: source` 的原文快照会被服务拒绝（R2）。
 
 ## 6. 规则单一真源（R1 / R2）

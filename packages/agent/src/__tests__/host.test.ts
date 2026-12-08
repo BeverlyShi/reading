@@ -83,6 +83,16 @@ describe('historyOf：老会话回放给界面', () => {
     expect(formatContextBlock(null)).toBe('');
   });
 
+  it('引用的出处指向内置助手真有的工具（read / edit / check_feeds），不提 browse_topics、edit_page', () => {
+    const page = formatQuoteBlock(makeQuote('一段', { kind: 'page', title: '甲', path: 'T/甲.md' }));
+    expect(page).toContain('用 read 读、用 edit 改');
+    const book = formatQuoteBlock(makeQuote('一段', { kind: 'book', title: 'SICP', short_id: 'ab', path: '书/SICP.pdf' }));
+    expect(book).toContain('wiki 里的原文文件，用 read 读');
+    expect(book).toContain('"path":"书/SICP.pdf"');
+    expect(formatQuoteBlock(makeQuote('一段', { kind: 'book', title: 'SICP', short_id: 'ab' }))).toContain('以选中的这段为准');
+    for (const block of [page, book]) expect(block).not.toMatch(/browse_topics|edit_page/);
+  });
+
   it('引用最多带 AGENT_QUOTE_MAX 字，超出标 truncated；空的不成引用', () => {
     const long = makeQuote('字'.repeat(AGENT_QUOTE_MAX + 5), { kind: 'feed_item', title: 'x', short_id: 'abcd1234' })!;
     expect(Array.from(long.text)).toHaveLength(AGENT_QUOTE_MAX);
