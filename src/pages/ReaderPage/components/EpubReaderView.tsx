@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { EpubCFI } from 'epubjs';
+import { MOTION, usePresence } from '@/lib/motion';
 import { TocPanel } from '@/components/TocPanel';
 import type { Highlight } from '@/services/wiki/highlights';
 import { EpubSettingsSheet } from './EpubSettingsSheet';
@@ -18,6 +19,9 @@ const byCfi = (a: Highlight, b: Highlight) => cfi.compare(a.position, b.position
  */
 export function EpubReaderView({ vm }: ReaderViewProps) {
   const { book, themeBg, themeFg, highlights: hl } = vm;
+  // 目录 / 笔记面板收起时多挂 100ms 播退场
+  const toc = usePresence(vm.tocOpen, MOTION.exitMicro);
+  const notes = usePresence(hl.panelOpen, MOTION.exitMicro);
 
   return (
     <div
@@ -43,8 +47,9 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
           toc={{ open: vm.tocOpen, onToggle: () => { vm.setTocOpen(open => !open); vm.setSettingsOpen(false); hl.setPanelOpen(false); } }}
           onOpenSettings={() => { vm.setSettingsOpen(true); vm.setTocOpen(false); hl.setPanelOpen(false); }}
         />
-        {vm.tocOpen && (
+        {toc.mounted && (
           <TocPanel
+            state={toc.state}
             toc={book.toc ?? []}
             activeHref={vm.activeHref}
             onSelect={vm.displayToAnchor}
@@ -52,8 +57,8 @@ export function EpubReaderView({ vm }: ReaderViewProps) {
             contained
           />
         )}
-        {hl.panelOpen && (
-          <NotesPanel highlights={hl.highlights} compare={byCfi} onSelect={hl.reveal} onClose={() => hl.setPanelOpen(false)} />
+        {notes.mounted && (
+          <NotesPanel state={notes.state} highlights={hl.highlights} compare={byCfi} onSelect={hl.reveal} onClose={() => hl.setPanelOpen(false)} />
         )}
         <EpubReaderArea vm={vm} />
       </div>

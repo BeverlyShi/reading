@@ -3,6 +3,7 @@ import { X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import type { PresenceState } from '@/lib/motion';
 import type { TocItem } from '@/types/book';
 
 /**
@@ -32,9 +33,11 @@ interface TocPanelProps {
    * 嵌入阅读器用：≡ 按钮在它自己的顶部工具行里，面板跟着落在正文区右上角。
    */
   contained?: boolean;
+  /** usePresence 给的开合态：closed 期间仍挂着播退场（motion-drop），不传就当开着 */
+  state?: PresenceState;
 }
 
-export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false }: TocPanelProps) {
+export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false, state = 'open' }: TocPanelProps) {
   const { t } = useTranslation('reader');
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -73,13 +76,15 @@ export function TocPanel({ toc, activeHref, onSelect, onClose, contained = false
     <div
       ref={panelRef}
       data-wheel-passthrough
+      data-state={state}
       className={cn(
         // ≡ 按钮在统一顶栏右侧，面板跟着从右边弹出
         contained ? 'absolute right-2 top-2 max-h-[calc(100%-16px)]' : 'fixed right-2 top-[46px]',
         'z-30 w-[300px] flex flex-col',
         'rounded-2xl border border-white/20 shadow-float overflow-hidden',
         'bg-background/55 backdrop-blur-2xl backdrop-saturate-150',
-        'animate-in fade-in slide-in-from-top-2 duration-150 ease-out',
+        // 进 150 从上方落下、退 100 收回（design-spec §7.2）
+        'motion-drop',
       )}
     >
       <div className="h-11 flex items-center justify-between pl-4 pr-2 shrink-0 border-b border-white/10">
