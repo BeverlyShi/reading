@@ -9,6 +9,7 @@
  * （真源 packages/core/src/rules/wiki-rules.{zh,en}.md，外部 Claude 的技能、工具说明与它同源），再拼上运行信息那一行。
  */
 
+import type { AgentNote } from '@reading/core/agent';
 import { wikiRules } from '@reading/core/rules';
 import { claudeMdUserArea } from '@reading/core/wiki/claudeMd';
 
@@ -17,7 +18,8 @@ import { readSystemPromptBase } from './config.js';
 
 export type Lang = 'zh' | 'en';
 
-function today(now: Date): string {
+/** 本机时区的日期 YYYY-MM-DD（系统提示词与跨天补报共用） */
+export function localDate(now: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
@@ -122,8 +124,41 @@ export function promptBase(lang: Lang): string {
 export function systemPrompt(lang: Lang, now: Date = new Date(), code?: CodePromptInfo, apps: readonly WenjiApp[] = []): string {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const info = lang === 'en'
-    ? `Today is ${today(now)} (local time zone ${zone}). Interface language: English.`
-    : `今天是 ${today(now)}（本机时区 ${zone}）。界面语言：中文。`;
+    ? `Today is ${localDate(now)} (local time zone ${zone}). Interface language: English.`
+    : `今天是 ${localDate(now)}（本机时区 ${zone}）。界面语言：中文。`;
   const appList = appsSection(lang, apps);
   return `${promptBase(lang)}${appList ? `\n\n${appList}` : ''}${code ? `\n\n${codeSection(lang, code)}` : ''}\n\n${info}`;
+}
+
+/** 会话里「界面上发生的事」那条记录的类型（不显示，发给模型） */
+export const NOTE_TYPE = 'wenji_note';
+
+const NOTE_FILES_MAX = 20;
+
+function fileList(files: readonly string[], lang: Lang): string {
+  const shown = files.slice(0, NOTE_FILES_MAX).join(lang === 'en' ? ', ' : '、');
+  const more = files.length - NOTE_FILES_MAX;
+  if (more <= 0) return shown;
+  return lang === 'en' ? `${shown} and ${more} more` : `${shown} 等 ${files.length} 个`;
+}
+
+/** 界面上发生的事 → 给模型看的一句；没什么可说的返回 null */
+export function formatNote(note: AgentNote, lang: Lang): string | null {
+  if (note.kind !== 'undo') return null;
+  const en = lang === 'en';
+  if (note.restored.length === 0 && note.conflicts.length === 0) return null;
+  const parts: string[] = [];
+  if (note.restored.length > 0) {
+    parts.push(note.redo
+      ? (en ? `The user redid a round of your changes; these files are back to how you left them: ${fileList(note.restored, lang)}.`
+        : `用户把撤销掉的那一轮改动恢复了，这些文件回到你改完的样子：${fileList(note.restored, lang)}。`)
+      : (en ? `The user undid a round of your changes; these files are back to how they were before that round: ${fileList(note.restored, lang)}. What you wrote there earlier in this chat is no longer in them.`
+        : `用户撤销了你的一轮改动，这些文件已回到那一轮之前的样子：${fileList(note.restored, lang)}。对话里更早写进去的内容现在已不在文件里。`));
+  }
+  if (note.conflicts.length > 0) {
+    parts.push(en ? `These could not be restored and were left as they are: ${fileList(note.conflicts, lang)}.`
+      : `这些没能恢复，保持原样：${fileList(note.conflicts, lang)}。`);
+  }
+  parts.push(en ? 'Read a file again before changing it; do not redo the undone changes unless the user asks.' : '再动这些文件前先重新读；用户没要求就不要把撤销掉的改动再写回去。');
+  return `[${parts.join(' ')}]`;
 }

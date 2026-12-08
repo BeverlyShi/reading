@@ -50,6 +50,19 @@ describe('formatUserContext：每轮附的一行「用户在哪」', () => {
       .toBe(`${HEAD}概览；2026-11-20 的速递`);
   });
 
+  it('资料有摘录页时报高亮和笔记在哪；别的开着的标签列名字（去掉眼前这一页，最多 6 个）', () => {
+    expect(formatUserContext({
+      app_running: true, view: 'reader', book: { title: 'SICP', short_id: 'ab', path: '书/SICP.pdf', excerpts: '书/SICP 摘录.md' },
+    }, 'zh')).toBe(`${HEAD}阅读器；在读《SICP》（书/SICP.pdf；用户的高亮和笔记在 书/SICP 摘录.md）`);
+    expect(formatUserContext({
+      app_running: true, view: 'document', page: { title: '甲', kind: '页面', path: 'T/甲.md' },
+      open_tabs: [{ title: '甲', kind: '页面' }, { title: '乙', kind: '页面' }],
+    }, 'zh')).toBe(`${HEAD}文档；页面「甲」（页面，T/甲.md）；还开着标签 「乙」`);
+    const many = Array.from({ length: 8 }, (_, i) => ({ title: `p${i}`, kind: '页面' }));
+    expect(formatUserContext({ app_running: true, open_tabs: many }, 'zh'))
+      .toBe(`${HEAD}还开着标签 「p0」、「p1」、「p2」、「p3」、「p4」、「p5」 等 8 个`);
+  });
+
   it('订阅文章那一屏有标题时只报一次，不先报屏名', () => {
     expect(formatUserContext({ app_running: true, view: 'feed_item', feed_item: { title: '今天的一条', short_id: '12345678' } }, 'zh'))
       .toBe(`${HEAD}订阅文章「今天的一条」（短 ID 12345678，用 check_feeds 读）`);

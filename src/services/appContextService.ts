@@ -23,7 +23,7 @@ import { currentUiLanguage } from '@/i18n';
 import type { TabKey } from '@/components/AppSidebar';
 import type { TabsState } from '@/components/wiki/pageTabs';
 import { topicOf, type ReaderFrom } from '@/types/navigation';
-import { topicDirOf } from '@/services/wiki/wikiLayout';
+import { excerptRelForSource, topicDirOf } from '@/services/wiki/wikiLayout';
 
 /** App.tsx 导航栈里一屏的形状（AppView 的结构子集，App 那份类型是组件内私有的） */
 export type PublishedView =
@@ -150,6 +150,16 @@ export function resetPublishedAppState(): void {
   currentDigest = null;
 }
 
+/** 当前资料那一项，外加摘录页（用户的高亮和笔记）：原文旁边的「<原文名> 摘录.md」在索引里才带 */
+function bookWithExcerpts(id: string, book: { title: string; relPath?: string | null }, input: AppContextInput): NonNullable<AppContext['book']> {
+  const out = appContextBook(id, book);
+  if (book.relPath) {
+    const excerpts = excerptRelForSource(book.relPath);
+    if (input.page(excerpts)) out.excerpts = excerpts;
+  }
+  return out;
+}
+
 /** 一个标签（或一页）的标题与类型：原文标签查书库，其余查 wiki 索引；都查不到返回 null */
 function describeRel(rel: string, input: AppContextInput): { title: string; kind: string } | null {
   const bookId = bookIdOfTabRel(rel);
@@ -177,7 +187,7 @@ function fillFocused(out: AppContext, rel: string, input: AppContextInput): void
   const bookId = bookIdOfTabRel(rel);
   if (bookId) {
     const book = input.book(bookId);
-    if (book) out.book = appContextBook(bookId, book);
+    if (book) out.book = bookWithExcerpts(bookId, book, input);
     return;
   }
   const page = input.page(rel);
@@ -273,7 +283,7 @@ export function buildAppContext(input: AppContextInput): AppContext {
       case 'reader': {
         out.view = 'reader';
         const book = input.book(view.bookId);
-        if (book) out.book = appContextBook(view.bookId, book);
+        if (book) out.book = bookWithExcerpts(view.bookId, book, input);
         const topicRel = topicOf(view.from);
         const topic = topicRel ? input.page(topicRel) : undefined;
         if (topicRel && topic?.type === 'question') fillTopic(out, topicRel, topic.title, input);
