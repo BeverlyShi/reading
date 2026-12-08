@@ -8,9 +8,11 @@
  *
  * 弹出动效：从高亮那一点长出来（transform-origin 落在锚点上，在下方从上沿、在上方从下沿），淡入 + 微缩放，
  * 150ms。换了一处高亮、或浮条转成笔记卡片，按新的一张重放一遍。
+ * 收起：停在原处保持挂载 100ms 播 motion-pop 的退场（淡出 + 微缩，原点同上），期间不接点击。
  */
 
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { MOTION, usePresence } from '@/lib/motion';
 import { cn } from '@/lib/utils';
 import type { ReaderHighlights } from '../../hooks/useReaderHighlights';
 import { HighlightMenu } from './HighlightMenu';
@@ -19,6 +21,17 @@ import { useCardPosition } from './useCardPosition';
 
 /** 笔记卡片最宽多少（正文列更窄就跟正文一样宽） */
 const NOTE_CARD_MAX_W = 400;
+
+type CardState = NonNullable<ReaderHighlights['card']>;
+type Highlight = ReaderHighlights['highlights'][number];
+/** 退场时照着画的最后一帧：关了以后 card / 锚点都没了，位置得停在关之前那一处 */
+interface Shown {
+  card: CardState;
+  highlight: Highlight;
+  position: ReturnType<typeof useCardPosition>;
+  width: number;
+  origin: string | undefined;
+}
 
 export function HighlightCard({ hl, containerRef }: {
   hl: ReaderHighlights;
@@ -58,45 +71,59 @@ export function HighlightCard({ hl, containerRef }: {
     };
   }, [card, closeCard, cancelNote, hitTest]);
 
-  if (!card || !highlight) return null;
+  const open = !!card && !!highlight;
+  const origin = position && anchor
+    ? `${(isNote ? anchor.lastLineLeft : anchor.x) - position.left}px ${position.above ? '100%' : '0'}`
+    : undefined;
+  const [kept, setKept] = useState<Shown | null>(null);
+  if (card && highlight && (kept?.card !== card || kept.highlight !== highlight || kept.position !== position
+    || kept.width !== width || kept.origin !== origin)) {
+    setKept({ card, highlight, position, width, origin });
+  }
+  const { mounted, state } = usePresence(open, MOTION.exitMicro);
+  const shown: Shown | null = card && highlight ? { card, highlight, position, width, origin } : kept;
+  if (!mounted || !shown) return null;
+  const closing = state === 'closed';
+  const shownNote = shown.card.mode === 'note';
+  const shownHl = shown.highlight;
 
   return (
     <div
-      key={`${card.id}:${card.mode}`}
+      key={`${shown.card.id}:${shown.card.mode}`}
       ref={cardRef}
+      data-state={closing ? 'closed' : undefined}
       className={cn(
         'absolute z-30 rounded-xl border border-border-soft bg-popover shadow-float',
         // 量好位置之前先透明着（不用 invisible：看不见的元素拿不到焦点，笔记卡片要一打开就能写）；量好了再起动画。
         // 不写 duration-* / ease-*：它们同时给 transition 定了时长，left/top 会从 0,0 滑过来（之前浮条从左上角飞进来就是这个）
-        position
-          ? 'animate-in fade-in-0 zoom-in-95'
-          : 'pointer-events-none opacity-0',
+        // 退场借 motion-pop 的 closed 态（100ms，减少动态效果时只淡）；进场仍是原来那套从高亮长出来
+        !shown.position
+          ? 'pointer-events-none opacity-0'
+          : closing ? 'motion-pop' : 'animate-in fade-in-0 zoom-in-95',
       )}
       style={{
-        left: position?.left ?? 0,
-        top: position?.top ?? 0,
-        width: isNote ? width : undefined,
-        transformOrigin: position && anchor
-          ? `${(isNote ? anchor.lastLineLeft : anchor.x) - position.left}px ${position.above ? '100%' : '0'}`
-          : undefined,
+        left: shown.position?.left ?? 0,
+        top: shown.position?.top ?? 0,
+        width: shownNote ? shown.width : undefined,
+        transformOrigin: shown.origin,
       }}
       onMouseDown={e => e.stopPropagation()}
     >
-      {isNote ? (
+      {shownNote ? (
         <NoteCard
-          key={highlight.id}
-          highlight={highlight}
+          key={shownHl.id}
+          highlight={shownHl}
           registerFlush={flush => { draftRef.current = flush; }}
-          onSave={note => hl.saveNote(highlight.id, note)}
+          onSave={note => hl.saveNote(shownHl.id, note)}
           onCancel={cancelNote}
         />
       ) : (
         <HighlightMenu
-          highlight={highlight}
-          onColor={color => hl.setColor(highlight.id, color)}
-          onNote={() => hl.openNote(highlight.id)}
-          onCopy={() => hl.copy(highlight.id)}
-          onDelete={() => hl.remove(highlight.id)}
+          highlight={shownHl}
+          onColor={color => hl.setColor(shownHl.id, color)}
+          onNote={() => hl.openNote(shownHl.id)}
+          onCopy={() => hl.copy(shownHl.id)}
+          onDelete={() => hl.remove(shownHl.id)}
         />
       )}
     </div>

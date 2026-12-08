@@ -577,8 +577,9 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
         </section>
       </div>
 
-      {root && !mapOn && selecting && (
+      {root && !mapOn && (
         <TopicsSelectionBar
+          open={selecting}
           onClear={clearSelection}
           onSetStatus={status => { clearSelection(); void handleSetStatusMany(selectedPages, status); }}
           onDelete={() => setDeleting(selectedPages)}

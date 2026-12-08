@@ -240,17 +240,16 @@ export function PhotoAlbumPage({ bookId, embedded, onOpenBook, onOpenPage, tabEl
           </ModuleFrame>
         </div>
       </div>
-      {selecting && (
-        <PhotoSelectionBar
-          albumId={bookId}
-          photos={selectedPhotos}
-          videoBookIds={selectedVideos}
-          topicRel={embedded.topicRel}
-          onOpenPage={onOpenPage}
-          tabElementFor={tabElementFor}
-          onClear={clear}
-        />
-      )}
+      <PhotoSelectionBar
+        open={selecting}
+        albumId={bookId}
+        photos={selectedPhotos}
+        videoBookIds={selectedVideos}
+        topicRel={embedded.topicRel}
+        onOpenPage={onOpenPage}
+        tabElementFor={tabElementFor}
+        onClear={clear}
+      />
       {lightbox !== null && (
         <PhotoLightbox photos={ordered} index={lightbox} onIndexChange={setLightbox} onClose={() => setLightbox(null)} />
       )}

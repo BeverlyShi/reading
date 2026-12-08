@@ -839,21 +839,20 @@ export function TranscriptReaderPage({
       )}
 
       {/* BEV-218②：划词 → 操作条 + 翻译气泡（复用 ReaderPage 同款组件/store） */}
-      {bubble.showActionBar && (
-        <SelectionActionBar
-          x={bubble.x}
-          y={bubble.y}
-          yBottom={bubble.yBottom}
-          containerWidth={rootRef.current?.offsetWidth ?? 0}
-          containerHeight={rootRef.current?.offsetHeight ?? 0}
-          onTranslate={handleActionBarTranslate}
-          onSave={handleActionBarSave}
-          onCopy={handleActionBarCopy}
-          onAskAi={aiCompanionAvailable() && book ? () => {
-            if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id) })) closeBubble();
-          } : undefined}
-        />
-      )}
+      <SelectionActionBar
+        open={bubble.showActionBar}
+        x={bubble.x}
+        y={bubble.y}
+        yBottom={bubble.yBottom}
+        containerWidth={rootRef.current?.offsetWidth ?? 0}
+        containerHeight={rootRef.current?.offsetHeight ?? 0}
+        onTranslate={handleActionBarTranslate}
+        onSave={handleActionBarSave}
+        onCopy={handleActionBarCopy}
+        onAskAi={aiCompanionAvailable() && book ? () => {
+          if (askAiAbout(bubble.selectedText ?? '', { kind: 'book', title: book.title, short_id: bookShortId(book.id) })) closeBubble();
+        } : undefined}
+      />
       <TranslationBubble
         bubble={bubble}
         containerWidth={rootRef.current?.offsetWidth ?? 0}

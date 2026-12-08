@@ -13,6 +13,7 @@
  */
 
 import { useMemo, useState } from 'react';
+import { MOTION, usePresence } from '@/lib/motion';
 import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
@@ -94,6 +95,8 @@ export function TriagePage({ onOpenBook }: {
     if (!root) return;
     void createTopicWithMaterials(root, title, bookIds).then(ok => { if (ok) setPicked([]); });
   };
+  // 底部浮条：上浮 300ms 进场，清空后下沉淡出 200ms 再卸（浮条上不报数，退场途中照常画）
+  const bulkBar = usePresence(selected.length > 0, MOTION.exitPanel);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
@@ -264,11 +267,12 @@ export function TriagePage({ onOpenBook }: {
         </div>
       </div>
 
-      {selected.length > 0 && (
+      {bulkBar.mounted && (
         <div
           role="toolbar"
           aria-label={t('page.bulkActions')}
-          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-foreground p-1 text-xs whitespace-nowrap text-background shadow-[0_12px_32px_rgba(0,0,0,.22)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+          data-state={bulkBar.state}
+          className="motion-rise absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-foreground p-1 text-xs whitespace-nowrap text-background shadow-[0_12px_32px_rgba(0,0,0,.22)]"
         >
           <DropdownMenu open={bulkPicker} onOpenChange={setBulkPicker}>
             <DropdownMenuTrigger className="flex h-7 items-center gap-1.5 rounded-md px-2.5 outline-hidden hover:bg-background/12 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-background/12">

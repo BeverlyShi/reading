@@ -51,22 +51,21 @@ export function SelectionOverlay({ vm, sizeRef }: { vm: ReaderViewModel; sizeRef
   return (
     <>
       {/* Selection Action Bar：选区稳定后弹出，用户主动点击才触发翻译/收藏 */}
-      {bubble.showActionBar && (
-        <SelectionActionBar
-          x={bubble.x}
-          y={bubble.y}
-          yBottom={bubble.yBottom}
-          containerWidth={containerWidth}
-          containerHeight={containerHeight}
-          onCite={cite}
-          onHighlight={highlights.supported ? highlights.highlightSelection : undefined}
-          onNote={highlights.supported ? highlights.noteSelection : undefined}
-          onTranslate={vm.handleActionBarTranslate}
-          onSave={highlights.supported ? undefined : vm.handleActionBarSave}
-          onCopy={vm.handleActionBarCopy}
-          onAskAi={askAi}
-        />
-      )}
+      <SelectionActionBar
+        open={bubble.showActionBar}
+        x={bubble.x}
+        y={bubble.y}
+        yBottom={bubble.yBottom}
+        containerWidth={containerWidth}
+        containerHeight={containerHeight}
+        onCite={cite}
+        onHighlight={highlights.supported ? highlights.highlightSelection : undefined}
+        onNote={highlights.supported ? highlights.noteSelection : undefined}
+        onTranslate={vm.handleActionBarTranslate}
+        onSave={highlights.supported ? undefined : vm.handleActionBarSave}
+        onCopy={vm.handleActionBarCopy}
+        onAskAi={askAi}
+      />
 
       {bubble.showActionBar && citeNode && (
         <CiteMenu
