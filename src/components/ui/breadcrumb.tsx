@@ -1,7 +1,7 @@
 import * as React from "react"
 import { mergeProps } from "@base-ui/react/merge-props"
 import { useRender } from "@base-ui/react/use-render"
-import { ChevronRightIcon, MoreHorizontalIcon } from "lucide-react"
+import { ChevronRight, Ellipsis } from "@/components/ui/icons"
 
 import { cn } from "@/lib/utils"
 
@@ -85,7 +85,7 @@ function BreadcrumbSeparator({
       className={cn("[&>svg]:size-3", className)}
       {...props}
     >
-      {children ?? <ChevronRightIcon />}
+      {children ?? <ChevronRight />}
     </li>
   )
 }
@@ -96,10 +96,10 @@ function BreadcrumbEllipsis({ className, ...props }: React.ComponentProps<"span"
       data-slot="breadcrumb-ellipsis"
       role="presentation"
       aria-hidden="true"
-      className={cn("flex size-5 items-center justify-center [&>svg]:size-3.5", className)}
+      className={cn("flex size-5 items-center justify-center [&>svg]:size-3.5 [&>svg]:stroke-[1.25]", className)}
       {...props}
     >
-      <MoreHorizontalIcon />
+      <Ellipsis />
       <span className="sr-only">More</span>
     </span>
   )

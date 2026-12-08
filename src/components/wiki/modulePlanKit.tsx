@@ -585,8 +585,8 @@ function StatusIcon({ status, current, expanded }: { status: UnitStatus; current
   if (current) {
     return (
       <svg aria-hidden="true" viewBox="0 0 14 14" className="size-3.5 shrink-0 text-primary">
-        {/* design-token-exception: 自绘状态圈（进行中），线宽 1.5 与 lucide 一致 */}
-        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        {/* design-token-exception: 自绘状态圈（进行中），线宽 1.25 与 14px lucide 一致 */}
+        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.25" />
         <circle className="module-breathe" cx="7" cy="7" r="2.5" fill="currentColor" />
       </svg>
     );
@@ -594,8 +594,8 @@ function StatusIcon({ status, current, expanded }: { status: UnitStatus; current
   if (!expanded) {
     return (
       <svg aria-hidden="true" viewBox="0 0 14 14" className="size-3.5 shrink-0 text-fg-5">
-        {/* design-token-exception: 自绘状态圈（还没展开的单元画虚线圈），线宽 1.5 与 lucide 一致 */}
-        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2 2.2" />
+        {/* design-token-exception: 自绘状态圈（还没展开的单元画虚线圈），线宽 1.25 与 14px lucide 一致 */}
+        <circle cx="7" cy="7" r="5.5" fill="none" stroke="currentColor" strokeWidth="1.25" strokeDasharray="2 2.2" />
       </svg>
     );
   }

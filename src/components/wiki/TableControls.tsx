@@ -14,7 +14,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { useEditorState, type Editor } from '@tiptap/react';
 import { TableMap, findTable } from '@tiptap/pm/tables';
-import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Eraser, GripHorizontal, GripVertical, type LucideIcon, Minus, Plus, Table, Trash2 } from '@/components/ui/icons';
+import { ArrowDownToLine, ArrowLeftToLine, ArrowRightToLine, ArrowUpToLine, Eraser, GripHorizontal, GripVertical, type LucideIcon, Minus, Plus, TableIcon, Trash2 } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
@@ -287,7 +287,7 @@ export function TableControls({ editor, container }: {
         className={cn(gripClass, 'z-10 size-4', on?.mode === 'table' && gripOn)}
         style={{ left: layout.left - ROW_GRIP_GAP, top: layout.top - COL_GRIP_GAP }}
       >
-        <Table className="size-3" />
+        <TableIcon className="size-3" />
       </button>
 
       {/* 列抓手：每列上方 */}

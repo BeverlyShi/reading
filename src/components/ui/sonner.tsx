@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
-import { CircleCheckIcon, InfoIcon, TriangleAlertIcon, OctagonXIcon, Loader2Icon } from "lucide-react"
+import { Check, Info, LoaderCircle, TriangleAlert } from "@/components/ui/icons"
 
 const Toaster = ({ ...props }: ToasterProps) => {
   return (
@@ -9,19 +9,19 @@ const Toaster = ({ ...props }: ToasterProps) => {
       className="toaster group"
       icons={{
         success: (
-          <CircleCheckIcon className="size-3.5" />
+          <Check className="size-3.5" />
         ),
         info: (
-          <InfoIcon className="size-3.5" />
+          <Info className="size-3.5" />
         ),
         warning: (
-          <TriangleAlertIcon className="size-3.5" />
+          <TriangleAlert className="size-3.5" />
         ),
         error: (
-          <OctagonXIcon className="size-3.5" />
+          <TriangleAlert className="size-3.5" />
         ),
         loading: (
-          <Loader2Icon className="size-3.5 animate-spin" />
+          <LoaderCircle className="size-3.5 animate-spin" />
         ),
       }}
       style={

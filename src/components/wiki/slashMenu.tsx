@@ -19,7 +19,7 @@ import { Extension, type Editor, type Range } from '@tiptap/react';
 import { PluginKey, type EditorState } from '@tiptap/pm/state';
 import type { ResolvedPos } from '@tiptap/pm/model';
 import Suggestion, { type SuggestionProps } from '@tiptap/suggestion';
-import { Code, Heading1, Heading2, Heading3, Image as ImageIcon, LayoutGrid, Link2, List, ListOrdered, ListTodo, type LucideIcon, Minus, Pilcrow, Quote, Sigma, Table as TableIcon, TextQuote } from '@/components/ui/icons';
+import { Code, Heading1, Heading2, Heading3, ImageIcon, LayoutGrid, Link2, List, ListOrdered, ListTodo, type LucideIcon, Minus, Pilcrow, Quote, Sigma, TableIcon, TextQuote } from '@/components/ui/icons';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
 import { requestMathBlockEdit } from './wikiEditorExtensions';

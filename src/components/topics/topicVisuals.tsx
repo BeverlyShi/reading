@@ -3,7 +3,7 @@
  * 视觉照原型 base.css / views.css 的 `.st-dot .tile .flash`。
  */
 
-import { Book as BookIcon, File, Globe, Images, type LucideIcon, Play } from '@/components/ui/icons';
+import { BookIcon, File, Globe, Images, type LucideIcon, Play } from '@/components/ui/icons';
 import type { QuestionStatus } from '@/services/wiki/frontmatter';
 import type { Book } from '@/types/book';
 import { cn } from '@/lib/utils';
@@ -46,12 +46,12 @@ export function StatusRing({ status, className }: { status: QuestionStatus; clas
         <>
           <circle cx="7" cy="7" r="7" fill="currentColor" />
           {/* design-token-exception: 自绘状态圈的描边，不是 lucide 图标 */}
-          <path d="M4.3 7.2 6.1 9l3.6-3.8" fill="none" className="stroke-background" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path d="M4.3 7.2 6.1 9l3.6-3.8" fill="none" className="stroke-background" strokeWidth="1.25" strokeLinecap="round" strokeLinejoin="round" />
         </>
       ) : (
         <>
           {/* design-token-exception: 自绘状态圈的描边，不是 lucide 图标 */}
-          <circle cx="7" cy="7" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+          <circle cx="7" cy="7" r="6.2" fill="none" stroke="currentColor" strokeWidth="1.25" />
           {/* i18n-exception: 状态值比较 */}
           {status === '部分回答' && <path d="M7 4a3 3 0 0 1 0 6z" fill="currentColor" />}
         </>

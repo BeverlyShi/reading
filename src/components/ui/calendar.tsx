@@ -5,7 +5,7 @@ import {
   type DayButton,
   type Locale,
 } from "react-day-picker"
-import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "lucide-react"
+import { ChevronDown, ChevronLeft, ChevronRight } from "@/components/ui/icons"
 
 import { cn } from "@/lib/utils"
 import { Button, buttonVariants } from "@/components/ui/button"
@@ -145,7 +145,7 @@ function Calendar({
         Chevron: ({ className, orientation, ...props }) => {
           if (orientation === "left") {
             return (
-              <ChevronLeftIcon
+              <ChevronLeft
                 className={cn("cn-rtl-flip size-3.5", className)}
                 {...props}
               />
@@ -154,7 +154,7 @@ function Calendar({
 
           if (orientation === "right") {
             return (
-              <ChevronRightIcon
+              <ChevronRight
                 className={cn("cn-rtl-flip size-3.5", className)}
                 {...props}
               />
@@ -162,7 +162,7 @@ function Calendar({
           }
 
           return (
-            <ChevronDownIcon
+            <ChevronDown
               className={cn("size-3.5", className)}
               {...props}
             />

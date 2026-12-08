@@ -20,7 +20,7 @@
  */
 
 import { startTransition, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FilePlus, FileText, FileUp, Folder, FolderOpen, FolderPlus, Image as ImageIcon, Images, LoaderCircle, PanelLeftClose, Plus, RefreshCw, Search, X } from '@/components/ui/icons';
+import { ArrowUpRight, BookOpen, Check, ChevronDown, ChevronRight, Ellipsis, File, FilePlus, FileText, FileUp, Folder, FolderOpen, FolderPlus, ImageIcon, Images, LoaderCircle, PanelLeftClose, Plus, RefreshCw, Search, X } from '@/components/ui/icons';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useTranslation } from 'react-i18next';
@@ -79,7 +79,7 @@ function ImportRing({ value, sweepMs }: { value: number; sweepMs?: number }) {
     return () => animation.cancel();
   }, [value, sweepMs]);
   return (
-    <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" className="size-3 shrink-0 -rotate-90 stroke-[1.5]">
+    <svg aria-hidden="true" viewBox="0 0 12 12" fill="none" className="size-3 shrink-0 -rotate-90 stroke-1">
       <circle cx="6" cy="6" r="4.75" className="stroke-border" />
       {value > 0 && <circle ref={arc} cx="6" cy="6" r="4.75" strokeLinecap="round" pathLength={1} strokeDasharray={`${value} 1`} className="stroke-link" />}
     </svg>
