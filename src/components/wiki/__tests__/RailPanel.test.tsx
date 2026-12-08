@@ -5,7 +5,7 @@
  * 悬浮层的 Esc 只收自己不牵连别人（标签页的 Esc 监听在冒泡阶段，这里必须拦下）。
  */
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 
 import { PageBrief, RailPanel, type RailTier } from '@/components/wiki/RailPanel';
 import { countOutputCitations } from '@/components/wiki/OutputCitations';
@@ -84,14 +84,17 @@ describe('RailPanel · 两档', () => {
     await renderRail('text');
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     fireEvent.click(screen.getByRole('button', { name: '关闭' }));
-    expect(screen.queryByTestId('relation-map-container')).toBeNull();
+    // 收起：背板当下就撤（不再拦点击），层本身播 100ms 退场再卸
+    expect(document.querySelector('.fixed.inset-0')).toBeNull();
+    expect(screen.getByTestId('relation-map-container').closest('[data-state]')?.getAttribute('data-state')).toBe('closed');
+    await waitFor(() => expect(screen.queryByTestId('relation-map-container')).toBeNull());
 
     const bubbled = vi.fn();
     window.addEventListener('keydown', bubbled);
     fireEvent.click(screen.getByRole('button', { name: '局部关系图' }));
     fireEvent.keyDown(window, { key: 'Escape' });
     window.removeEventListener('keydown', bubbled);
-    expect(screen.queryByTestId('relation-map-container')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('relation-map-container')).toBeNull());
     expect(bubbled).not.toHaveBeenCalled();
   });
 
@@ -107,7 +110,7 @@ describe('RailPanel · 两档', () => {
       expect(screen.getByTestId('relation-map-container')).toBeTruthy();
     } finally { map.remove(); }
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByTestId('relation-map-container')).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('relation-map-container')).toBeNull());
   });
 });
 
