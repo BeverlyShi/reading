@@ -11,7 +11,7 @@
  */
 
 import { useId, useState, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { cn } from '@/lib/utils';
 

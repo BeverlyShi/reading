@@ -8,7 +8,7 @@
  * - 字重只 400 / 600：font-medium / bold / extrabold / black / light 与 font-[数字] 禁用；CSS font-weight 只允许 400 / 600 / normal / inherit。
  * - 图标：不传 strokeWidth；图标（components/ui 底座之外）必须写尺寸，且只能是 10 / 12 / 14 / 16
  *   （size-2.5 / size-3 / size-3.5 / size-4，或 size={10|12|14|16}）。尺寸由变量传入的放行。
- *   底座之外只从语义图标表 @/components/ui/icons 取图标，不直接 import 'lucide-react'；
+ *   页面与底座都只从语义图标表 @/components/ui/icons 取图标，不直接 import 'lucide-react'；
  *   表里不许出现已合并掉的同义图标；NO_TINY_ICONS 单子上的复杂图标不许用 10px。
  * - 颜色：ts / tsx 里不写 #hex、rgb()、rgba() 色值，一律走 App.css 的 token；不用 Tailwind 调色板类（red-500 之类）；
  *   不用透明度拼出来的灰（text-foreground/70、text-muted-foreground/60、border-border/50 → text-fg-2 / text-fg-4 / border-border-soft）。
@@ -166,7 +166,7 @@ const MERGED_SYNONYMS = [
   'FilePlus2', // → FilePlus
   'Settings2', // → SlidersHorizontal
   'Sparkle', // → Sparkles
-  'AlertTriangle', 'CircleAlert', 'OctagonAlert', // → TriangleAlert
+  'AlertTriangle', 'CircleAlert', 'OctagonAlert', 'OctagonX', // → TriangleAlert
   'CircleCheck', 'CheckCircle2', 'CircleCheckBig', // → Check
   'Code2', 'CodeXml', // → Code
   'Loader2', 'Loader', // → LoaderCircle
@@ -175,7 +175,7 @@ const MERGED_SYNONYMS = [
   'Calendar', // → CalendarDays
   'Edit', 'Edit2', 'Edit3', 'PenLine', // → Pencil
 ];
-/** 可以直接 import 'lucide-react' 的底座之外文件 */
+/** 可以直接 import 'lucide-react' 的文件 */
 const LUCIDE_DIRECT_OK: Record<string, string> = {
   'src/components/ui/icons.ts': '语义图标表本身',
   'src/components/wiki/reactModuleSandbox.tsx': '用户模块沙箱，整包给模块代码用',
@@ -219,13 +219,14 @@ function scanIcons(): string[] {
   return hits;
 }
 
-/** 底座之外直接 import 'lucide-react' 的文件 */
+/** 直接 import 'lucide-react' 的文件 */
 function scanLucideImports(): string[] {
   const hits: string[] = [];
   for (const file of walk(SRC)) {
     if (!/\.tsx?$/.test(file)) continue;
     const rel = relOf(file);
-    if (rel.startsWith('src/components/ui/') || LUCIDE_DIRECT_OK[rel]) continue;
+    // 底座组件也从图标表取（2026-12 起），测试文件除外
+    if (LUCIDE_DIRECT_OK[rel] || /\.test\.tsx?$/.test(rel) || rel.includes('/__tests__/')) continue;
     const lines = fs.readFileSync(file, 'utf8').split('\n');
     lines.forEach((line, i) => {
       if (/^\s*(?:import|export)\b.*from\s*["']lucide-react["']|^\s*\}\s*from\s*["']lucide-react["']/.test(line) && !excepted(lines, i)) {
@@ -252,7 +253,7 @@ describe('设计规范守门', () => {
     expect(scanIcons()).toEqual([]);
   });
 
-  it('底座之外只从语义图标表取图标，不直接 import lucide-react', () => {
+  it('页面和底座都只从语义图标表取图标，不直接 import lucide-react', () => {
     expect(scanLucideImports()).toEqual([]);
   });
 

@@ -10,7 +10,7 @@
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
-import { File, Image as ImageIcon, LoaderCircle } from '@/components/ui/icons';
+import { File, ImageIcon, LoaderCircle } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { localFileUrl } from '@/platform';
 import { otherTopicDirsOfBook } from '@/services/sources/bookRefs';

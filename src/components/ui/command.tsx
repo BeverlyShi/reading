@@ -2,7 +2,7 @@
 
 import * as React from "react"
 import { Command as CommandPrimitive } from "cmdk"
-import { CheckIcon } from "lucide-react"
+import { Check } from "@/components/ui/icons"
 import { cn } from "@/lib/utils"
 
 function Command({
@@ -81,7 +81,7 @@ function CommandItem({
       {...props}
     >
       {children}
-      <CheckIcon
+      <Check
         className="ml-auto opacity-0 group-has-data-[slot=command-shortcut]/command-item:hidden group-data-[checked=true]/command-item:opacity-100"
       />
     </CommandPrimitive.Item>

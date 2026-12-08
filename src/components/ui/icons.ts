@@ -1,12 +1,12 @@
 /**
  * icons.ts — 语义图标表（规范见 docs/architecture/design-spec.md §3）
  *
- * components/ui 底座之外，页面只从这里取图标，不直接 import 'lucide-react'（守门测试会拦）。
+ * 页面和 components/ui 底座都只从这里取图标，不直接 import 'lucide-react'（守门测试会拦）。
  * 一个含义只对应一个图标：要表达下面已有的含义，就用表里那个；表里没有的新含义，
  * 先在对应分组里加一行注明含义，再用。不要为同一个含义再加一个长得像的（PencilLine、
  * Link、Settings2、Sparkle、CircleAlert 之类已合并掉的同义图标，守门测试会拦）。
  *
- * 线宽不在这里管：App.css 的 `svg.lucide` 规则把所有尺寸固定成 1.5px。
+ * 线宽不在这里管：App.css 的 `svg.lucide` 规则按尺寸给（10–12px 1px，14px 起 1.25px）。
  */
 
 export type { LucideIcon, LucideProps } from 'lucide-react';
@@ -75,6 +75,7 @@ export {
   ShieldCheck, //       模块权限（允许读写数据、请助手做事）
   CircleDot, //         状态筛选、实况照片
   CircleHelp, //        助手在向你提问
+  Info, //              一般提示（提示条）
   Clock, //             时间、最近
   AlarmClock, //        定时
   CalendarDays, //      日期
@@ -101,13 +102,13 @@ export {
   FilePlus, //          新建页面
   File, //              本地文件、PDF
   FileCode, //          源文件
-  Book, //              书（EPUB）
+  Book as BookIcon, //  书（EPUB）；与组件名易撞，统一带 Icon 后缀
   BookOpen, //          原文、阅读
   BookText, //          主题说明
   BookPlus, //          导入成资料
   Globe, //             网页
   Link2, //             链接、网址
-  Image, //             图片
+  Image as ImageIcon, // 图片；与 DOM 的 Image 撞名，统一带 Icon 后缀
   ImageOff, //          图片加载失败
   Images, //            照片集（只用在 12px 及以上）
   Video, //             视频
@@ -146,7 +147,7 @@ export {
   Code, //              代码、看源码
   ListOrdered, //       有序列表
   ListTodo, //          待办列表
-  Table, //             表格
+  Table as TableIcon, // 表格；与编辑器的 Table 撞名，统一带 Icon 后缀
   Sigma, //             公式
   AlignLeft,
   AlignCenter,
