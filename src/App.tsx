@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import './App.css';
 import { WorkbenchHomePage } from './pages/WorkbenchHomePage';
@@ -33,6 +33,7 @@ import { importDestDir } from '@/services/sources/bookFolders';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { AppSidebar, readSidebarWidth, SIDEBAR_WIDTH_ICON, writeSidebarWidth, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
+import { EASE_OUT, MOTION, motionMs } from '@/lib/motion';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BootSplash } from '@/components/BootSplash';
@@ -115,6 +116,35 @@ function rememberRecent(view: AppView) {
 /** 主题即文件夹布局下认总结要看索引里的类型（散在主题文件夹里）；老布局只认 `输出/`，不给索引 */
 function outputIndex() {
   return isWikiLayoutV2(useWikiStore.getState().root) ? useWikiIndexStore.getState().index : undefined;
+}
+
+/**
+ * 主区换了「哪一种页」：概览 / 主题首页 / 待整理 / 订阅（列表与条目正文算一种）/ 阅读壳 / wiki 页 / 输出文档。
+ * 同一种页里换参数（换主题、换条目、换书）不算。
+ */
+function pageKindOf(view: AppView): string {
+  if (view.page === 'feedItem' || (view.page === 'tab' && view.tab === 'feeds')) return 'feeds';
+  return view.page === 'tab' ? `tab:${view.tab}` : view.page;
+}
+
+/**
+ * 页面切换的进场淡入（design-spec §7：motion-enter，150ms 只动透明度）：换了一种页时，主区整块从 0 淡到 1。
+ * 没有退场、不交叉淡化、不位移；启动第一屏不播，同一种页里换参数不播。页面树照旧按条件渲染，不为动画加 key 重挂。
+ * 用 WAAPI 打在主区容器上（不是给新页套一层带类名的壳），连点时取消上一段重来。
+ */
+function usePageEnterFade<T extends HTMLElement>(kind: string) {
+  const ref = useRef<T | null>(null);
+  const last = useRef(kind);
+  const running = useRef<Animation | null>(null);
+  useLayoutEffect(() => {
+    if (last.current === kind) return;
+    last.current = kind;
+    running.current?.cancel();
+    const el = ref.current;
+    if (!el || typeof el.animate !== 'function') return;
+    running.current = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(MOTION.micro), easing: EASE_OUT });
+  }, [kind]);
+  return ref;
 }
 
 function App() {
@@ -450,6 +480,8 @@ function App() {
     setImportOpen(true);
   }, []);
 
+  const pagePanelRef = usePageEnterFade<HTMLElement>(pageKindOf(view));
+
   const changeSidebarOpen = useCallback((open: boolean) => {
     setSidebarOpen(open);
     try {
@@ -489,7 +521,8 @@ function App() {
             onNewTopic={() => void newTopicFromSidebar()}
             onOpenSettings={() => setApiSettingsOpen(true)}
           />
-          <SidebarInset className="min-w-0 min-h-0 overflow-hidden">
+          {/* 换了一种页时整块（含阅读页顶栏）淡入，见 usePageEnterFade */}
+          <SidebarInset ref={pagePanelRef} className="min-w-0 min-h-0 overflow-hidden">
             {/* 阅读页的面包屑顶栏；其他页面各自管自己的头部。 */}
             {view.page === 'reader' && (
               <AppTopBar
