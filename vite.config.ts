@@ -1,7 +1,8 @@
 import path from "path";
 import { createRequire } from "node:module";
 import { execSync } from "node:child_process";
-import { defineConfig } from "vite";
+import { realpathSync } from "node:fs";
+import { defineConfig, searchForWorkspaceRoot } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { reactModulePlugin } from "./scripts/react-module-plugin";
@@ -14,6 +15,16 @@ const katexCssForRehype = (() => {
   const req = createRequire(path.join(__dirname, "vite.config.ts"));
   return createRequire(req.resolve("rehype-katex")).resolve("katex/dist/katex.min.css");
 })();
+
+/** 本检出 node_modules 的真实位置（worktree 里是指回主仓库的软链；没装依赖时退回原路径） */
+function realNodeModules(): string {
+  const nm = path.resolve(__dirname, "node_modules");
+  try {
+    return realpathSync(nm);
+  } catch {
+    return nm;
+  }
+}
 
 // 多 worktree 并行开发时用 VITE_DEV_PORT 给各 worktree 分配独立端口，避免 1420 抢占串台；缺省仍为 1420
 // @ts-expect-error process is a nodejs global
@@ -86,5 +97,11 @@ export default defineConfig(async () => ({
   server: {
     port: devPort,
     strictPort: true,
+    fs: {
+      // 预览（_preview）和 dev:branch 的 worktree 里 node_modules 是软链回主仓库的：CSS 里 url() 引的字体
+      // （KaTeX 的 woff/ttf）按真实路径走 /@fs/，落在 worktree 之外，默认白名单不认，整批 403、公式退回系统字体。
+      // 把 node_modules 的真实位置加进白名单；主仓库自己跑时它就在项目里，等于没加。
+      allow: [searchForWorkspaceRoot(__dirname), realNodeModules()],
+    },
   },
 }));
