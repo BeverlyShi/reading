@@ -6,10 +6,16 @@ import { ResizeOverlay } from '@/components/ResizeOverlay';
 import { SelectionOverlay } from './SelectionOverlay';
 import type { ReaderViewProps } from '../viewTypes';
 
+/** 翻页钮只过渡透明度、位移与 visibility（visibility 在淡出结束时才切到 hidden）；减少动态效果时 100ms 且不位移 */
+const EDGE_BTN_MOTION = 'transition-[opacity,translate,visibility] motion-reduce:transition-[opacity,visibility] motion-reduce:duration-100';
+
 /** EPUB 阅读区：容器 / 感应条 / 翻页钮 / 遮罩 / 封面 / 选区弹层 / 信息条。 */
 export function EpubReaderArea({ vm }: ReaderViewProps) {
   const { t } = useTranslation('reader');
   const { book, themeBg, glass, glassIconStyle, glassBarStyle, location, ready, immersive } = vm;
+  // 沉浸模式下翻页钮一律当作隐藏（仍挂载，好播淡出）
+  const leftShown = !immersive && vm.leftBtnVisible;
+  const rightShown = !immersive && vm.rightBtnVisible;
 
   return (
     <div
@@ -81,58 +87,58 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       )}
 
       {/* Left edge page button — shown on hover, hidden in immersive mode.
-          z-[15] > sensing strip z-[5], so the button is always clickable. */}
-      {!immersive && (
-        <button
-          className={cn(
-            'absolute left-3 top-1/2 -translate-y-1/2 z-[15]',
-            'flex items-center justify-center w-7 h-16 rounded-full',
-            'transition-all duration-300 ease-out',
-            (vm.leftBtnVisible)
-              ? 'translate-x-0 pointer-events-auto'
-              : '-translate-x-1.5 pointer-events-none',
-            // opacity: hidden=0, visible+disabled=30%, visible+enabled=100%
-            !vm.leftBtnVisible
-              ? 'opacity-0'
-              : (!ready || !!location?.atStart) ? 'opacity-30' : 'opacity-100',
-          )}
-          style={{ ...glassIconStyle, color: glass.text }}
-          onClick={vm.goPrev}
-          disabled={!ready || !!location?.atStart}
-          onMouseEnter={vm.showLeftBtn}
-          onMouseLeave={vm.hideLeftBtn}
-          aria-label={t('epub.prevPage')}
-        >
-          <ChevronLeft className="size-3.5" />
-        </button>
-      )}
+          z-[15] > sensing strip z-[5], so the button is always clickable.
+          沉浸模式不卸载：淡出 100ms 后 invisible（visibility 随过渡结束才切，退出 Tab 序列），退出沉浸再淡入 150ms。 */}
+      <button
+        className={cn(
+          'absolute left-3 top-1/2 -translate-y-1/2 z-[15]',
+          'flex items-center justify-center w-7 h-16 rounded-full',
+          EDGE_BTN_MOTION,
+          leftShown
+            ? 'translate-x-0 pointer-events-auto duration-(--motion-micro) ease-(--ease-out)'
+            : '-translate-x-1.5 pointer-events-none duration-(--motion-exit-micro) ease-(--ease-in)',
+          // opacity: hidden=0, visible+disabled=30%, visible+enabled=100%
+          !leftShown
+            ? 'opacity-0'
+            : (!ready || !!location?.atStart) ? 'opacity-30' : 'opacity-100',
+          immersive && 'invisible',
+        )}
+        style={{ ...glassIconStyle, color: glass.text }}
+        onClick={vm.goPrev}
+        disabled={!ready || !!location?.atStart}
+        onMouseEnter={vm.showLeftBtn}
+        onMouseLeave={vm.hideLeftBtn}
+        aria-label={t('epub.prevPage')}
+        aria-hidden={immersive || undefined}
+      >
+        <ChevronLeft className="size-3.5" />
+      </button>
 
       {/* Right edge page button — shown on hover, hidden in immersive mode.
-          z-[15] > sensing strip z-[5], so the button is always clickable. */}
-      {!immersive && (
-        <button
-          className={cn(
-            'absolute right-3 top-1/2 -translate-y-1/2 z-[15]',
-            'flex items-center justify-center w-7 h-16 rounded-full',
-            'transition-all duration-300 ease-out',
-            (vm.rightBtnVisible)
-              ? 'translate-x-0 pointer-events-auto'
-              : 'translate-x-1.5 pointer-events-none',
-            !vm.rightBtnVisible
-              ? 'opacity-0'
-              : (!ready || !!location?.atEnd) ? 'opacity-30' : 'opacity-100',
-          )}
-          style={{ ...glassIconStyle, color: glass.text }}
-          onClick={vm.goNext}
-          disabled={!ready || !!location?.atEnd}
-          onMouseEnter={vm.showRightBtn}
-          onMouseLeave={vm.hideRightBtn}
-          aria-label={t('epub.nextPage')}
-        >
-          <ChevronRight className="size-3.5" />
-
-        </button>
-      )}
+          z-[15] > sensing strip z-[5], so the button is always clickable. 沉浸模式同左。 */}
+      <button
+        className={cn(
+          'absolute right-3 top-1/2 -translate-y-1/2 z-[15]',
+          'flex items-center justify-center w-7 h-16 rounded-full',
+          EDGE_BTN_MOTION,
+          rightShown
+            ? 'translate-x-0 pointer-events-auto duration-(--motion-micro) ease-(--ease-out)'
+            : 'translate-x-1.5 pointer-events-none duration-(--motion-exit-micro) ease-(--ease-in)',
+          !rightShown
+            ? 'opacity-0'
+            : (!ready || !!location?.atEnd) ? 'opacity-30' : 'opacity-100',
+          immersive && 'invisible',
+        )}
+        style={{ ...glassIconStyle, color: glass.text }}
+        onClick={vm.goNext}
+        disabled={!ready || !!location?.atEnd}
+        onMouseEnter={vm.showRightBtn}
+        onMouseLeave={vm.hideRightBtn}
+        aria-label={t('epub.nextPage')}
+        aria-hidden={immersive || undefined}
+      >
+        <ChevronRight className="size-3.5" />
+      </button>
 
       {/* Resize blur overlay (Apple Books style, BEV-19) */}
       {ready && <ResizeOverlay isResizing={vm.isResizing} style={vm.resizeOverlay} />}
@@ -153,10 +159,11 @@ export function EpubReaderArea({ vm }: ReaderViewProps) {
       <div
         className={cn(
           'absolute bottom-4 left-1/2 -translate-x-1/2 z-10',
-          'transition-all duration-300 ease-out',
+          // 只过渡透明度与位移：进 300 / 退 200
+          'transition-[opacity,translate] motion-reduce:duration-100',
           vm.navVisible
-            ? 'opacity-100 translate-y-0 pointer-events-auto'
-            : 'opacity-0 translate-y-2 pointer-events-none'
+            ? 'opacity-100 translate-y-0 pointer-events-auto duration-(--motion-panel) ease-(--ease-out)'
+            : 'opacity-0 translate-y-2 pointer-events-none duration-(--motion-exit-panel) ease-(--ease-in)'
         )}
         onMouseEnter={vm.showNav}
         onMouseLeave={vm.scheduleHide}
