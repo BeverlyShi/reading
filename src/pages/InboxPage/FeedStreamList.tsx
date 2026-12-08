@@ -31,6 +31,7 @@ import { useTranslation } from 'react-i18next';
 import { BookOpen, CheckCheck, Eye, EyeOff } from '@/components/ui/icons';
 import { Checkbox } from '@/components/ui/checkbox';
 import { cn } from '@/lib/utils';
+import { useListMotion } from '@/lib/listMotion';
 import { formatClock, formatDayHeading, type DayHeading } from '@/services/feed/formatTime';
 import { itemTime, startOfDay } from '@/services/feed/itemTime';
 import { magazineIssueFormat } from '@/services/feed/magazineFeeds';
@@ -178,12 +179,15 @@ export function FeedStreamList({
     unseenByDay.set(key, [...(unseenByDay.get(key) ?? []), item.id]);
   }
   const lastId = shown[shown.length - 1]?.id;
+  // 标已看 / 收录后在当前筛选下消失的几行：下面的行 FLIP 上移，新补进来的行淡入。
+  // key 带上 listKey：换范围 / 筛选、翻下一批、刷新进来一大片都算整表变化，不动
+  const { ref: streamRef, entering } = useListMotion<HTMLDivElement>(shown.map(item => `${listKey}\u0000${item.id}`));
 
   if (!items.length) return <>{empty}{dialog}</>;
 
   return (
     <>
-      <div role="region" aria-label={t('nav.updates')} className="flex flex-col">
+      <div ref={streamRef} role="region" aria-label={t('nav.updates')} className="flex flex-col">
         {days.map((day, index) => {
           const heading = formatDayHeading(day.key, now);
           const dayUnseen = unseenByDay.get(day.key) ?? [];
@@ -201,6 +205,7 @@ export function FeedStreamList({
                   <StreamRow
                     key={item.id}
                     item={item}
+                    entering={entering.has(`${listKey}\u0000${item.id}`)}
                     feed={feedById.get(item.feedId)}
                     last={item.id === lastId && !hasMore}
                     isSelected={selected.has(item.id)}
@@ -248,6 +253,7 @@ function DayHeader({ heading, first, unseenIds, markLabel, markText }: {
   return (
     <div
       data-day-header=""
+      data-flip-key={`day:${heading.full}`}
       className={cn(TIMELINE_COLS, 'group/day sticky top-0 z-[1] items-center bg-background pb-2', first ? 'pt-1' : 'pt-5')}
     >
       <span aria-hidden="true" className={DAY_NUMBER}>{heading.day}</span>
@@ -280,10 +286,12 @@ function DayHeader({ heading, first, unseenIds, markLabel, markText }: {
 
 /** 一行消息。props 全是值或稳定引用：别的行勾选 / 改状态时这一行不重画 */
 const StreamRow = memo(function StreamRow({
-  item, feed, last, isSelected, selecting, busy, menuOpen, savedLabel: label,
+  item, entering, feed, last, isSelected, selecting, busy, menuOpen, savedLabel: label,
   onToggleRow, onFocusFeed, onOpenItem, onOpenBook, onCollect, onCollectTo, onMenuOpenChange, onSetStatus,
 }: {
   item: FeedItem;
+  /** 刚补进可见列表的一行：150ms 淡入 */
+  entering: boolean;
   feed: Feed | undefined;
   /** 整条时间线的最后一行：竖线到节点为止 */
   last: boolean;
@@ -357,11 +365,13 @@ const StreamRow = memo(function StreamRow({
   return (
     <li
       data-feed-item={item.id}
+      data-flip-key={item.id}
       data-selected={isSelected || undefined}
       className={cn(
         TIMELINE_COLS,
         'group relative scroll-mt-14 rounded-lg transition-colors hover:bg-hover',
         isSelected && 'bg-primary/5 hover:bg-primary/6',
+        entering && 'motion-enter',
       )}
     >
       {/* 左列：更新时间，与标题第一行对齐（哪一天由日期头说） */}

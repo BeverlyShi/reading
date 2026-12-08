@@ -49,6 +49,7 @@ import { useInboxStore } from '@/stores/inboxStore';
 import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStructure } from '@/hooks/data';
+import { useFlipList } from '@/lib/motion';
 
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
 export type TabKey = 'home' | 'questions' | 'feeds';
@@ -159,6 +160,8 @@ export function AppSidebar({
 
   const pinned = useMemo(() => selectPinnedRels(pins, root, index), [pins, root, index]);
   const pinOn = currentRel !== null && pinned.includes(currentRel);
+  // 固定 / 取消固定 / 拖动排序后，其余行 FLIP 滑到新位置（150ms）；首次出现的行没有旧位置，不动
+  const pinListRef = useFlipList<HTMLDivElement>([pinned]);
   const inboxOn = triageActive;
 
   const overviewOn = activeTab === 'home' && !pinOn && !inboxOn;
@@ -315,7 +318,7 @@ export function AppSidebar({
                 </button>
               </div>
 
-              <div data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-1">
+              <div ref={pinListRef} data-testid="pinned-topic-list" className="mt-0.5 flex flex-col gap-1">
                 {pinned.map(rel => {
                   const title = index.byRel.get(rel)?.title ?? rel;
                   const on = currentRel === rel;
@@ -324,6 +327,7 @@ export function AppSidebar({
                     <div
                       key={rel}
                       data-pin={rel}
+                      data-flip-key={rel}
                       draggable
                       title={t('dragToReorder', { title })}
                       onDragStart={event => {
