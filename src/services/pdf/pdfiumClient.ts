@@ -6,9 +6,9 @@
  * 撤掉的请求 promise 以 PdfCancelled 拒绝，调用方忽略即可。
  */
 
-import type { PdfPageSize, PdfTextRun, PdfWorkerRequest, PdfWorkerResponse, PdfWorkerResult } from './pdfiumProtocol';
+import type { PdfPageGlyphs, PdfPageSize, PdfWorkerRequest, PdfWorkerResponse, PdfWorkerResult } from './pdfiumProtocol';
 
-export type { PdfPageSize, PdfTextRun } from './pdfiumProtocol';
+export type { PdfPageGlyphs, PdfPageSize } from './pdfiumProtocol';
 
 export class PdfCancelled extends Error {
   constructor() {
@@ -98,7 +98,8 @@ export interface PdfDocHandle {
   readonly pages: readonly PdfPageSize[];
   /** 按 scale（CSS 像素 / PDF 点，已乘上屏幕倍数）画第 page 页（从 0 起） */
   render(page: number, scale: number, priority: number): PdfRequest<ImageBitmap>;
-  text(page: number, priority: number): PdfRequest<PdfTextRun[]>;
+  /** 第 page 页的字（序号、文字、框），划选 / 复制 / 高亮 / 查找都用它 */
+  text(page: number, priority: number): PdfRequest<PdfPageGlyphs>;
   /** 含这个词的页（从 0 起，升序），不分大小写 */
   search(query: string): PdfRequest<number[]>;
   close(): void;
@@ -117,7 +118,7 @@ export async function openPdf(data: ArrayBuffer): Promise<PdfDocHandle> {
     },
     text: (page, priority) => {
       const req = send({ type: 'text', docId, page, priority }, expect('text'));
-      return { promise: req.promise.then(result => result.runs), cancel: req.cancel };
+      return { promise: req.promise.then(result => result.glyphs), cancel: req.cancel };
     },
     search: query => {
       const req = send({ type: 'search', docId, query }, expect('search'));

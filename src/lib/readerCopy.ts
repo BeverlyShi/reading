@@ -5,7 +5,7 @@
  * 还是普通文字），只是多一份私有数据（见 services/wiki/refClipboard 的 BookRefPayload）。
  * 粘进 app 内任何 wiki 编辑器时，每段句尾就自动带上回原文的书角标。
  *
- * 位置的粒度由各阅读器自己定：文章能精确到段（`para:N`），PDF 到页（`page:N`），
+ * 位置的粒度由各阅读器自己定：文章能精确到段（`para:N`），PDF 到字（`page:N:起-止`），
  * EPUB 整个选区只有一个 cfiRange（跨段时每段都记它）。这里只管写剪贴板，不关心位置
  * 是怎么算出来的；但段的切法要跟 html 对齐——粘贴端是按块数一一对应补角标的。
  *
@@ -94,9 +94,18 @@ export function writeSelectionAsBookRef(
   bookId: string | null | undefined,
   position: string | null,
 ): boolean {
-  if (!data || !bookId || !selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
-  const text = selection.toString();
-  if (!text.trim()) return false;
+  if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
+  return writeTextAsBookRef(data, selection.toString(), bookId, position);
+}
+
+/** 同上，文字由阅读器自己给（PDF 的选区不是 DOM 选区，是按字形坐标算出来的） */
+export function writeTextAsBookRef(
+  data: DataTransfer | null,
+  text: string,
+  bookId: string | null | undefined,
+  position: string | null,
+): boolean {
+  if (!data || !bookId || !text.trim()) return false;
   const payload: BookRefPayload = { v: 1, kind: 'book', bookId, blocks: refBlocksFromText(text, position) };
   writeBookRefClipboard(data, payload, blocksHtml(payload.blocks), text);
   return true;

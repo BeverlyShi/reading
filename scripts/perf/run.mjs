@@ -50,6 +50,8 @@ export const BUDGETS = {
   openTopic: { label: '打开一个主题（点击到文件树与正文就绪）', budget: 300 },
   agentStream: { label: '助手流式输出，20 轮历史（每 token）', budget: 4 },
   openPdf: { label: '打开 500 页 PDF（点击到第一页画出）', budget: 500 },
+  // PDF 按字划选：按住拖过一页半（60Hz 移动），每次移动之间界面主线程的忙碌（同打字的 tracing 口径）
+  pdfDragBusy: { label: 'PDF 拖选：每次移动主线程忙碌（p95）', budget: 8 },
   coldStart: { label: '冷启动（启动到可操作）', budget: 1500 },
   longTasks: { label: '日常操作中超过 50ms 的长任务（次数）', budget: 0 },
   // 任务 9b：助手直接写盘连写 20 页（界面开着这个主题），界面只收服务推来的批次
@@ -183,6 +185,35 @@ async function appRound(round, out) {
     out.openPdf.push(await clickAndMeasure(page, treeItem(page, PDF_TITLE), PDF_READY));
     await page.waitForTimeout(1500);
     out.longTasks.openPdf.push(...(await longTasksSince(page, since)));
+
+    // PDF 拖选：从第一页左上按下，60Hz 拖到下一页中间（跨页、视野里有两页），量每次移动的主线程忙碌；
+    // 松手后应该出现选区色块和操作条（「复制」），不出现记一条说明
+    await page.waitForTimeout(800);
+    since = await now(page);
+    const first = page.locator('[data-pdf-page="1"]');
+    await first.waitFor({ timeout: 30_000 });
+    const box = await first.boundingBox();
+    if (box) {
+      const view = await page.evaluate(() => [window.innerWidth, window.innerHeight]);
+      const sx = box.x + box.width * 0.15, sy = box.y + box.height * 0.12;
+      const ex = box.x + box.width * 0.7, ey = Math.min(view[1] - 60, box.y + box.height * 0.95);
+      const stopDragTrace = await startTrace(page);
+      await page.mouse.move(sx, sy);
+      await page.mouse.down();
+      const STEPS = 60;
+      for (let i = 1; i <= STEPS; i++) {
+        await page.mouse.move(sx + ((ex - sx) * i) / STEPS, sy + ((ey - sy) * i) / STEPS);
+        await page.waitForTimeout(16);
+      }
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+      const events = await stopDragTrace();
+      out.pdfDragBusy.push(...keyBusyFromTrace(events, 'mousemove'));
+      const ok = await page.evaluate(() => document.querySelectorAll('.pdf-sel').length > 0 && [...document.querySelectorAll('button')].some(b => b.textContent?.includes('复制')));
+      if (!ok) out.notes.add(`第 ${round + 1} 轮：PDF 拖选后没看到选区色块或操作条`);
+      await page.keyboard.press('Escape');
+    }
+    out.longTasks.pdfDrag.push(...(await longTasksSince(page, since)));
 
     // 助手连写 20 页（任务 9b）：像助手子进程那样直接写盘（不经 app 的写盘命令，算外部改动），
     // 每页链到大主题的一页（反链跟着变），间隔 150ms（一次工具调用的量级）。界面开着这个主题，
@@ -319,6 +350,7 @@ function summarize(out) {
     openTopic: out.openTopic.length ? { ...stats(out.openTopic), value: r1(median(out.openTopic)) } : null,
     agentStream: agent20.length ? { value: r1(median(agent20.map(a => a.avg))), p95: r1(median(agent20.map(a => a.p95))), detail: out.agent } : null,
     openPdf: out.openPdf.length ? { ...stats(out.openPdf), value: r1(median(out.openPdf)) } : null,
+    pdfDragBusy: out.pdfDragBusy.length ? { ...stats(out.pdfDragBusy), value: r1(pct(out.pdfDragBusy, 0.95)) } : null,
     coldStart: out.coldStart.length ? { ...stats(out.coldStart), value: r1(median(out.coldStart)), rendererMedian: r1(median(out.coldStartRenderer)) } : null,
     // 助手连写单列一行（agentWrites），不并进这个总数：和任务 9b 之前的基线保持同一口径
     longTasks: out.rounds ? { value: r1(Object.entries(out.longTasks).filter(([k]) => k !== 'agentWrites').reduce((a, [, v]) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
@@ -349,12 +381,12 @@ function serviceIndexSummary(si) {
 }
 
 async function main() {
-  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'coldStart', 'longTasks', 'openBigPage', 'agentWrites', 'agentWritesVisible'];
+  const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'pdfDragBusy', 'coldStart', 'longTasks', 'openBigPage', 'agentWrites', 'agentWritesVisible'];
   if (!flag('skip-build') && (appScenarios.some(want) || want('agentStream'))) build();
   const out = {
     rounds: 0,
-    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], agent: [], agentWritesVisible: [],
-    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], agentWrites: [] },
+    coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], pdfDragBusy: [], agent: [], agentWritesVisible: [],
+    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], pdfDrag: [], agentWrites: [] },
     serviceIndex: null,
     serviceQueue: null,
     notes: new Set(),

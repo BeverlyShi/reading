@@ -52,6 +52,34 @@ export function formatPagePosition(page: number): string {
   return `page:${page}`;
 }
 
+/**
+ * PDF 里一段字的位置：`page:<页>:<起>-<止>`，跨页时 `page:<页>:<起>-<止页>:<止>`。
+ * 页从 1 起；起止是 PDFium 文字页里的字序号（止不含）。前缀仍是 `page:<页>`，
+ * 只认页的老代码（parsePosition、摘录分段）照样当成「第几页」。
+ */
+export interface PdfTextRange {
+  startPage: number;
+  start: number;
+  endPage: number;
+  end: number;
+}
+
+export function formatPdfRange(r: PdfTextRange): string {
+  const tail = r.endPage === r.startPage ? `${r.end}` : `${r.endPage}:${r.end}`;
+  return `page:${r.startPage}:${r.start}-${tail}`;
+}
+
+/** 认不出字区间（老的整页 `page:N`、别的格式）返回 null */
+export function parsePdfRange(position: string): PdfTextRange | null {
+  const m = /^page:(\d+):(\d+)-(?:(\d+):)?(\d+)$/.exec(position);
+  if (!m) return null;
+  const startPage = Number(m[1]);
+  const endPage = m[3] ? Number(m[3]) : startPage;
+  const range = { startPage, start: Number(m[2]), endPage, end: Number(m[4]) };
+  if (startPage < 1 || endPage < startPage || (endPage === startPage && range.end <= range.start)) return null;
+  return range;
+}
+
 export function formatParaPosition(para: number): string {
   return `para:${para}`;
 }

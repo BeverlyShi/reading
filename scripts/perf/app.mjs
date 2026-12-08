@@ -73,20 +73,24 @@ export async function prepareGolden(root) {
   await page.waitForSelector('nav, aside', { timeout: 60_000 });
   await page.evaluate(
     async ({ root, pdf, rel, title, id }) => {
+      // 界面没有直连数据库（任务 B5 起），一律走服务契约：window.wenji.api.call(操作, 参数, 调用号)
       const w = /** @type {any} */ (window).wenji;
-      await w.db.load('sqlite:reading-sby.db');
-      // 界面启动时在跑数据库迁移，等 books 表的新列出来再写
+      let callId = 1;
+      const call = async (op, args) => {
+        const env = await w.api.call(op, args, callId++);
+        if (!env?.ok) throw new Error(`${op}: ${JSON.stringify(env?.error ?? env)}`);
+        return env.result;
+      };
+      // 等服务起来（首次启动在跑迁移）
       for (let i = 0; i < 300; i++) {
-        const cols = await w.db.select("SELECT name FROM pragma_table_info('books') WHERE name = 'source_hash'");
-        if (cols.length) break;
-        await new Promise(r => setTimeout(r, 200));
+        try { await call('settings.get', { key: 'wiki_root' }); break; } catch { await new Promise(r => setTimeout(r, 200)); }
       }
       await new Promise(r => setTimeout(r, 1000));
-      const up = 'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value';
-      await w.db.execute(up, ['wiki_root', root]);
-      await w.db.execute(up, ['wiki_layout_v2_done:' + root, String(Date.now())]);
+      await call('settings.set', { key: 'wiki_root', value: root });
+      await call('settings.legacySet', { key: 'wiki_layout_v2_done:' + root, value: String(Date.now()) });
       await w.invoke('wiki_seed', { root });
-      await w.db.execute('INSERT INTO books (id, file_path, rel_path, title, format, created_at) VALUES (?, ?, ?, ?, ?, ?)', [id, pdf, rel, title, 'pdf', Date.now()]);
+      await call('books.create', { book: { id, filePath: pdf, title, format: 'pdf', createdAt: Date.now() } });
+      await call('books.patch', { id, patch: { relPath: rel } });
     },
     { root: fx.wikiRoot, pdf: fx.pdfPath, rel: fx.pdfRel, title: PDF_TITLE, id: PERF_BOOK_ID },
   );
@@ -199,8 +203,8 @@ export async function startTrace(page) {
  * 界面主线程上所有顶层任务（RunTask）的耗时加起来。和「击键到下一帧」不同，它不受帧节拍影响
  * （xvfb 软件光栅下下一帧几乎总要等满一帧），反映的是这次按键实际让主线程干了多少活。
  */
-export function keyBusyFromTrace(events) {
-  const keys = events.filter(e => e.name === 'EventDispatch' && e.args?.data?.type === 'keydown');
+export function keyBusyFromTrace(events, type = 'keydown') {
+  const keys = events.filter(e => e.name === 'EventDispatch' && e.args?.data?.type === type);
   if (!keys.length) return [];
   const { pid, tid } = keys[0];
   // 顶层任务的名字随 Chromium 版本变（RunTask / ThreadControllerImpl::RunTask），按后缀认；可能嵌套，先合并成不相交区间
