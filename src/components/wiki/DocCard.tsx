@@ -99,10 +99,10 @@ export function DocCardFrame({ label, scrollRef, dataPeek, onFocusIn, outline, w
           <aside className={OUTLINE_ASIDE}>
             <OutlineFloatContext.Provider value={floating}>{outline.content}</OutlineFloatContext.Provider>
           </aside>
-          <div className={cn(DOC, 'transition-[max-width] duration-300', wide && DOC_WIDE)}>{card}</div>
+          <div className={cn(DOC, wide && DOC_WIDE)}>{card}</div>
         </div>
       ) : (
-        <div className={cn(DOC, 'transition-[max-width] duration-300', wide && DOC_WIDE)}>{card}</div>
+        <div className={cn(DOC, wide && DOC_WIDE)}>{card}</div>
       )}
     </div>
   );

@@ -520,11 +520,9 @@ export function ImportModal({ open, onOpenChange, onImported, initialUrl, topicR
             </button>
           ))}
           <span
-            className="absolute bottom-0 h-[2px] bg-foreground rounded-full transition-all duration-300 ease-out"
-            style={{
-              left: tab === 'file' ? '0%' : '50%',
-              width: '50%',
-            }}
+            // 下划线滑块：translateX 挪半格（合成层），不逐帧改 left
+            className="absolute bottom-0 left-0 h-[2px] w-1/2 bg-foreground rounded-full transition-transform duration-(--motion-micro) ease-(--ease-out) motion-reduce:transition-none"
+            style={{ transform: tab === 'file' ? 'translateX(0)' : 'translateX(100%)' }}
           />
         </div>}
 

@@ -107,7 +107,8 @@ function DownloadProgress({ progress }: { progress: RemoteEbookProgress | null }
         className="h-1 w-full overflow-hidden rounded-full bg-muted"
       >
         {pct != null
-          ? <div className="h-full rounded-full bg-foreground/60 transition-[width] duration-200" style={{ width: `${pct}%` }} />
+          // 进度用 translateX 推（轨道 overflow-hidden 裁掉），不逐帧改 width
+          ? <div className="h-full w-full rounded-full bg-foreground/60 transition-transform duration-200" style={{ transform: `translateX(${pct - 100}%)` }} />
           : <div className="h-full w-1/3 animate-pulse rounded-full bg-foreground/30" />}
       </div>
       <p className="h-4 text-meta tabular-nums text-fg-4">{detail}</p>

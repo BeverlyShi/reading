@@ -57,14 +57,15 @@ function AccordionContent({
   ...props
 }: AccordionPrimitive.Panel.Props) {
   return (
+    // 开合只淡入淡出（进 150 / 退 100），高度一步到位：原来的 accordion-down/up 关键帧逐帧动 height（design-spec §7）
     <AccordionPrimitive.Panel
       data-slot="accordion-content"
-      className="overflow-hidden text-ui data-open:animate-accordion-down data-closed:animate-accordion-up"
+      className="overflow-hidden text-ui transition-opacity duration-150 ease-[cubic-bezier(.22,1,.36,1)] data-starting-style:opacity-0 data-ending-style:opacity-0 data-ending-style:duration-100 data-ending-style:ease-[cubic-bezier(.4,0,1,1)] motion-reduce:duration-100"
       {...props}
     >
       <div
         className={cn(
-          "h-(--accordion-panel-height) pt-0 pb-2.5 data-ending-style:h-0 data-starting-style:h-0 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
+          "pt-0 pb-2.5 [&_a]:underline [&_a]:underline-offset-3 [&_a]:hover:text-foreground [&_p:not(:last-child)]:mb-4",
           className
         )}
       >
