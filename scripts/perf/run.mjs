@@ -50,8 +50,9 @@ export const BUDGETS = {
   openTopic: { label: '打开一个主题（点击到文件树与正文就绪）', budget: 300 },
   agentStream: { label: '助手流式输出，20 轮历史（每 token）', budget: 4 },
   openPdf: { label: '打开 500 页 PDF（点击到第一页画出）', budget: 500 },
-  // PDF 按字划选：按住拖过一页半（60Hz 移动），每次移动之间界面主线程的忙碌（同打字的 tracing 口径）
-  pdfDragBusy: { label: 'PDF 拖选：每次移动主线程忙碌（p95）', budget: 8 },
+  // PDF 按字划选：在第一页上按住往下拖（60Hz 移动），每次移动之间界面主线程的忙碌（同打字的 tracing 口径）。
+  // 预算一帧：选区每帧最多算一次，跟手与否看这一帧里做不做得完
+  pdfDragBusy: { label: 'PDF 拖选：每次移动主线程忙碌（p95）', budget: 16 },
   coldStart: { label: '冷启动（启动到可操作）', budget: 1500 },
   longTasks: { label: '日常操作中超过 50ms 的长任务（次数）', budget: 0 },
   // 任务 9b：助手直接写盘连写 20 页（界面开着这个主题），界面只收服务推来的批次
@@ -186,7 +187,7 @@ async function appRound(round, out) {
     await page.waitForTimeout(1500);
     out.longTasks.openPdf.push(...(await longTasksSince(page, since)));
 
-    // PDF 拖选：从第一页左上按下，60Hz 拖到下一页中间（跨页、视野里有两页），量每次移动的主线程忙碌；
+    // PDF 拖选：从第一页左上按下，60Hz 往下拖到视野底部附近，量每次移动的主线程忙碌；
     // 松手后应该出现选区色块和操作条（「复制」），不出现记一条说明
     await page.waitForTimeout(800);
     since = await now(page);

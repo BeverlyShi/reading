@@ -15,10 +15,11 @@ import type { Highlight } from '@/services/wiki/highlights';
 /** 同一行的判定：两条高亮第一行的顶差不到这么多 */
 const SAME_ROW_PX = 6;
 
-interface Row {
+export interface NoteMarkerRow {
   top: number;
   ids: string[];
 }
+type Row = NoteMarkerRow;
 
 
 export function NoteMarkers({ highlights, ranges, layoutVersion, containerRef, suppressPreview, onOpen }: {
@@ -31,10 +32,8 @@ export function NoteMarkers({ highlights, ranges, layoutVersion, containerRef, s
   suppressPreview: boolean;
   onOpen: (id: string) => void;
 }) {
-  const { t } = useTranslation('reader');
   const [rows, setRows] = useState<Row[]>([]);
   const [resized, setResized] = useState(0);
-  const [hovered, setHovered] = useState<Row | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -62,7 +61,21 @@ export function NoteMarkers({ highlights, ranges, layoutVersion, containerRef, s
   }, [highlights, ranges, layoutVersion, resized, containerRef]);
 
   const noteOf = (id: string) => highlights.find(h => h.id === id)?.note ?? '';
+  return <NoteMarkerRows rows={rows} noteOf={noteOf} suppressPreview={suppressPreview} onOpen={onOpen} />;
+}
 
+/**
+ * 页边那一列标记本身（文章、PDF 共用）：行的位置由调用方算好（相对标记所在的 relative 容器的 top）。
+ * 气泡贴容器右边；悬停在左边出笔记预览。
+ */
+export function NoteMarkerRows({ rows, noteOf, suppressPreview, onOpen }: {
+  rows: NoteMarkerRow[];
+  noteOf: (id: string) => string;
+  suppressPreview: boolean;
+  onOpen: (id: string) => void;
+}) {
+  const { t } = useTranslation('reader');
+  const [hovered, setHovered] = useState<NoteMarkerRow | null>(null);
   return (
     <>
       {rows.map(row => (

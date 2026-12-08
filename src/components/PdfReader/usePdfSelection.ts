@@ -18,6 +18,7 @@ import { copySelectionAsBookRef, writeTextAsBookRef } from '@/lib/readerCopy';
 import { useLatest } from '@/hooks/useLatest';
 import { pageAtY, type PdfLayout } from './pdfLayout';
 import { caretAt, isOverText, lineRangeAt, rectsFor, wordAt, type PdfPageText } from './pdfPageText';
+import type { PdfSpan } from './pdfHighlights';
 import {
   isCollapsed, orderedCarets, pageSpan, selectionContext, selectionPosition, selectionText,
   type PdfCaret, type PdfSelection,
@@ -39,6 +40,8 @@ interface Options {
   textCache: Map<number, PdfPageText>;
   bookId: string;
   onSelect?: (params: SelectionParams) => void;
+  /** 没划出字的单击（视口坐标）：阅读器拿去判是不是点在已有的高亮上 */
+  onClick?: (clientX: number, clientY: number) => void;
 }
 
 function sameSel(a: PdfSelection | null, b: PdfSelection | null): boolean {
@@ -48,12 +51,13 @@ function sameSel(a: PdfSelection | null, b: PdfSelection | null): boolean {
     && a.focus.page === b.focus.page && a.focus.index === b.focus.index;
 }
 
-export function usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, textCache, bookId, onSelect }: Options) {
+export function usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, textCache, bookId, onSelect, onClick }: Options) {
   const [selection, setSelectionState] = useState<PdfSelection | null>(null);
   const selRef = useRef<PdfSelection | null>(null);
   const layoutRef = useLatest(layout);
   const scaleRef = useLatest(scale);
   const onSelectRef = useLatest(onSelect);
+  const onClickRef = useLatest(onClick);
 
   const setSelection = useCallback((next: PdfSelection | null) => {
     if (sameSel(selRef.current, next)) return;
@@ -86,38 +90,55 @@ export function usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, t
     return index === null ? null : { page: at.page, index };
   }, [locate, textCache]);
 
-  /** 选区在视口里的外框（只算挂着的页），给操作条定位 */
-  const selectionClientRect = useCallback((sel: PdfSelection) => {
+  /** 几段字在视口里的矩形（每行一块；只要和阅读区视野相交的部分），给弹层定位、点中判断用 */
+  const clientRects = useCallback((spans: readonly PdfSpan[], clipToView = true) => {
     const pages = pagesRef.current;
     const lay = layoutRef.current;
     const scroller = scrollRef.current;
     const scale = scaleRef.current;
-    if (!pages || !lay || !scroller || !(scale > 0)) return null;
+    const out: { left: number; top: number; right: number; bottom: number; pageLeft: number; pageRight: number }[] = [];
+    if (!pages || !lay || !scroller || !(scale > 0)) return out;
     const box = pages.getBoundingClientRect();
     const view = scroller.getBoundingClientRect();
-    const [from, to] = orderedCarets(sel);
-    let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
-    for (let page = from.page; page <= to.page; page++) {
-      const pt = textCache.get(page);
-      if (!pt) continue;
-      const span = pageSpan(sel, page, pt.count);
-      if (!span) continue;
-      const pageLeft = box.left + box.width / 2 - lay.widths[page] / 2;
-      const pageTop = box.top + lay.tops[page];
-      for (const r of rectsFor(pt, span[0], span[1])) {
+    for (const span of spans) {
+      const pt = textCache.get(span.page);
+      if (!pt || span.page >= lay.tops.length) continue;
+      const pageLeft = box.left + box.width / 2 - lay.widths[span.page] / 2;
+      const pageTop = box.top + lay.tops[span.page];
+      for (const r of rectsFor(pt, span.start, Math.min(span.end, pt.count))) {
         const rt = pageTop + r.y * scale;
         const rb = rt + r.h * scale;
-        // 只要看得见的那部分：选区很长时操作条落在视野里
-        if (rb < view.top || rt > view.bottom) continue;
-        left = Math.min(left, pageLeft + r.x * scale);
-        right = Math.max(right, pageLeft + (r.x + r.w) * scale);
-        top = Math.min(top, Math.max(rt, view.top));
-        bottom = Math.max(bottom, Math.min(rb, view.bottom));
+        if (clipToView && (rb < view.top || rt > view.bottom)) continue;
+        out.push({
+          left: pageLeft + r.x * scale,
+          right: pageLeft + (r.x + r.w) * scale,
+          top: clipToView ? Math.max(rt, view.top) : rt,
+          bottom: clipToView ? Math.min(rb, view.bottom) : rb,
+          pageLeft,
+          pageRight: pageLeft + lay.widths[span.page],
+        });
       }
     }
-    if (!(right > left)) return null;
-    return { left, top, bottom, width: right - left };
+    return out;
   }, [pagesRef, layoutRef, scaleRef, scrollRef, textCache]);
+
+  /** 选区在视口里的外框（只算看得见的部分），给操作条定位 */
+  const selectionClientRect = useCallback((sel: PdfSelection) => {
+    const [from, to] = orderedCarets(sel);
+    const spans: PdfSpan[] = [];
+    for (let page = from.page; page <= to.page; page++) {
+      const pt = textCache.get(page);
+      const span = pt && pageSpan(sel, page, pt.count);
+      if (span) spans.push({ page, start: span[0], end: span[1] });
+    }
+    const rects = clientRects(spans);
+    if (rects.length === 0) return null;
+    const left = Math.min(...rects.map(r => r.left));
+    const right = Math.max(...rects.map(r => r.right));
+    const top = Math.min(...rects.map(r => r.top));
+    const bottom = Math.max(...rects.map(r => r.bottom));
+    return { left, top, bottom, width: right - left };
+  }, [clientRects, textCache]);
 
   /** 松手：选中了字就报给阅读页 */
   const commit = useCallback((sel: PdfSelection | null) => {
@@ -168,12 +189,15 @@ export function usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, t
       drag.y = event.clientY;
       if (!drag.frame) drag.frame = requestAnimationFrame(tick);
     };
-    const onUp = () => {
-      if (!dragRef.current) return;
+    const onUp = (event: MouseEvent) => {
+      const drag = dragRef.current;
+      if (!drag) return;
       stopDrag();
       const sel = selRef.current;
-      if (isCollapsed(sel)) setSelection(null);
-      else commit(sel);
+      if (isCollapsed(sel)) {
+        setSelection(null);
+        if (!drag.fixed) onClickRef.current?.(event.clientX, event.clientY);
+      } else commit(sel);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -182,7 +206,7 @@ export function usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, t
       window.removeEventListener('mouseup', onUp);
       stopDrag();
     };
-  }, [scrollRef, caretFrom, stopDrag, commit, setSelection]);
+  }, [scrollRef, caretFrom, stopDrag, commit, setSelection, onClickRef]);
 
   const onMouseDown = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
@@ -289,5 +313,5 @@ export function usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, t
 
   const clear = useCallback(() => { stopDrag(); setSelection(null); }, [stopDrag, setSelection]);
 
-  return { selection, onMouseDown, onMouseMove, onCopy, onKeyDown, clear };
+  return { selection, onMouseDown, onMouseMove, onCopy, onKeyDown, clear, locate, clientRects };
 }

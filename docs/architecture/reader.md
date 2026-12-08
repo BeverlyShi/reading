@@ -56,7 +56,7 @@
 
 ## 高亮与笔记（2026-12）
 
-文章与 EPUB 上能高亮、写笔记；PDF / 纯文本 / 不在库里的书（transient）画不了，操作条照旧给「摘录」。
+文章、EPUB 与 PDF（2026-12-08 起）上能高亮、写笔记；纯文本 / 不在库里的书（transient）画不了，操作条照旧给「摘录」。
 
 - **数据就是摘录页**：一处高亮 = 这份资料摘录页里一条带位置的摘录（`services/wiki/highlights.ts` 读写）。
   颜色写在出处链接上（`[[book:<id>?pos=…&color=green]]`，默认黄不写），笔记是条目后的 `笔记：` 块，id = 条目最后一段的块 id。
@@ -67,6 +67,11 @@
 - **文章怎么画**：不往正文里插 `<mark>`（会打乱段落编号、KaTeX、复制带出处），把摘录原文按 `para:N` 起找、空白归一后落回 Range
   （`ArticleReader/highlightAnchors.ts`），用 CSS Custom Highlight API 上色，注册名带实例 id（同屏可能挂几篇文章）。
   写过笔记的多一道虚下划线，页边出同色小方块（`NoteMarkers`）。jsdom 没有 `CSS.highlights`，测试只算 Range。
+- **PDF 怎么画**：位置是字区间 `page:页:起-止`（见下「PDF 阅读器」），`PdfReader/pdfHighlights.ts` 落回字：字都抽出来时拿原文
+  （忽略空白）核一下，核不上按原文在起始页里找；按字划选之前存的整页摘录 `page:N` 也按原文在那页里找，找到就是一处高亮。
+  每页的叠加层上画色块（`var(--hl-*)`，multiply 叠在图上），写过笔记的加虚下划线，页边灰色气泡与文章共用 `NoteMarkerRows`。
+  点中判断、弹层锚点、跳回去闪一下由 `PdfReader` 实现 `ReaderHandle` 的 `highlightAt / highlightAnchor / revealHighlight`；
+  「笔记 N」放在 PDF 自己的工具栏上（右上角浮的那组会压住查找按钮）。
 - **EPUB 怎么画**：epubjs 批注层（`useEpub.addHighlight(cfi, id, { fill, underline, onClick })`），SVG 属性读不到 CSS 变量，
   颜色由 `lib/highlightStyles.resolveHighlightColor` 先解析好；颜色或笔记变了就拿掉重画那一处。
 

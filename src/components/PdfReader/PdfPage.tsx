@@ -10,7 +10,9 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { PdfCancelled, type PdfDocHandle } from '@/services/pdf/pdfiumClient';
+import { NoteMarkerRows, type NoteMarkerRow } from '@/components/ArticleReader/NoteMarkers';
 import { buildPageText, findInPage, rectsFor, type PdfPageText, type PdfRect } from './pdfPageText';
+import { resolveHighlight, type PdfHighlightItem } from './pdfHighlights';
 
 interface PdfPageProps {
   doc: PdfDocHandle;
@@ -34,7 +36,16 @@ interface PdfPageProps {
   /** 跳到一段字后闪一下的字区间（-1 不闪） */
   flashStart?: number;
   flashEnd?: number;
+  /** 落在这一页的高亮（跨页的在每页都有）；阅读器按页分好组，没变就是同一个数组 */
+  highlights: readonly PdfHighlightItem[];
+  /** 点页边的笔记标记 */
+  onNoteOpen?: (id: string) => void;
+  /** 笔记卡片开着时不出悬停预览 */
+  suppressNotePreview?: boolean;
 }
+
+/** 同一行的判定：两条笔记第一行的顶差不到这么多（CSS 像素） */
+const SAME_ROW_PX = 6;
 
 function Rects({ rects, className }: { rects: PdfRect[]; className: string }) {
   return (
@@ -46,9 +57,15 @@ function Rects({ rects, className }: { rects: PdfRect[]; className: string }) {
   );
 }
 
+interface DrawnHighlight {
+  item: PdfHighlightItem;
+  rects: PdfRect[];
+}
+
 export const PdfPage = memo(function PdfPage({
   doc, index, top, width, height, scale, renderScale, priority, textCache,
   selStart, selEnd, findQuery, flashStart = -1, flashEnd = -1,
+  highlights, onNoteOpen, suppressNotePreview = false,
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const [painted, setPainted] = useState(false);
@@ -100,6 +117,29 @@ export const PdfPage = memo(function PdfPage({
     if (!text || !findQuery?.trim()) return [];
     return findInPage(text, findQuery).flatMap(([s, e]) => rectsFor(text, s, e));
   }, [text, findQuery]);
+  // 高亮：落回这一页的字，每处一组矩形（跨页的只画落在这页的那段）
+  const drawn = useMemo<DrawnHighlight[]>(() => {
+    if (!text || highlights.length === 0) return [];
+    const out: DrawnHighlight[] = [];
+    for (const item of highlights) {
+      const spans = resolveHighlight(item, page => (page === index ? text : textCache.get(page)));
+      const span = spans?.find(s => s.page === index);
+      if (span) out.push({ item, rects: rectsFor(text, span.start, span.end) });
+    }
+    return out;
+  }, [text, highlights, index, textCache]);
+  // 页边笔记标记：写过笔记的高亮，在它第一行的高度上
+  const noteRows = useMemo<NoteMarkerRow[]>(() => {
+    const rows: NoteMarkerRow[] = [];
+    for (const { item, rects } of drawn) {
+      if (!item.note || rects.length === 0) continue;
+      const y = rects[0].y * scale;
+      const row = rows.find(r => Math.abs(r.top - y) < SAME_ROW_PX);
+      if (row) row.ids.push(item.id);
+      else rows.push({ top: y, ids: [item.id] });
+    }
+    return rows;
+  }, [drawn, scale]);
   const flashRects = useMemo(
     () => (text && flashStart >= 0 && flashEnd > flashStart ? rectsFor(text, flashStart, flashEnd) : []),
     [text, flashStart, flashEnd],
@@ -117,10 +157,21 @@ export const PdfPage = memo(function PdfPage({
         className="pdf-overlay"
         style={{ width: size.width, height: size.height, transform: `scale(${scale})` }}
       >
+        {drawn.map(({ item, rects }) => (
+          <Rects key={item.id} rects={rects} className={`pdf-hl pdf-hl-${item.color}${item.note ? ' pdf-hl-note' : ''}`} />
+        ))}
         <Rects rects={findRects} className="pdf-find" />
         <Rects rects={flashRects} className="pdf-flash" />
         <Rects rects={selRects} className="pdf-sel" />
       </div>
+      {onNoteOpen && noteRows.length > 0 && (
+        <NoteMarkerRows
+          rows={noteRows}
+          noteOf={id => highlights.find(h => h.id === id)?.note ?? ''}
+          suppressPreview={suppressNotePreview}
+          onOpen={onNoteOpen}
+        />
+      )}
     </div>
   );
 });

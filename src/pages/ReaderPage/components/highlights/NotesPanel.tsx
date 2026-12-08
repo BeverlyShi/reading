@@ -13,14 +13,17 @@ import { Button } from '@/components/ui/button';
 import { HIGHLIGHT_LINE } from '@/lib/highlightStyles';
 import { cn } from '@/lib/utils';
 import type { Highlight } from '@/services/wiki/highlights';
-import { parsePosition } from '@/types/reader';
+import { parsePdfRange, parsePosition } from '@/types/reader';
 
 type Filter = 'all' | 'notes';
 
-/** 原文顺序的比较键：段号 / 页码；EPUB 的 CFI 由调用方给的比较函数排 */
+/** 原文顺序的比较键：段号 / 页码（PDF 再按页内起始字）；EPUB 的 CFI 由调用方给的比较函数排 */
 function orderKey(h: Highlight): number {
   const pos = parsePosition(h.position);
-  return pos.type === 'para' ? pos.para : pos.type === 'page' ? pos.page : 0;
+  if (pos.type === 'para') return pos.para;
+  // PDF：页码在前，同一页里按起始字（老的整页位置排在那页最前）
+  if (pos.type === 'page') return pos.page + (parsePdfRange(h.position)?.start ?? 0) / 1e9;
+  return 0;
 }
 
 export function NotesPanel({ highlights, compare, onSelect, onClose }: {

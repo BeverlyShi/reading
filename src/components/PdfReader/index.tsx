@@ -27,6 +27,8 @@ import { useWikiStore } from '@/stores/wikiStore';
 import { openPdf, PdfCancelled, PRIORITY_NEARBY, PRIORITY_VISIBLE, type PdfDocHandle, type PdfRequest } from '@/services/pdf/pdfiumClient';
 import { buildPageText, rectsFor, type PdfPageText } from './pdfPageText';
 import { pageSpan } from './pdfSelection';
+import { groupByPage, highlightPages, resolveHighlight, type PdfHighlightItem, type PdfSpan } from './pdfHighlights';
+import type { Highlight } from '@/services/wiki/highlights';
 import { usePdfSelection } from './usePdfSelection';
 import { getProgress } from '@/stores/entityCache';
 import { useLatest } from '@/hooks/useLatest';
@@ -42,7 +44,19 @@ interface PdfReaderProps {
   book: Book;
   onProgress: (position: string, percent: number) => void;
   onSelect?: (params: SelectionParams) => void;
+  /** 这本书的高亮与笔记（摘录页里带位置的条目）；不给就不画 */
+  highlights?: Highlight[];
+  /** 浮条 / 笔记卡片正开着的那一处：页边笔记标记不出悬停预览 */
+  activeHighlightId?: string | null;
+  /** 点中已有的高亮（开浮条） */
+  onHighlightClick?: (id: string) => void;
+  /** 点页边的笔记标记（开笔记卡片） */
+  onNoteMarkerClick?: (id: string) => void;
+  /** 工具栏上的「笔记 N」：打开这本书全部高亮与笔记 */
+  notes?: { open: boolean; count: number; onToggle: () => void };
 }
+
+const NO_HIGHLIGHTS: PdfHighlightItem[] = [];
 
 /** value 停住 ms 毫秒后才跟上；从 0（还没量到）变成有值时立刻跟上 */
 function useSettled(value: number, ms: number): number {
@@ -82,7 +96,7 @@ function anchorOf(layout: PdfLayout, scrollTop: number): ScrollAnchor {
 }
 
 export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
-  ({ book, onProgress, onSelect }, ref) => {
+  ({ book, onProgress, onSelect, highlights, activeHighlightId, onHighlightClick, onNoteMarkerClick, notes }, ref) => {
     const { t } = useTranslation('reader');
     const rootRef = useRef<HTMLDivElement>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
@@ -151,7 +165,10 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
     const viewport = box.height + PAGE_GAP * 2;
 
     // ── 划选（按字形坐标自己算，见 usePdfSelection） ─────────────────────────
-    const pdfSel = usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, textCache, bookId: book.id, onSelect });
+    // 没划出字的单击交给高亮的点中判断（它要用到选区钩子给的坐标换算，定义在后面，经 ref 转一手）
+    const clickRef = useRef<((x: number, y: number) => void) | null>(null);
+    const onPdfClick = useCallback((x: number, y: number) => clickRef.current?.(x, y), []);
+    const pdfSel = usePdfSelection({ rootRef, scrollRef, pagesRef, layout, scale, textCache, bookId: book.id, onSelect, onClick: onPdfClick });
     const { selection } = pdfSel;
     // 换书 / 重开文档：旧选区作废
     const clearSel = pdfSel.clear;
@@ -295,6 +312,73 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       return true;
     }, [pageText, doc]);
 
+    // ── 高亮：摘录页里带位置的条目落回字（pdfHighlights），按页分给页面组件画 ─────────────
+    const hlItems = useMemo<PdfHighlightItem[]>(
+      () => (highlights ?? []).map(h => ({ id: h.id, color: h.color, note: h.note, position: h.position, text: h.paragraphs.join(' ') })),
+      [highlights],
+    );
+    const hlByPage = useMemo(() => groupByPage(hlItems), [hlItems]);
+    const spansOf = useCallback((id: string): PdfSpan[] | null => {
+      const item = hlItems.find(h => h.id === id);
+      return item ? resolveHighlight(item, page => textCache.get(page)) : null;
+    }, [hlItems, textCache]);
+
+    /** 视口坐标上压着哪一处高亮；后画的盖在先画的上面，倒着找 */
+    const { locate, clientRects } = pdfSel;
+    const hitHighlight = useCallback((x: number, y: number): string | null => {
+      const at = locate(x, y);
+      if (!at) return null;
+      const list = hlByPage.get(at.page) ?? [];
+      for (let i = list.length - 1; i >= 0; i--) {
+        const spans = resolveHighlight(list[i], page => textCache.get(page))?.filter(span => span.page === at.page);
+        if (!spans?.length) continue;
+        if (clientRects(spans, false).some(r => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)) return list[i].id;
+      }
+      return null;
+    }, [locate, clientRects, hlByPage, textCache]);
+    useEffect(() => {
+      clickRef.current = (x, y) => {
+        const id = onHighlightClick ? hitHighlight(x, y) : null;
+        if (id) onHighlightClick?.(id);
+      };
+    }, [hitHighlight, onHighlightClick]);
+
+    /** 弹层锚点（阅读区容器坐标）：只算看得见的那几行；页面左右边当「正文列」 */
+    const highlightAnchor = useCallback((id: string) => {
+      const spans = spansOf(id);
+      const root = rootRef.current;
+      if (!spans || !root) return null;
+      const rects = clientRects(spans);
+      if (rects.length === 0) return null;
+      const box = root.getBoundingClientRect();
+      const left = Math.min(...rects.map(r => r.left));
+      const right = Math.max(...rects.map(r => r.right));
+      const last = rects[rects.length - 1];
+      return {
+        x: (left + right) / 2 - box.left,
+        y: Math.min(...rects.map(r => r.top)) - box.top,
+        yBottom: Math.max(...rects.map(r => r.bottom)) - box.top,
+        lastLineLeft: last.left - box.left,
+        left: rects[0].pageLeft - box.left,
+        right: rects[0].pageRight - box.left,
+      };
+    }, [spansOf, clientRects]);
+
+    /** 笔记浮层里点一条：滚过去闪一下。老的整页摘录要先把那页的字抽出来才落得回去 */
+    const revealHighlight = useCallback((id: string) => {
+      const item = hlItems.find(h => h.id === id);
+      if (!item) return false;
+      const pages = highlightPages(item.position);
+      if (pages.length === 0) return false;
+      void (async () => {
+        for (const page of pages) await pageText(page);
+        const spans = resolveHighlight(item, page => textCache.get(page));
+        if (spans?.length) await revealRange(spans[0].page, spans[0].start, spans[0].end);
+        else scrollToPage(pages[0] + 1, true);
+      })();
+      return true;
+    }, [hlItems, pageText, textCache, revealRange, scrollToPage]);
+
     useImperativeHandle(ref, () => ({
       // 还没排好版（PDF 刚在加载）：这一趟不算跳成，调用方过一会儿再来
       jumpTo: async (position: string) => {
@@ -306,10 +390,14 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
         if (range && layoutRef.current) return revealRange(range.startPage - 1, range.start, range.startPage === range.endPage ? range.end : Infinity);
         return scrollToPage(parsed.page, true);
       },
-      removeHighlight: () => { /* PDF 无段落高亮，空实现满足接口 */ },
+      removeHighlight: () => { /* 高亮由 highlights 属性驱动，这个老接口用不上 */ },
+      highlightAnchor,
+      revealHighlight,
+      highlightAt: hitHighlight,
+      clearSelection: pdfSel.clear,
       getProgress: () => (numPages ? Math.round((currentPage / numPages) * 100) : 0),
       getCurrentPosition: () => formatPagePosition(currentPage),
-    }), [currentPage, numPages, scrollToPage, revealRange]);
+    }), [currentPage, numPages, scrollToPage, revealRange, highlightAnchor, revealHighlight, hitHighlight, pdfSel.clear]);
 
     const onReaderKey = (event: KeyboardEvent<HTMLDivElement>) => {
       if (pdfSel.onKeyDown(event)) { event.preventDefault(); return; }
@@ -346,6 +434,9 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
             findQuery={find?.query}
             flashStart={flash?.page === index ? flash.start : -1}
             flashEnd={flash?.page === index ? flash.end : -1}
+            highlights={hlByPage.get(index) ?? NO_HIGHLIGHTS}
+            onNoteOpen={onNoteMarkerClick}
+            suppressNotePreview={!!activeHighlightId}
           />,
         );
       }
@@ -355,6 +446,7 @@ export const PdfReader = forwardRef<ReaderHandle, PdfReaderProps>(
       <div ref={rootRef} tabIndex={-1} onKeyDown={onReaderKey} onCopy={pdfSel.onCopy} className="flex h-full min-h-0 flex-col outline-none">
         {doc && (
           <PdfToolbar
+            notes={notes}
             numPages={numPages}
             currentPage={currentPage}
             scale={scale}
