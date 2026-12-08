@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDown, ArrowRight, ArrowUp, Search, Trash2, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
+import { MOTION, usePresence } from '@/lib/motion';
 import type { RelationMap } from '@/services/wiki/relationMapTypes';
 import type { WikiIndex, WikiPage, WikiPageType } from '@/services/wiki/wikiIndex';
 import { formatMonthDayFromMs } from '@/services/wiki/pageView';
@@ -132,6 +133,8 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
   // Esc 清空选择（标签藏着时不管）
   const rootRef = useRef<HTMLDivElement | null>(null);
   const hasSelection = selected.length > 0;
+  // 底部浮条：上浮 300ms 进场，清空后下沉淡出 200ms 再卸（浮条上不报数，退场途中照常画）
+  const bulkBar = usePresence(hasSelection, MOTION.exitPanel);
   useEffect(() => {
     if (!hasSelection) return;
     const onKey = (event: KeyboardEvent) => {
@@ -331,11 +334,12 @@ export function TopicMaterialsTable(props: TopicMaterialsTableProps) {
         </div>
       </div>
 
-      {hasSelection && (
+      {bulkBar.mounted && (
         <div
           role="toolbar"
           aria-label={t('topicTable.bulkActions')}
-          className="absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.12)] duration-300 animate-in fade-in-0 slide-in-from-bottom-2"
+          data-state={bulkBar.state}
+          className="motion-rise absolute bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1 rounded-xl border border-border bg-background p-1.5 shadow-[0_8px_28px_rgba(0,0,0,.12)]"
         >
           {canMove && (
             <DropdownMenu open={moving} onOpenChange={setMoving}>

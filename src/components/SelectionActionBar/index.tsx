@@ -12,14 +12,18 @@
  *
  * 注意：入场动画 keyframe 必须与 calcPosition() 的 showBelow 判断保持一致，
  * 不能在 keyframe 中硬编码 translateY(-100%)，否则 showBelow=true 时位置错误。
+ *
+ * 开合由 open 驱动（不要在外面 `open && <SelectionActionBar/>`）：关时保持挂载 100ms 只淡出，
+ * 位置停在关之前那一处，期间不接点击；退场途中又选了一段，直接在新位置重新进场。
  */
 
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Copy, Highlighter, Languages, LoaderCircle, MessageSquare, Quote, TextQuote } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import { ABOVE_GAP, BELOW_GAP, TOP_MARGIN } from '@/lib/bubblePosition';
 import { AiCompanionIcon } from '@/components/agent/AiCompanionIcon';
 import { KEEP_AGENT_OPEN } from '@/services/aiCompanion';
+import { MOTION, prefersReducedMotion, usePresence } from '@/lib/motion';
 
 interface BarAction {
   key: string;
@@ -40,6 +44,8 @@ const ACTION_BAR_H = 36;
 const HINT_W = 168;
 
 interface SelectionActionBarProps {
+  /** 选区稳定、该露出来时为 true；默认 true（测试里直接渲染） */
+  open?: boolean;
   x: number;
   y: number;
   yBottom: number;
@@ -63,9 +69,24 @@ interface SelectionActionBarProps {
   hint?: string;
 }
 
-export function SelectionActionBar({
+/** 退场时停留的位置：关之后外面的选区坐标可能已清掉，淡出要停在原处 */
+interface BarPlace { x: number; y: number; yBottom: number; containerWidth: number }
+
+export function SelectionActionBar({ open = true, ...props }: SelectionActionBarProps) {
+  const { mounted, state } = usePresence(open, MOTION.exitMicro);
+  const { x, y, yBottom, containerWidth } = props;
+  const [kept, setKept] = useState<BarPlace>({ x, y, yBottom, containerWidth });
+  if (open && (kept.x !== x || kept.y !== y || kept.yBottom !== yBottom || kept.containerWidth !== containerWidth)) {
+    setKept({ x, y, yBottom, containerWidth });
+  }
+  if (!mounted) return null;
+  return <BarBody {...props} {...(open ? null : kept)} closing={state === 'closed'} />;
+}
+
+function BarBody({
   x, y, yBottom,
   containerWidth,
+  closing,
   isTranslating = false,
   onTranslate,
   onSave,
@@ -75,7 +96,7 @@ export function SelectionActionBar({
   onCite,
   onAskAi,
   hint,
-}: SelectionActionBarProps) {
+}: Omit<SelectionActionBarProps, 'open'> & { closing: boolean }) {
   const { t } = useTranslation('reader');
   // 排序：引用恒第一、AI 伴读恒最后；高亮 / 笔记是最常用的，紧跟在引用后面
   const candidates: (BarAction | false | undefined)[] = [
@@ -109,7 +130,12 @@ export function SelectionActionBar({
   const transform = showBelow ? 'translateX(-50%)' : 'translateX(-50%) translateY(-100%)';
 
   // 向上显示时：从略低处淡入；向下显示时：从略高处淡入
-  const animationName = showBelow ? 'actionBarInBelow' : 'actionBarInAbove';
+  // 退场只淡（定位本身占着 transform，不叠位移），时长取 --motion-exit-micro（减少动态效果时也是 100ms 纯淡）
+  // 减少动态效果：进场也不带 4px 位移，只淡
+  const animation = closing
+    ? 'motion-fade-out var(--motion-exit-micro) var(--ease-in) forwards'
+    : prefersReducedMotion() ? 'motion-fade-in var(--motion-micro) var(--ease-out)'
+    : `${showBelow ? 'actionBarInBelow' : 'actionBarInAbove'} 150ms ease-out forwards`;
 
   const glassStyle: React.CSSProperties = {
     position: 'absolute',
@@ -128,7 +154,9 @@ export function SelectionActionBar({
     border: '1px solid rgba(255,255,255,0.45)',
     boxShadow: '0 4px 24px rgba(0,0,0,0.12), 0 1px 4px rgba(0,0,0,0.08)',
     zIndex: 30,
-    animation: `${animationName} 150ms ease-out forwards`,
+    animation,
+    // 一关就不再接点击（淡出那 100ms 里点到的应该是底下的正文）
+    pointerEvents: closing ? 'none' : undefined,
   };
 
   const btnStyle = (disabled: boolean): React.CSSProperties => ({
@@ -143,7 +171,7 @@ export function SelectionActionBar({
     background: 'transparent',
     cursor: disabled ? 'default' : 'pointer',
     opacity: disabled ? 0.4 : 1,
-    pointerEvents: disabled ? 'none' : 'auto',
+    pointerEvents: disabled || closing ? 'none' : 'auto',
     color: 'rgba(30,30,30,0.85)',
     transition: 'background 120ms ease',
     flexShrink: 0,
@@ -173,6 +201,7 @@ export function SelectionActionBar({
     justifyContent: hintOnRight ? 'flex-start' : 'flex-end',
     zIndex: 30,
     pointerEvents: 'none',
+    animation: closing ? 'motion-fade-out var(--motion-exit-micro) var(--ease-in) forwards' : undefined,
   };
 
   const dividerStyle: React.CSSProperties = {

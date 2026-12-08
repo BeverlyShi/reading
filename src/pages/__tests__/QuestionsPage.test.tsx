@@ -586,7 +586,8 @@ describe('多选', () => {
       expect(isChecked('选择：研究二')).toBe('true');
 
       fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
       fireEvent.click(card('questions/待办.md').querySelector('.topic-folder')!);
       expect(handlers.onOpenPage).toHaveBeenCalledWith('questions/待办.md');
     });
@@ -614,17 +615,18 @@ describe('多选', () => {
       expect(bar()).not.toBeNull();
       search().blur();
       fireEvent.keyDown(window, { key: 'Escape' });
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
 
       fireEvent.click(checkbox('选择：研究一'));
       await pickFilter('研究中');
-      expect(bar()).toBeNull();
+      await waitFor(() => expect(bar()).toBeNull());
       expect(card('questions/研究一.md')).not.toHaveAttribute('data-selected');
 
       fireEvent.click(checkbox('选择：研究一'));
 
       fireEvent.change(search(), { target: { value: '研究' } });
-      expect(bar()).toBeNull();
+      await waitFor(() => expect(bar()).toBeNull());
     });
 
     it('批量改状态：写每个文件、带撤销 toast，撤销写回原文；选择清空、操作条消失', async () => {
@@ -638,7 +640,8 @@ describe('多选', () => {
       expect(state.files.get('questions/待办.md')!.text).toContain('status: 已回答');
       expect(state.markUserEdit).toHaveBeenCalledTimes(2);
       expect(state.refreshIndex).toHaveBeenCalledTimes(1);
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
       expect(isChecked('选择：研究二')).toBe('false');
       expect(isChecked('选择：待办')).toBe('false');
 
@@ -675,7 +678,8 @@ describe('多选', () => {
       expect(state.files.has('输出/稿二.md')).toBe(true);
       expect(useTopicPinsStore.getState().pins['/test-wiki']).toEqual(['questions/研究二.md']);
       await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
       expect(state.toast).toHaveBeenCalledWith('已删除 2 个主题，资料都还在', expect.objectContaining({ action: expect.anything() }));
 
       const [, options] = state.toast.mock.calls[0] as unknown as [string, { action: { onClick: () => void } }];

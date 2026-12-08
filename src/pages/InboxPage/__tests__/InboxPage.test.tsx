@@ -758,7 +758,7 @@ describe('动态 · 行操作与勾选', () => {
     expect(store().filters.feedIds).toEqual([]);
   });
 
-  it('勾选框和蓝点同在左列：平时蓝点、悬停 / 聚焦换勾选框；勾上任何一行后全部常显勾选框、蓝点让位；Shift 连选；浮条', () => {
+  it('勾选框和蓝点同在左列：平时蓝点、悬停 / 聚焦换勾选框；勾上任何一行后全部常显勾选框、蓝点让位；Shift 连选；浮条', async () => {
     renderPage();
     const wrap = (id: string) => box(id).parentElement!;
     const dotWrap = (id: string) => within(row(id)).getByRole('img', { name: '未看' }).parentElement!;
@@ -780,7 +780,8 @@ describe('动态 · 行操作与勾选', () => {
     expect(box('old')).toHaveAttribute('aria-checked', 'false');
 
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
     expect(wrap('today')).toHaveClass('opacity-0');
     expect(dotWrap('today')).not.toHaveClass('opacity-0');
   });
@@ -791,7 +792,8 @@ describe('动态 · 行操作与勾选', () => {
     fireEvent.click(box('today2'));
     fireEvent.click(within(bar()!).getByRole('button', { name: '删除' }));
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today', 'today2'], 'ignored'));
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
     expect(lastToast().message).toBe('已删除 2 条，不会再出现在订阅里');
     lastToast().undo!();
     await waitFor(() => expect(state.actions.setItemsStatus).toHaveBeenCalledWith(['today2'], 'seen'));
@@ -819,7 +821,8 @@ describe('动态 · 行操作与勾选', () => {
     await waitFor(() => expect(state.toast).toHaveBeenCalledWith('已收录到资料库', expect.anything()));
     expect(state.saveWithOrigin.mock.calls.map(call => call[0])).toEqual(['today', 'today2']);
     expect(state.loadBooks).toHaveBeenCalled();
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
 
     lastToast().undo!();
     await waitFor(() => expect(state.unsave).toHaveBeenCalledTimes(2));
@@ -1075,7 +1078,7 @@ describe('管理订阅 · 勾选与浮条', () => {
   const headBox = () => screen.getByRole('checkbox', { name: '全选' });
   const bar = () => screen.queryByRole('toolbar', { name: '批量操作' });
 
-  it('勾选框常显；Shift+点击按可见顺序连选一段；浮条不报数', () => {
+  it('勾选框常显；Shift+点击按可见顺序连选一段；浮条不报数', async () => {
     renderPage();
     expect(sourceIds()).toEqual(['a', 'b', 'c']);
     expect(bar()).not.toBeInTheDocument();
@@ -1088,10 +1091,11 @@ describe('管理订阅 · 勾选与浮条', () => {
     expect(['a', 'b', 'c'].map(id => rowBox(id).getAttribute('aria-checked'))).toEqual(['true', 'true', 'true']);
 
     fireEvent.click(within(bar()!).getByRole('button', { name: '取消选择' }));
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
   });
 
-  it('表头勾选框：部分选中显示横杠，点了全选当前可见行；再点全不选', () => {
+  it('表头勾选框：部分选中显示横杠，点了全选当前可见行；再点全不选', async () => {
     renderPage();
     fireEvent.click(rowBox('b'));
     expect(headBox()).toHaveAttribute('data-indeterminate');
@@ -1100,14 +1104,16 @@ describe('管理订阅 · 勾选与浮条', () => {
     expect(headBox()).toHaveAttribute('aria-checked', 'true');
     expect(headBox()).not.toHaveAttribute('data-indeterminate');
     fireEvent.click(headBox());
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
   });
 
-  it('改筛选、换范围都清掉选择', () => {
+  it('改筛选、换范围都清掉选择', async () => {
     renderPage();
     fireEvent.click(rowBox('a'));
     fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '少' } });
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
 
     fireEvent.change(screen.getByRole('textbox', { name: '搜索' }), { target: { value: '' } });
     fireEvent.click(rowBox('b'));
@@ -1139,7 +1145,8 @@ describe('管理订阅 · 勾选与浮条', () => {
     expect(screen.getByRole('option', { name: '博客' })).toHaveAttribute('data-checked', 'false');
     fireEvent.click(screen.getByRole('option', { name: '未分类' }));
     await waitFor(() => expect(state.actions.setFeedsFolder).toHaveBeenCalledWith(['a', 'b'], null));
-    expect(bar()).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(bar()).not.toBeInTheDocument());
   });
 
   it('浮条「移动到…」：搜索没有同名就新建并移入；主题行有铅笔可改名（重名拒绝）', async () => {

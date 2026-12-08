@@ -5,6 +5,8 @@
  * 复制 · AI 伴读（占位）· 放进总结页（主钮 = 新建；▾ 列本主题已有的总结页）· 删除 · | · ✕。
  * 放进总结页成功后：开 / 切到那篇标签，选中的前三张缩成一叠从浮条飞到那个标签、标签闪一下，toast 带「打开」。
  * 删除走确认框：照片真删（文件与行），视频只是不再出现在这个照片集。
+ * 开合由 open 驱动：上浮 300ms 进场，收起时下沉淡出 200ms 再卸（motion-rise）；退场途中照着最后一次的选中画
+ * （不会因为选中清空而把「复制」等按钮变灰），也不接点击。
  */
 
 import { useMemo, useRef, useState } from 'react';
@@ -13,6 +15,7 @@ import { toast } from 'sonner';
 import { ChevronDown, Copy, FilePlus, Sparkles, Trash2, X } from '@/components/ui/icons';
 import i18n from '@/i18n';
 import { cn } from '@/lib/utils';
+import { MOTION, usePresence } from '@/lib/motion';
 import { photoUrl, type Photo } from '@/services/photoService';
 import { putPhotosIntoSummary } from '@/services/photos/putIntoSummary';
 import { buildNameIndex, resolveName } from '@/services/wiki/pageView';
@@ -111,7 +114,9 @@ function flashTab(el: Element | null): void {
   window.setTimeout(() => el.classList.remove('tab-flash'), FLASH_MS + 100);
 }
 
-export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onOpenPage, tabElementFor, onClear }: {
+export function PhotoSelectionBar({ open, albumId, photos: livePhotos, videoBookIds: liveVideos, topicRel, onOpenPage, tabElementFor, onClear }: {
+  /** 在多选中（浮条该露出来） */
+  open: boolean;
   albumId: string;
   /** 选中的照片（页面顺序） */
   photos: Photo[];
@@ -130,15 +135,23 @@ export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onO
   const barRef = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const { mounted, state } = usePresence(open, MOTION.exitPanel);
+  // 收起时外面的选中多半已清空：退场那 200ms 沿用打开时最后一次的选中
+  const [kept, setKept] = useState({ photos: livePhotos, videoBookIds: liveVideos });
+  if (open && (kept.photos !== livePhotos || kept.videoBookIds !== liveVideos)) {
+    setKept({ photos: livePhotos, videoBookIds: liveVideos });
+  }
+  const { photos, videoBookIds } = open ? { photos: livePhotos, videoBookIds: liveVideos } : kept;
 
   /** 本主题的总结页，最近编辑在前 */
+  // 浮条没挂着（没在多选）就不算：组件现在常驻，索引一变不该白算一遍
   const summaries = useMemo(() => {
-    if (!topicRel) return [];
+    if (!topicRel || !mounted) return [];
     const names = buildNameIndex(index);
     return index.byType.output
       .filter(page => page.topic && resolveName(names, page.topic, page.type, page.rel)?.rel === topicRel)
       .sort((a, b) => (b.mtimeMs ?? 0) - (a.mtimeMs ?? 0));
-  }, [index, topicRel]);
+  }, [index, topicRel, mounted]);
 
   const noPhotos = photos.length === 0;
   const putDisabled = !topicRel || noPhotos || busy;
@@ -187,13 +200,16 @@ export function PhotoSelectionBar({ albumId, photos, videoBookIds, topicRel, onO
     );
   };
 
+  if (!mounted) return null;
+
   return (
     <>
       <div
         ref={barRef}
         role="toolbar"
         aria-label={t('toolbar.label')}
-        className="absolute bottom-7 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background p-1 shadow-lg duration-300 animate-in fade-in-0 slide-in-from-bottom-2 motion-reduce:animate-none"
+        data-state={state}
+        className="motion-rise absolute bottom-7 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background p-1 shadow-lg"
       >
         <button type="button" className={BAR_BTN} disabled={noPhotos} onClick={() => void copy()}>
           <Copy aria-hidden="true" className="size-3 text-muted-foreground" />

@@ -159,7 +159,7 @@ describe('TopicMaterialsTable', () => {
     expect(screen.queryByText('没有更多了')).not.toBeInTheDocument();
   });
 
-  it('勾选出浮条（不说选了几项）；取消选择与 Esc 都清空', () => {
+  it('勾选出浮条（不说选了几项）；取消选择与 Esc 都清空', async () => {
     renderTable({ onMoveBook: vi.fn(), onMovePage: vi.fn(), onDeletePage: vi.fn(), onDetachBook: vi.fn() });
     expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: '选择：D 町屋' }));
@@ -168,12 +168,13 @@ describe('TopicMaterialsTable', () => {
     expect(within(bar).getByRole('button', { name: '移到其他主题' })).toBeInTheDocument();
     expect(bar.textContent).not.toMatch(/\d/);
     fireEvent.click(within(bar).getByRole('button', { name: '取消选择' }));
-    expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('checkbox', { name: '全选已加载的行' }));
     expect(screen.getAllByRole('checkbox', { checked: true })).toHaveLength(SAMPLE.length + 1);
     fireEvent.keyDown(window, { key: 'Escape' });
-    expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument());
   });
 
   it('批量删除只有页面：逐个交给 onDeletePage，删完清空选择', async () => {
@@ -186,6 +187,7 @@ describe('TopicMaterialsTable', () => {
     await waitFor(() => expect(onDeletePage).toHaveBeenCalledTimes(2));
     expect(onDeletePage.mock.calls.map(call => (call as unknown[])[0])).toEqual(['summaries/行程总结.md', 'concepts/町屋.md']);
     expect(onDetachBook).not.toHaveBeenCalled();
-    expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument();
+    // 浮条有 200ms 退场，播完才卸
+    await waitFor(() => expect(screen.queryByRole('toolbar', { name: '批量操作' })).not.toBeInTheDocument());
   });
 });

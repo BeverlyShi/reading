@@ -6,8 +6,10 @@
  * 动态列表（FeedItemBulkBar）：标记已看（只改没看过的，已收录的不动）/ 收录（逐条收到资料库）/
  * 删除（置 ignored，带撤销）| ×。
  * 做完一个动作就清掉选择（取消订阅由页面清）。
+ * 开合：选中变空时浮条不立刻卸，motion-rise 下沉淡出 200ms（进场上浮 300ms），期间照着最后一次非空的选择画、不接点击。
  */
 import { useState, type ReactNode } from 'react';
+import { MOTION, usePresence, type PresenceState } from '@/lib/motion';
 import { useTranslation } from 'react-i18next';
 import { Bookmark, CheckCheck, FolderInput, Pause, Play, Trash2, X } from '@/components/ui/icons';
 import { cn } from '@/lib/utils';
@@ -20,14 +22,27 @@ import { createTopicAndMove, deleteItems, markItemsSeen, moveFeeds, deleteTopic,
 export const BAR_BTN = 'inline-flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-xs outline-hidden transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-muted [&_svg]:size-3';
 const DIVIDER = 'mx-1 h-4 w-px bg-border';
 
+/**
+ * 选中列表的开合：有选中就开；清空后保持挂载 200ms 播退场，这段时间里沿用最后一次非空的选中，
+ * 浮条上的按钮不会在下沉途中变样。
+ */
+function useKeptSelection<T>(list: T[]): { mounted: boolean; state: PresenceState; shown: T[] } {
+  const open = list.length > 0;
+  const { mounted, state } = usePresence(open, MOTION.exitPanel);
+  const [kept, setKept] = useState(list);
+  if (open && kept !== list) setKept(list);
+  return { mounted, state, shown: open ? list : kept };
+}
+
 /** 浮条外壳：动作 | ×（不报选了几个） */
-export function BarShell({ onClear, children }: { onClear: () => void; children: ReactNode }) {
+export function BarShell({ onClear, state = 'open', children }: { onClear: () => void; state?: PresenceState; children: ReactNode }) {
   const { t } = useTranslation('feeds');
   return (
     <div
       role="toolbar"
       aria-label={t('bulk.label')}
-      className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background py-1.5 pr-1.5 pl-1.5 text-xs whitespace-nowrap shadow-float animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+      data-state={state}
+      className="motion-rise absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl border border-border bg-background py-1.5 pr-1.5 pl-1.5 text-xs whitespace-nowrap shadow-float"
     >
       {children}
       <span aria-hidden="true" className={DIVIDER} />
@@ -44,7 +59,7 @@ export function BarShell({ onClear, children }: { onClear: () => void; children:
   );
 }
 
-export function FeedBulkBar({ feeds, folders, onClear, onUnsubscribe }: {
+export function FeedBulkBar({ feeds: selectedFeeds, folders, onClear, onUnsubscribe }: {
   /** 勾选的订阅源（按表格可见顺序） */
   feeds: Feed[];
   folders: FeedFolder[];
@@ -53,7 +68,8 @@ export function FeedBulkBar({ feeds, folders, onClear, onUnsubscribe }: {
 }) {
   const { t } = useTranslation('feeds');
   const [moving, setMoving] = useState(false);
-  if (!feeds.length) return null;
+  const { mounted, state, shown: feeds } = useKeptSelection(selectedFeeds);
+  if (!mounted) return null;
 
   const ids = feeds.map(feed => feed.id);
   const allPaused = feeds.every(feed => !feed.enabled);
@@ -62,7 +78,7 @@ export function FeedBulkBar({ feeds, folders, onClear, onUnsubscribe }: {
   const run = (action: (ids: string[]) => Promise<void>) => { onClear(); void action(ids); };
 
   return (
-    <BarShell onClear={onClear}>
+    <BarShell onClear={onClear} state={state}>
       <TopicPicker
         folders={folders}
         current={current}
@@ -89,16 +105,17 @@ export function FeedBulkBar({ feeds, folders, onClear, onUnsubscribe }: {
   );
 }
 
-export function FeedItemBulkBar({ itemIds, onClear }: {
+export function FeedItemBulkBar({ itemIds: selectedIds, onClear }: {
   /** 勾选的消息 id（按表格可见顺序） */
   itemIds: string[];
   onClear: () => void;
 }) {
   const { t } = useTranslation('feeds');
-  if (!itemIds.length) return null;
+  const { mounted, state, shown: itemIds } = useKeptSelection(selectedIds);
+  if (!mounted) return null;
   const run = (action: (ids: string[]) => Promise<unknown>) => { const ids = itemIds; onClear(); void action(ids); };
   return (
-    <BarShell onClear={onClear}>
+    <BarShell onClear={onClear} state={state}>
       <button type="button" className={BAR_BTN} onClick={() => run(markItemsSeen)}>
         <CheckCheck className="size-3" />{t('bulk.markSeen')}
       </button>
