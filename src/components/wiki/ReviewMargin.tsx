@@ -184,8 +184,9 @@ export function ReviewMargin({ editor, column, side, live }: {
         <div
           key={change.id}
           ref={el => { if (el) cardRefs.current.set(change.id, el); else cardRefs.current.delete(change.id); }}
-          className="pointer-events-auto absolute inset-x-0 transition-[top] duration-150"
-          style={{ top: tops[change.id] ?? 0 }}
+          // 跟随锚点用 translateY 挪（合成层），不逐帧改 top
+          className="pointer-events-auto absolute inset-x-0 top-0 transition-transform duration-(--motion-micro) ease-(--ease-out) motion-reduce:transition-none"
+          style={{ transform: `translateY(${tops[change.id] ?? 0}px)` }}
         >
           {card(change)}
         </div>

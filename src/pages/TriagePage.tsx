@@ -37,6 +37,7 @@ import { createTopicWithMaterials, moveMaterials } from '@/components/materials/
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { useBooks, useWikiStructure } from '@/hooks/data';
+import { useListMotion } from '@/lib/listMotion';
 
 /** 表头与行共用的列宽 */
 const COL_TOPIC = 'w-[240px] shrink-0 max-[760px]:hidden';
@@ -85,6 +86,8 @@ export function TriagePage({ onOpenBook }: {
   // 放进主题 / 删掉的资料不再算在选择里
   const selected = useMemo(() => picked.filter(id => books.some(book => book.id === id)), [picked, books]);
   const toggleSelect = (id: string) => setPicked(list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]));
+  // 放进主题 / 删掉几行：下面的行 FLIP 补位，新出现的行淡入；首次加载、搜索筛选换出一大片时不动
+  const { ref: rowsRef, entering } = useListMotion<HTMLDivElement>(rows.map(book => book.id));
   const allOn = rows.length > 0 && rows.every(book => selected.includes(book.id));
 
   const moveTo = (bookIds: string[], targetRel: string) => {
@@ -136,7 +139,7 @@ export function TriagePage({ onOpenBook }: {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
-        <div role="table" aria-label={t('triage.title')}>
+        <div ref={rowsRef} role="table" aria-label={t('triage.title')}>
           <div role="row" className="flex h-8 items-center gap-3 border-b border-border-soft px-6 text-meta text-muted-foreground">
             <button
               type="button"
@@ -177,10 +180,12 @@ export function TriagePage({ onOpenBook }: {
                 key={book.id}
                 role="row"
                 data-material-row={book.id}
+                data-flip-key={book.id}
                 data-selected={on || undefined}
                 className={cn(
                   'group flex h-10 items-center gap-3 border-b border-border-soft px-6',
                   on ? 'bg-primary/6' : 'hover:bg-hover',
+                  entering.has(book.id) && 'motion-enter',
                 )}
               >
                 <button

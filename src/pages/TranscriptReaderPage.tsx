@@ -768,8 +768,8 @@ export function TranscriptReaderPage({
               <div className="mx-auto flex max-w-[320px] flex-col items-stretch gap-2 py-12">
                 <div className="h-1 overflow-hidden rounded-full bg-muted">
                   <div
-                    className="h-full rounded-full bg-primary transition-[width] duration-300"
-                    style={{ width: `${Math.max(3, transcribeView?.percent ?? 3)}%` }}
+                    className="h-full w-full rounded-full bg-primary transition-transform duration-300"
+                    style={{ transform: `translateX(${Math.max(3, transcribeView?.percent ?? 3) - 100}%)` }}
                   />
                 </div>
                 <div className="flex items-center justify-between gap-2 text-meta text-muted-foreground">

@@ -41,6 +41,7 @@ import { LinkTopicDialog } from './LinkTopicDialog';
 import { useTranslation } from 'react-i18next';
 import i18n, { currentUiLanguage } from '@/i18n';
 import { useWikiStructure } from '@/hooks/data';
+import { useListMotion } from '@/lib/listMotion';
 
 /** 「已完成」折叠的开合（单机偏好，丢了无害） */
 export const TODO_DONE_OPEN_KEY = 'wenji.todoDoneOpen';
@@ -126,8 +127,10 @@ function TopicChip({ page, onOpen }: { page: WikiPage; onOpen: () => void }) {
   );
 }
 
-function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, onOpenTopic }: {
+function OpenRow({ item, topic, entering, onToggle, onStart, onLink, onUnlink, onRemove, onOpenTopic }: {
   item: TodoItem;
+  /** 刚加进来的一行：150ms 淡入 */
+  entering: boolean;
   /** 链接解析到的主题；有链接但解析不到 = 主题已删除 */
   topic: WikiPage | null;
   onToggle: () => void;
@@ -142,7 +145,7 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
   const linked = item.link !== null;
 
   return (
-    <li className="group/todo flex min-h-11 items-center gap-2.5 border-b border-border-soft px-3.5 py-1.5 hover:bg-hover">
+    <li data-flip-key={`open:${item.id}`} className={cn('group/todo flex min-h-11 items-center gap-2.5 border-b border-border-soft px-3.5 py-1.5 hover:bg-hover', entering && 'motion-enter')}>
       <button
         type="button"
         aria-label={t('todo.markDone', { text: item.text })}
@@ -205,11 +208,11 @@ function OpenRow({ item, topic, onToggle, onStart, onLink, onUnlink, onRemove, o
   );
 }
 
-function DoneRow({ item, onToggle }: { item: TodoItem; onToggle: () => void }) {
+function DoneRow({ item, entering, onToggle }: { item: TodoItem; entering: boolean; onToggle: () => void }) {
   const { t } = useTranslation('workbench');
   const how = item.viaTopic ? t('todo.doneViaTopic') : t('todo.doneManually');
   return (
-    <li className="flex min-h-10 items-center gap-2.5 rounded-lg py-1">
+    <li data-flip-key={`done:${item.id}`} className={cn('flex min-h-10 items-center gap-2.5 rounded-lg py-1', entering && 'motion-enter')}>
       <button
         type="button"
         aria-label={t('todo.markUndone', { text: item.text })}
@@ -281,6 +284,9 @@ export function TodoSection({ onOpenTopic }: {
 
   const open = items.filter(item => !item.done);
   const done = items.filter(item => item.done);
+  // 增删、勾完成的小改动：新行淡入、下面的行 FLIP 补位；首次加载、外部整表改动不动
+  const motionKeys = [...open.map(item => `open:${item.id}`), ...(doneOpen ? done.map(item => `done:${item.id}`) : [])];
+  const { ref: listRef, entering } = useListMotion<HTMLDivElement>(motionKeys, { enabled: status === 'ready' });
 
   const run = (job: () => Promise<unknown>, fallback: string) => {
     void job().catch(e => toast.error(messageOf(e, fallback)));
@@ -406,6 +412,7 @@ export function TodoSection({ onOpenTopic }: {
               <OpenRow
                 key={item.id}
                 item={item}
+                entering={entering.has(`open:${item.id}`)}
                 topic={resolveTodoTopic(item.link, names)}
                 onToggle={() => toggle(item.id)}
                 onStart={() => startResearch(item)}
@@ -421,6 +428,8 @@ export function TodoSection({ onOpenTopic }: {
           <div className="px-3.5 pt-1 pb-1.5">
             <button
               type="button"
+              // FLIP 的 key 只挂在叶子上（标题按钮、各行），不挂外层，免得父子各挪一遍叠成两倍位移
+              data-flip-key="done-head"
               aria-expanded={doneOpen}
               onClick={toggleDoneOpen}
               className="inline-flex h-8 items-center gap-1.5 rounded-md text-meta text-muted-foreground outline-hidden hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
@@ -430,7 +439,7 @@ export function TodoSection({ onOpenTopic }: {
             </button>
             {doneOpen && (
               <ul aria-label={t('todo.done')} className="flex flex-col">
-                {done.map(item => <DoneRow key={item.id} item={item} onToggle={() => toggle(item.id)} />)}
+                {done.map(item => <DoneRow key={item.id} item={item} entering={entering.has(`done:${item.id}`)} onToggle={() => toggle(item.id)} />)}
               </ul>
             )}
           </div>
@@ -444,7 +453,7 @@ export function TodoSection({ onOpenTopic }: {
       <div className="flex h-6 items-center gap-2">
         <h2 id="workbench-todo-heading" className="text-sm font-semibold">{t('todo.title')}</h2>
       </div>
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
+      <div ref={listRef} className="overflow-hidden rounded-xl border border-border bg-card shadow-card">
         {body}
       </div>
 

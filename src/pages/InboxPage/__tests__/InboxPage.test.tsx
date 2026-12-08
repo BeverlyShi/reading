@@ -1505,8 +1505,8 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
 
     fireEvent.click(boxOf('n001'));
     expect(bulkBar()).toBeInTheDocument();
-    expect(backToTop()).toHaveClass('bottom-20');
-    expect(backToTop()).not.toHaveClass('bottom-6');
+    // 上移用 translate（合成层），不逐帧改 bottom
+    expect(backToTop()).toHaveClass('bottom-6', '-translate-y-14');
 
     el.scrollTop = 200;
     fireEvent.scroll(el);
