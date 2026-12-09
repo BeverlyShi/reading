@@ -250,7 +250,7 @@ shadcn 底座里的 `shadow-sm / md / lg` 保留。不写 `shadow-[…]` 任意�
 | `motion-fade` | 150 / 100，只淡 | 子面板、提示 |
 | `motion-drop` | 150 / 100，translateY -4px | 从上落下的面板（目录、笔记） |
 | `motion-rise` | 300 / 200，translateY 8px | 底部批量选择条 |
-| `motion-enter` | 150，只有进场 | 页面切换、加载后结果出现 |
+| `motion-enter` | 150，只有进场 | 页面切换（主区从 0.5 淡到 1，不从全透明起，见 App `usePageEnterFade`）、加载后结果出现 |
 - 节奏：呼吸 1.8s / 流光 4s。助手「正在思考」的流光字是唯一允许的渐变文字。
 
 ### 7.1 加载（2026-10-22，照原型「加载遮罩」方案 A）

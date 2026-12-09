@@ -131,7 +131,10 @@ ReaderPage 内部的容器 hook 见 [reader.md](reader.md)。
 - `useNavigationStack<AppView>({ page: 'tab', tab: 'home' })`：`push` 进新屏、`replace` 原屏换参、`back` 回来时那一屏（BEV-190 评审决策 B：
   返回永远回「来时那一屏」）。App 包了一层：`push` / `replace` 进 wiki / reader / outputDoc 时记「最近」（`services/recent/recentStore.ts`，
   localStorage `wenji.recent:<wikiRoot>`），`back` 不记。
-- 侧栏一级项 = 切根：`resetToTab(tab)` → `nav.reset`，清栈只留那个 tab。
+- 侧栏一级项 = 切根：`switchFromSidebar(tab, …)` → `nav.reset`，清栈只留那个 tab。侧栏先按 `pendingTab` 亮（点击事件里同步提交，
+  下一帧画出），`nav.reset` 放进 `startTransition` 在后台建新页（可打断，连点只建最后一页）；`confirmLeave` 取消就退回高亮。
+  点「订阅」先清 `pages/InboxPage/streamListMemory` 记着的列表位置：从顶上一批开始，不恢复上回滚到的深处（那要同步建出几百行）。
+  面包屑等别处的「回首页」仍走 `resetToTab`。
 - 面包屑中间层、置顶主题、主题卡、待办上的主题标签 = **跳到那一层**：`jumpFromHome(base, target)` 先 `reset` 回某个首页再 `push` 目标，
   所以返回总回那个首页。目标就是当前页时不算离开。
 - 离开有未保存编辑的页先过 `confirmLeave`（读 `wikiStore.dirty`）。
@@ -144,6 +147,7 @@ ReaderPage 内部的容器 hook 见 [reader.md](reader.md)。
 一级项 **概览 / 订阅 / 主题**，设置在底部；下面一行「待整理」（一直在，有没看过的资料亮红点）；再下面一节「置顶主题」
 （小标题旁「+」新建主题，经 `topicsHomeRequestStore`；固定的主题可拖动排序，主题卡拖进来即固定）。订阅有今天未看条目时带红点。
 高亮：订阅体系亮「订阅」，停在已固定主题上亮那一行，停在待整理亮「待整理」，其余按栈里最近的 tab。
+一级项的白底卡片是一块独立的底块（`components/SidebarActiveIndicator.tsx`），换项时 150ms 滑过去（只动 transform），按钮自己选中时不上底色。
 宽度可拖（200–236，拖窄过 140 吸附成 80 宽窄栏），开合与宽度落 localStorage。尺寸与红绿灯几何见文件头注释。
 
 ## 7. 各屏要点
