@@ -396,12 +396,14 @@ describe('左侧主导航', () => {
     // 普通态没有 ⤢；进专注态（文档头的 ⤢ 写 readerFocus）才出，点它退出专注、留在这一屏
     expect(within(crumbs).queryByRole('button', { name: '退出整屏阅读' })).not.toBeInTheDocument();
     act(() => useAppTopBarStore.getState().setReaderFocus(true));
-    expect(within(crumbs).getByRole('button', { name: '退出整屏阅读' })).toHaveAttribute('aria-pressed', 'true');
-    expect(within(crumbs).getByText('Esc 退出')).toBeInTheDocument();
-    fireEvent.click(within(crumbs).getByRole('button', { name: '退出整屏阅读' }));
+    // 每次现取顶栏、等它画出来：CI 机器忙时按需加载的屏幕晚到，顶栏节点可能被换掉，早先取的 crumbs 会过期
+    const exit = await within(readerTopBar()).findByRole('button', { name: '退出整屏阅读' });
+    expect(exit).toHaveAttribute('aria-pressed', 'true');
+    expect(within(readerTopBar()).getByText('Esc 退出')).toBeInTheDocument();
+    fireEvent.click(exit);
     expect(useAppTopBarStore.getState().readerFocus).toBe(false);
     expect(screen.getByText('整屏阅读 book-1')).toBeInTheDocument();
-    expect(within(crumbs).queryByRole('button', { name: '资料' })).not.toBeInTheDocument();
+    expect(within(readerTopBar()).queryByRole('button', { name: '资料' })).not.toBeInTheDocument();
   });
 
   it('阅读壳返回原主题，恢复后设置仍可用', async () => {
