@@ -28,5 +28,8 @@ tester.run('no-layout-transition', rule, {
     { code: `const s = { transitionProperty: 'opacity, top' };`, errors: [{ messageId: 'style' }] },
     { code: `const el = <motion.div animate={{ height: 20, opacity: 1 }} />;`, errors: [{ messageId: 'motion' }] },
     { code: `const el = <motion.div exit={{ width: 0 }} />;`, errors: [{ messageId: 'motion' }] },
+    { code: `const a = 'transition-[grid-template-rows] duration-200';`, errors: [{ messageId: 'tailwind' }] },
+    { code: `const a = 'transition-[margin,opacity]';`, errors: [{ messageId: 'tailwind' }] },
+    { code: `const s = { transition: 'clip-path 300ms' };`, errors: [{ messageId: 'style' }] },
   ],
 });

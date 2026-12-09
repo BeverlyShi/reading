@@ -5,6 +5,7 @@ import { ArticleReader } from '@/components/ArticleReader';
 import { ExternalLink } from '@/components/ui/icons';
 import { CHIP_LINK } from '@/components/wiki/docLayout';
 import { openUrl } from '@/platform';
+import { MOTION, usePresence } from '@/lib/motion';
 import type { Book } from '@/types/book';
 import { ReaderCornerTools } from './ReaderDocHead';
 import { SelectionOverlay } from './SelectionOverlay';
@@ -53,6 +54,8 @@ function ArticleMeta({ book }: { book: Book }) {
 export function NonEpubReaderView({ vm }: ReaderViewProps) {
   const { t } = useTranslation('reader');
   const { book, highlights: hl } = vm;
+  // 笔记面板收起时多挂 100ms 播退场
+  const notes = usePresence(hl.panelOpen, MOTION.exitMicro);
 
   return (
     // 阅读栏：尺寸一律撑满父容器
@@ -70,7 +73,7 @@ export function NonEpubReaderView({ vm }: ReaderViewProps) {
         {book.format === 'article' && hl.supported && (
           <ReaderCornerTools notes={{ open: hl.panelOpen, count: hl.highlights.length, onToggle: () => hl.setPanelOpen(open => !open) }} />
         )}
-        {hl.panelOpen && <NotesPanel highlights={hl.highlights} onSelect={hl.reveal} onClose={() => hl.setPanelOpen(false)} />}
+        {notes.mounted && <NotesPanel state={notes.state} highlights={hl.highlights} onSelect={hl.reveal} onClose={() => hl.setPanelOpen(false)} />}
         <div className="min-w-0 overflow-hidden relative flex-1">
           {book.format === 'pdf' && (
             <PdfReader

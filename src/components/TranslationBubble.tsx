@@ -1,5 +1,7 @@
+import { useState, type CSSProperties } from 'react';
 import { Quote, RotateCcw, X } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
+import { MOTION, usePresence } from '@/lib/motion';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { calcPosition } from '@/lib/bubblePosition';
@@ -74,8 +76,9 @@ function ResultBody({
   const { t } = useTranslation('reader');
   return (
     <>
+      {/* 结果 / 出错替下骨架：骨架直接撤，内容淡入 150ms（motion-enter） */}
       {error && !loading && (
-        <div className="flex items-center gap-2 py-1">
+        <div className="motion-enter flex items-center gap-2 py-1">
           <p className={cn('flex-1 leading-tight text-destructive', isLarge ? 'text-ui' : 'text-meta')}>
             {error}
           </p>
@@ -86,7 +89,7 @@ function ResultBody({
       )}
 
       {result && !loading && (
-        <div className={cn('space-y-1', isLarge ? 'py-0' : 'py-0.5')}>
+        <div className={cn('motion-enter space-y-1', isLarge ? 'py-0' : 'py-0.5')}>
           <p className={cn('leading-prose whitespace-pre-wrap', isLarge ? 'text-ui text-foreground' : 'text-ui')}>
             {result.translation}
           </p>
@@ -120,12 +123,32 @@ function SaveAction({ savedId, onSave }: { savedId: string | null; onSave: () =>
 }
 
 // ── Main component ────────────────────────────────────────────────────────────
-export function TranslationBubble({
-  bubble, containerWidth, containerHeight,
-  onSave, onClose, onRetry,
-}: TranslationBubbleProps) {
-  if (!bubble.visible) return null;
+/** 退场只淡（定位占着 transform，不叠缩放），100ms；期间不接点击 */
+const EXIT_STYLE: CSSProperties = {
+  animation: 'motion-fade-out var(--motion-exit-micro) var(--ease-in) forwards',
+  pointerEvents: 'none',
+};
 
+/**
+ * 关掉时不立刻卸：停在原处保持挂载 100ms 淡出。外面的 bubble 一关可能就被清空了，
+ * 所以退场照着打开时最后一次的 bubble 与容器尺寸画。
+ */
+export function TranslationBubble(props: TranslationBubbleProps) {
+  const open = props.bubble.visible;
+  const { mounted, state } = usePresence(open, MOTION.exitMicro);
+  const [kept, setKept] = useState(props);
+  if (open && (kept.bubble !== props.bubble || kept.containerWidth !== props.containerWidth
+    || kept.containerHeight !== props.containerHeight)) {
+    setKept(props);
+  }
+  if (!mounted) return null;
+  return <BubbleBody {...(open ? props : kept)} exitStyle={state === 'closed' ? EXIT_STYLE : undefined} />;
+}
+
+function BubbleBody({
+  bubble, containerWidth, containerHeight,
+  onSave, onClose, onRetry, exitStyle,
+}: TranslationBubbleProps & { exitStyle?: CSSProperties }) {
   const { x, y, yBottom, selectedText, result, loading, error, savedId } = bubble;
   const form = getForm(selectedText);
 
@@ -149,7 +172,7 @@ export function TranslationBubble({
           'rounded-xl border border-border-soft bg-background/97 backdrop-blur-xl shadow-float',
           'animate-in fade-in zoom-in-90 duration-300 ease-out',
         )}
-        style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight }}
+        style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight, ...exitStyle }}
         onWheel={(e) => e.stopPropagation()}
         onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
       >
@@ -179,7 +202,7 @@ export function TranslationBubble({
 
         {/* ── Fixed footer: save action ── */}
         {result && !loading && (
-          <div className="shrink-0 flex items-center justify-end px-4 py-2 border-t border-border-soft">
+          <div className="motion-enter shrink-0 flex items-center justify-end px-4 py-2 border-t border-border-soft">
             <SaveAction savedId={savedId} onSave={onSave} />
           </div>
         )}
@@ -206,7 +229,7 @@ export function TranslationBubble({
         'rounded-xl border border-border-soft bg-background/95 backdrop-blur-xl shadow-xl',
         'animate-in fade-in zoom-in-95 duration-150',
       )}
-      style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight }}
+      style={{ width: bubbleW, left: clampedX, top: topPx, transform, maxHeight, ...exitStyle }}
       onWheel={(e) => e.stopPropagation()}
       onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
     >
@@ -235,7 +258,7 @@ export function TranslationBubble({
 
       {/* ── Fixed footer: save action ── */}
       {result && !loading && (
-        <div className="flex justify-end px-3 pb-2.5 pt-1.5 shrink-0">
+        <div className="motion-enter flex justify-end px-3 pb-2.5 pt-1.5 shrink-0">
           <SaveAction savedId={savedId} onSave={onSave} />
         </div>
       )}

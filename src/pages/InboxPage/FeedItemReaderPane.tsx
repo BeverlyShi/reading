@@ -453,21 +453,20 @@ function FeedArticlePane({
           />
           {/* 没有「复制」：条目是临时 Book（`feed:` 前缀，库里没有这一行），
               带出处也跳不回来，不如照常复制（见 lib/readerCopy） */}
-          {bubble.showActionBar && (
-            <SelectionActionBar
-              x={bubble.x}
-              y={bubble.y}
-              yBottom={bubble.yBottom}
-              containerWidth={containerWidth}
-              containerHeight={containerHeight}
-              onTranslate={() => void runTranslate()}
-              onSave={() => void saveHighlight()}
-              hint={t('reader.excerptHint')}
-              onAskAi={aiCompanionAvailable() && item ? () => {
-                if (askAiAbout(bubble.selectedText ?? '', { kind: 'feed_item', title: item.title, short_id: feedItemShortId(item.id) })) closeBubble();
-              } : undefined}
-            />
-          )}
+          <SelectionActionBar
+            open={bubble.showActionBar}
+            x={bubble.x}
+            y={bubble.y}
+            yBottom={bubble.yBottom}
+            containerWidth={containerWidth}
+            containerHeight={containerHeight}
+            onTranslate={() => void runTranslate()}
+            onSave={() => void saveHighlight()}
+            hint={t('reader.excerptHint')}
+            onAskAi={aiCompanionAvailable() && item ? () => {
+              if (askAiAbout(bubble.selectedText ?? '', { kind: 'feed_item', title: item.title, short_id: feedItemShortId(item.id) })) closeBubble();
+            } : undefined}
+          />
           <TranslationBubble
             bubble={bubble}
             containerWidth={containerWidth}

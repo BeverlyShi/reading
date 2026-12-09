@@ -13,6 +13,7 @@
  */
 
 import { useMemo, useState } from 'react';
+import { MOTION, usePresence } from '@/lib/motion';
 import { ArrowDown, ArrowUp, ChevronDown, Hash, ListFilter, Plus, Search, Trash2, X } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
@@ -36,6 +37,7 @@ import { createTopicWithMaterials, moveMaterials } from '@/components/materials/
 import { useTranslation } from 'react-i18next';
 import i18n from '@/i18n';
 import { useBooks, useWikiStructure } from '@/hooks/data';
+import { useListMotion } from '@/lib/listMotion';
 
 /** 表头与行共用的列宽 */
 const COL_TOPIC = 'w-[240px] shrink-0 max-[760px]:hidden';
@@ -84,6 +86,8 @@ export function TriagePage({ onOpenBook }: {
   // 放进主题 / 删掉的资料不再算在选择里
   const selected = useMemo(() => picked.filter(id => books.some(book => book.id === id)), [picked, books]);
   const toggleSelect = (id: string) => setPicked(list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]));
+  // 放进主题 / 删掉几行：下面的行 FLIP 补位，新出现的行淡入；首次加载、搜索筛选换出一大片时不动
+  const { ref: rowsRef, entering } = useListMotion<HTMLDivElement>(rows.map(book => book.id));
   const allOn = rows.length > 0 && rows.every(book => selected.includes(book.id));
 
   const moveTo = (bookIds: string[], targetRel: string) => {
@@ -94,6 +98,8 @@ export function TriagePage({ onOpenBook }: {
     if (!root) return;
     void createTopicWithMaterials(root, title, bookIds).then(ok => { if (ok) setPicked([]); });
   };
+  // 底部浮条：上浮 300ms 进场，清空后下沉淡出 200ms 再卸（浮条上不报数，退场途中照常画）
+  const bulkBar = usePresence(selected.length > 0, MOTION.exitPanel);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col bg-background">
@@ -133,7 +139,7 @@ export function TriagePage({ onOpenBook }: {
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto pb-[110px]">
-        <div role="table" aria-label={t('triage.title')}>
+        <div ref={rowsRef} role="table" aria-label={t('triage.title')}>
           <div role="row" className="flex h-8 items-center gap-3 border-b border-border-soft px-6 text-meta text-muted-foreground">
             <button
               type="button"
@@ -174,10 +180,12 @@ export function TriagePage({ onOpenBook }: {
                 key={book.id}
                 role="row"
                 data-material-row={book.id}
+                data-flip-key={book.id}
                 data-selected={on || undefined}
                 className={cn(
                   'group flex h-10 items-center gap-3 border-b border-border-soft px-6',
                   on ? 'bg-primary/6' : 'hover:bg-hover',
+                  entering.has(book.id) && 'motion-enter',
                 )}
               >
                 <button
@@ -264,11 +272,12 @@ export function TriagePage({ onOpenBook }: {
         </div>
       </div>
 
-      {selected.length > 0 && (
+      {bulkBar.mounted && (
         <div
           role="toolbar"
           aria-label={t('page.bulkActions')}
-          className="absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-foreground p-1 text-xs whitespace-nowrap text-background shadow-[0_12px_32px_rgba(0,0,0,.22)] animate-in fade-in-0 slide-in-from-bottom-2 duration-300 motion-reduce:animate-none"
+          data-state={bulkBar.state}
+          className="motion-rise absolute bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-0.5 rounded-xl bg-foreground p-1 text-xs whitespace-nowrap text-background shadow-[0_12px_32px_rgba(0,0,0,.22)]"
         >
           <DropdownMenu open={bulkPicker} onOpenChange={setBulkPicker}>
             <DropdownMenuTrigger className="flex h-7 items-center gap-1.5 rounded-md px-2.5 outline-hidden hover:bg-background/12 focus-visible:ring-2 focus-visible:ring-ring data-[popup-open]:bg-background/12">

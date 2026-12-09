@@ -23,6 +23,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { PanelLeftClose } from "@/components/ui/icons"
+import { EASE_OUT, MOTION, prefersReducedMotion } from "@/lib/motion"
 
 const SIDEBAR_COOKIE_NAME = "sidebar_state"
 const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7
@@ -30,6 +31,30 @@ const SIDEBAR_WIDTH = "16rem"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
+
+/**
+ * 开合动画（照 TopicTreeColumn 的 FLIP，只动 transform / opacity，lint local/no-layout-transition 守着）：
+ * 占位宽度与侧栏宽度一次跳到终值（整个主区只排一次版），再补出过渡——
+ * - 主区（SidebarInset）从旧的左边用 translateX 滑到新位置；
+ * - 侧栏底色是一块靠右对齐、宽恒为展开宽的底板（sidebar-backdrop），用同一条曲线、同样的位移滑动，右边缘始终贴着主区左边；
+ * - 侧栏内容：展开时跟着底板从左边滑进并淡入；收起时（窄栏内容）只淡入。
+ * 旧位置在 setOpen 改值之前量（含正在播的动画位移，连点时接得上），新位置在提交后的 layout effect 里量，都在绘制之前。
+ * 拖分界线时（外层挂 data-resizing，见 usePanelResize）宽度本来就跟手，吸附开合直接到位；系统开了「减少动态效果」也不播。
+ */
+const SIDEBAR_COLLAPSE_MS = MOTION.exitPanel
+const SIDEBAR_EXPAND_MS = MOTION.panel
+
+type SidebarFlipFrom = { open: boolean; backdrop: number; inset: number | null }
+
+function sidebarParts(wrapper: HTMLElement | null) {
+  if (!wrapper) return null
+  const container = wrapper.querySelector<HTMLElement>(':scope > [data-slot="sidebar"] > [data-slot="sidebar-container"]')
+  const backdrop = container?.querySelector<HTMLElement>(':scope > [data-slot="sidebar-backdrop"]')
+  const inner = container?.querySelector<HTMLElement>(':scope > [data-slot="sidebar-inner"]')
+  const inset = wrapper.querySelector<HTMLElement>(':scope > [data-slot="sidebar-inset"]')
+  if (!backdrop || !inner) return null
+  return { backdrop, inner, inset }
+}
 
 type SidebarContextProps = {
   state: "expanded" | "collapsed"
@@ -75,9 +100,50 @@ function SidebarProvider({
   // We use openProp and setOpenProp for control from outside the component.
   const [_open, _setOpen] = React.useState(defaultOpen)
   const open = openProp ?? _open
+
+  // ── 开合动画（FLIP，见文件开头）──
+  const wrapperRef = React.useRef<HTMLDivElement | null>(null)
+  /** 开合前底板与主区的左边；null = 这次不做动画 */
+  const flipFrom = React.useRef<SidebarFlipFrom | null>(null)
+  const running = React.useRef<Animation[]>([])
+  const measureBeforeToggle = React.useCallback((nextOpen: boolean) => {
+    const wrapper = wrapperRef.current
+    const parts = sidebarParts(wrapper)
+    const animate = parts && !prefersReducedMotion() && !wrapper?.hasAttribute("data-resizing")
+    flipFrom.current = animate
+      ? { open: nextOpen, backdrop: parts.backdrop.getBoundingClientRect().left, inset: parts.inset?.getBoundingClientRect().left ?? null }
+      : null
+  }, [])
+  const mountedRef = React.useRef(false)
+  React.useLayoutEffect(() => {
+    if (!mountedRef.current) { mountedRef.current = true; return }
+    for (const animation of running.current) animation.cancel()
+    running.current = []
+    const from = flipFrom.current
+    flipFrom.current = null
+    const parts = sidebarParts(wrapperRef.current)
+    if (!from || from.open !== open || !parts || typeof parts.backdrop.animate !== "function") return
+    const options: KeyframeAnimationOptions = { duration: open ? SIDEBAR_EXPAND_MS : SIDEBAR_COLLAPSE_MS, easing: EASE_OUT }
+    const slide = (el: HTMLElement, dx: number, extra: Keyframe[] = [{}, {}]) => {
+      if (Math.abs(dx) <= 0.5) return 0
+      running.current.push(el.animate([{ transform: `translateX(${dx}px)`, ...extra[0] }, { transform: "none", ...extra[1] }], options))
+      return dx
+    }
+    const dx = slide(parts.backdrop, from.backdrop - parts.backdrop.getBoundingClientRect().left)
+    if (parts.inset && from.inset !== null) slide(parts.inset, from.inset - parts.inset.getBoundingClientRect().left)
+    if (open && dx !== 0) {
+      // 展开：内容跟着底板从左边滑进来并淡入，右边缘不越过底板
+      slide(parts.inner, dx, [{ opacity: 0 }, { opacity: 1 }])
+    } else {
+      // 收起：窄栏内容就在终位，只淡入
+      running.current.push(parts.inner.animate([{ opacity: 0 }, { opacity: 1 }], { duration: MOTION.micro, easing: EASE_OUT }))
+    }
+  }, [open])
+
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value
+      if (openState !== open) measureBeforeToggle(openState)
       if (setOpenProp) {
         setOpenProp(openState)
       } else {
@@ -87,7 +153,7 @@ function SidebarProvider({
       // This sets the cookie to keep the sidebar state.
       document.cookie = `${SIDEBAR_COOKIE_NAME}=${openState}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`
     },
-    [setOpenProp, open]
+    [setOpenProp, open, measureBeforeToggle]
   )
 
   // Helper to toggle the sidebar.
@@ -145,6 +211,7 @@ function SidebarProvider({
           className
         )}
         {...props}
+        ref={wrapperRef}
       >
         {children}
       </div>
@@ -220,7 +287,7 @@ function Sidebar({
       <div
         data-slot="sidebar-gap"
         className={cn(
-          "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-out",
+          "relative w-(--sidebar-width) bg-transparent",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
           variant === "floating" || variant === "inset"
@@ -232,7 +299,7 @@ function Sidebar({
         data-slot="sidebar-container"
         data-side={side}
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-out data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
+          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) data-[side=left]:left-0 data-[side=left]:group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)] data-[side=right]:right-0 data-[side=right]:group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)] md:flex",
           // Adjust the padding for floating and inset variants.
           variant === "floating" || variant === "inset"
             ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -241,10 +308,23 @@ function Sidebar({
         )}
         {...props}
       >
+        {/* 底色底板：靠右对齐、宽恒为展开宽，收起时多出来的部分伸到窗外看不见；开合时用 transform 滑，右边缘贴着主区（见文件开头）。
+            floating / inset 两种变体的底色仍画在内层（圆角、阴影），底板透明 */}
+        <div
+          data-slot="sidebar-backdrop"
+          aria-hidden="true"
+          className={cn(
+            "pointer-events-none absolute inset-y-0 -z-10 w-(--sidebar-width) group-data-[side=left]:right-0 group-data-[side=right]:left-0",
+            variant === "sidebar" && "bg-sidebar"
+          )}
+        />
         <div
           data-sidebar="sidebar"
           data-slot="sidebar-inner"
-          className="flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+          className={cn(
+            "flex size-full flex-col group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border",
+            variant !== "sidebar" && "bg-sidebar"
+          )}
         >
           {children}
         </div>
@@ -291,7 +371,7 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
       onClick={toggleSidebar}
       title="Toggle Sidebar"
       className={cn(
-        "absolute inset-y-0 z-20 hidden w-4 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",
+        "absolute inset-y-0 z-20 hidden w-4 transition-colors ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:start-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex ltr:-translate-x-1/2 rtl:-translate-x-1/2",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",
         "[[data-side=left][data-state=collapsed]_&]:cursor-e-resize [[data-side=right][data-state=collapsed]_&]:cursor-w-resize",
         "group-data-[collapsible=offcanvas]:translate-x-0 group-data-[collapsible=offcanvas]:after:left-full hover:group-data-[collapsible=offcanvas]:bg-sidebar",
@@ -402,7 +482,7 @@ function SidebarGroupLabel({
     props: mergeProps<"div">(
       {
         className: cn(
-          "flex h-8 shrink-0 items-center rounded-md px-2 text-meta text-sidebar-foreground/70 ring-sidebar-ring outline-hidden transition-[margin,opacity] duration-200 ease-linear group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-3.5 [&>svg]:stroke-[1.25] [&>svg]:shrink-0",
+          "flex h-8 shrink-0 items-center rounded-md px-2 text-meta text-sidebar-foreground/70 ring-sidebar-ring outline-hidden group-data-[collapsible=icon]:-mt-8 group-data-[collapsible=icon]:opacity-0 focus-visible:ring-2 [&>svg]:size-3.5 [&>svg]:stroke-[1.25] [&>svg]:shrink-0",
           className
         ),
       },
@@ -477,7 +557,7 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 const sidebarMenuButtonVariants = cva(
-  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-ui ring-sidebar-ring outline-hidden transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&_svg]:size-3.5 [&_svg]:stroke-[1.25] [&_svg]:shrink-0 [&>span:last-child]:truncate",
+  "peer/menu-button group/menu-button flex w-full items-center gap-2 overflow-hidden rounded-md p-2 text-left text-ui ring-sidebar-ring outline-hidden group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-2 active:bg-sidebar-accent active:text-sidebar-accent-foreground disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground [&_svg]:size-3.5 [&_svg]:stroke-[1.25] [&_svg]:shrink-0 [&>span:last-child]:truncate",
   {
     variants: {
       variant: {

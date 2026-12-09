@@ -33,6 +33,7 @@ export function SettingsContent({
   onSaveProxyToken,
 }: SettingsContentProps) {
   const { t } = useTranslation(['settings', 'common']);
+  const fontSizeIndex = (READER_FONT_SIZES as readonly number[]).indexOf(fontSize);
   return (
     <>
       {/* Header */}
@@ -57,7 +58,7 @@ export function SettingsContent({
                 style={{ fontFamily: f.value }}
                 onClick={() => onFontFamily(f.value)}
                 className={cn(
-                  'h-8 px-3 rounded-md text-ui border transition-all text-left truncate',
+                  'h-8 px-3 rounded-md text-ui border transition-colors text-left truncate',
                   fontFamily === f.value
                     ? 'border-primary/50 bg-primary/8 text-primary'
                     : 'border-border-soft bg-hover hover:bg-hover text-fg-2'
@@ -74,21 +75,36 @@ export function SettingsContent({
         {/* Font size */}
         <div>
           <p className="text-meta text-muted-foreground mb-2">{t('fontSize')}</p>
-          <div className="flex gap-1">
-            {READER_FONT_SIZES.map(size => (
-              <button
-                key={size}
-                onClick={() => onFontSize(size)}
-                className={cn(
-                  'flex-1 h-7 rounded-md text-meta transition-all',
-                  fontSize === size
-                    ? 'bg-primary text-primary-foreground'
-                    : 'bg-hover hover:bg-hover text-fg-2'
-                )}
-              >
-                {size}
-              </button>
-            ))}
+          {/* 三层：底下一排静止的灰块，中间一块选中色滑块（translateX 150ms 挪到选中格，不让底色跳），上面是透明按钮。
+              滑块宽 = 一格宽；translateX 的百分比按滑块自身宽算，每挪一格 = 100% + 间距 4px */}
+          <div className="relative">
+            <div aria-hidden="true" className="absolute inset-0 flex gap-1">
+              {READER_FONT_SIZES.map(size => <div key={size} className="flex-1 rounded-md bg-hover" />)}
+            </div>
+            {fontSizeIndex >= 0 && (
+              <div
+                aria-hidden="true"
+                className="absolute inset-y-0 left-0 rounded-md bg-primary transition-transform duration-(--motion-micro) ease-(--ease-out) motion-reduce:transition-none"
+                style={{
+                  width: `calc((100% - ${(READER_FONT_SIZES.length - 1) * 4}px) / ${READER_FONT_SIZES.length})`,
+                  transform: `translateX(calc(${fontSizeIndex} * (100% + 4px)))`,
+                }}
+              />
+            )}
+            <div className="relative flex gap-1">
+              {READER_FONT_SIZES.map(size => (
+                <button
+                  key={size}
+                  onClick={() => onFontSize(size)}
+                  className={cn(
+                    'flex-1 h-7 rounded-md text-meta transition-colors',
+                    fontSize === size ? 'text-primary-foreground' : 'text-fg-2'
+                  )}
+                >
+                  {size}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 

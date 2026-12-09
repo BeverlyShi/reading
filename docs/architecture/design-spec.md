@@ -231,10 +231,26 @@ shadcn 底座里的 `shadow-sm / md / lg` 保留。不写 `shadow-[…]` 任意�
 
 ## 7. 动效
 
-- 时长三档：150ms 微反馈（变色、淡入淡出、按下）/ 300ms 展开出现（面板、浮条、宽度变化）/ 450ms 入场揭晓（文件夹翻盖、地图揭晓）；超 600ms 需单独讨论。shadcn 底座弹层的 100ms 保留。
-- 缓动两条：标准 `cubic-bezier(.22,1,.36,1)`；回弹「盖章」`cubic-bezier(.34,1.56,.64,1)`，只用于一次性确认时刻。
-- 性能红线：只动 `opacity` / `transform` / `background-position`。
-- 可访问性红线：循环动画必须带 `prefers-reduced-motion` 降级。
+单一真源：CSS 变量 `--motion-*` / `--ease-*`（`App.css` 的 `:root`）与 `src/lib/motion.ts` 的 `MOTION`、`EASE_*`，两边数字一致；新代码不再手写时长和曲线。
+
+- 时长三档（进场）：150ms 微反馈（变色、淡入淡出、按下、标签）/ 300ms 展开出现（面板、浮条）/ 450ms 入场揭晓（文件夹翻盖、地图揭晓）；超 600ms 需单独讨论。shadcn 底座弹层的 100ms 保留。
+- 退场比进场快，约 2/3：微反馈 100ms、面板 200ms。**有进场就要有退场**：自写的浮层、面板、卡片关时用 `usePresence` 保持挂载播完再卸（base-ui 底座本来就这样）。
+- 缓动三条：标准 `--ease-out` `cubic-bezier(.22,1,.36,1)`（进场、FLIP 位移）；退场 `--ease-in` `cubic-bezier(.4,0,1,1)`；回弹「盖章」`--ease-stamp` `cubic-bezier(.34,1.56,.64,1)`，只用于一次性确认时刻。
+- 性能红线：只动 `opacity` / `transform` / `background-position`。宽高、上下左右、margin / padding、`grid-template-*`、`clip-path` 都不做过渡（lint `local/no-layout-transition` 拦）；尺寸变化一步到位，用 FLIP（`flipFrom` / `useFlipList`）补位移。虚拟列表不用 Motion 的 `AnimatePresence mode="popLayout"`；不用 View Transitions；不做两个页面的交叉淡化。
+- 可访问性红线：系统开了「减少动态效果」时，位移、缩放、FLIP 全部跳过，只留 ≤100ms 的透明度（`.motion-*` 类与 `motionMs()` 已内置）；循环动画停在静止帧。
+- 不动的：空状态与内容互换、首次启动与窗口恢复、数据刷新后的数字、预览标签换内容。
+
+### 7.2 动效工具类
+
+配 `usePresence(open, 退场毫秒)` 给的 `data-state="open|closed"` 用：
+
+| 类 | 进 / 退 | 用在哪 |
+|---|---|---|
+| `motion-pop` | 150 / 100，scale .98 + 淡，原点由 `origin-*` 定 | 小浮层、浮条、卡片 |
+| `motion-fade` | 150 / 100，只淡 | 子面板、提示 |
+| `motion-drop` | 150 / 100，translateY -4px | 从上落下的面板（目录、笔记） |
+| `motion-rise` | 300 / 200，translateY 8px | 底部批量选择条 |
+| `motion-enter` | 150，只有进场 | 页面切换、加载后结果出现 |
 - 节奏：呼吸 1.8s / 流光 4s。助手「正在思考」的流光字是唯一允许的渐变文字。
 
 ### 7.1 加载（2026-10-22，照原型「加载遮罩」方案 A）

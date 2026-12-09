@@ -61,13 +61,14 @@ export function NoteCard({ highlight, onSave, onCancel, registerFlush }: {
         }}
       />
       <div className="flex items-center gap-2 px-3 pt-1 pb-3">
+        {/* 有了笔记才出现的删除钮：淡入 150ms，不突然冒出来 */}
         {highlight.note && (
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label={t('highlight.deleteNote')}
             title={t('highlight.deleteNote')}
-            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            className="motion-enter text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
             onClick={() => onSave('')}
           >
             <Trash2 className="size-3" />

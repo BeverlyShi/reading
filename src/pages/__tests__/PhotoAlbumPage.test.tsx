@@ -4,7 +4,7 @@
  *
  * photoService 的读库打桩（store 用真的），文档头桩掉（它牵连 wiki 索引与主题归属）。
  */
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Book } from '@/types/book';
 import type { AlbumVideo, Photo } from '@/services/photoService';
@@ -160,7 +160,8 @@ describe('PhotoAlbumPage', () => {
       expect(screen.queryByRole('dialog')).toBeNull();
       fireEvent.click(circleOf('p1'));
       fireEvent.click(circleOf('p2'));
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
     });
 
     it('Shift 点圆圈按页面顺序区间选（视频卡排在当天照片前）', async () => {
@@ -191,7 +192,8 @@ describe('PhotoAlbumPage', () => {
       fireEvent.click(circleOf('p4'));
       fireEvent.keyDown(document.body, { key: 'Escape' });
       expect(isOn('p1') || isOn('p4')).toBe(false);
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
     });
 
     it('删除走确认框，确认后调 store 的 deletePhotos（照片与视频分开）', async () => {
@@ -209,7 +211,8 @@ describe('PhotoAlbumPage', () => {
         fireEvent.click(within(dialog).getByRole('button', { name: '删除' }));
       });
       expect(deletePhotos).toHaveBeenCalledWith({ albumId: 'album', photoIds: ['p1'], videoBookIds: ['vid'] });
-      expect(bar()).toBeNull();
+      // 浮条有 200ms 退场，播完才卸
+      await waitFor(() => expect(bar()).toBeNull());
     });
 
     it('空白处按下拖动出框，松开后选中与框相交的格子', async () => {

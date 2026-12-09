@@ -10,6 +10,12 @@ function Progress({
   value,
   ...props
 }: ProgressPrimitive.Root.Props) {
+  // 进度用 translateX 表示（整条铺满、向左推出轨道外），不逐帧改 width；轨道 overflow 裁掉推出去的部分，静止时与按宽度画的一样
+  const min = props.min ?? 0
+  const max = props.max ?? 100
+  const pct = typeof value === "number" && Number.isFinite(value) && max > min
+    ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100))
+    : null
   return (
     <ProgressPrimitive.Root
       value={value}
@@ -19,7 +25,7 @@ function Progress({
     >
       {children}
       <ProgressTrack>
-        <ProgressIndicator />
+        <ProgressIndicator style={pct == null ? undefined : { width: "100%", transform: `translateX(${pct - 100}%)` }} />
       </ProgressTrack>
     </ProgressPrimitive.Root>
   )
@@ -45,7 +51,7 @@ function ProgressIndicator({
   return (
     <ProgressPrimitive.Indicator
       data-slot="progress-indicator"
-      className={cn("h-full bg-primary transition-all", className)}
+      className={cn("h-full bg-primary transition-transform", className)}
       {...props}
     />
   )

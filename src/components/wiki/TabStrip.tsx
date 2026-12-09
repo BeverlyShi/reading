@@ -30,15 +30,20 @@
  * 速递这条仍在、一个标签都没有。主题的标签条是页面最上面一行（`topRow`），停在首页时整条不出
  * （WikiPageShell 不挂它，标签都还记着，再开任一篇时一起回来）。状态机不动——main 照旧存在、钉住、关不掉，
  * 「关掉最后一个标签落回 main」全靠它；藏掉之后 DOM 少一格，拖拽落点按 domIndexToTabIndex 补回来。
+ *
+ * 开关动效（useTabStripMotion，design-spec §7）：关掉标签，其余挪了位置的从旧位置 FLIP 滑过去（translateX 150ms）；
+ * 新开的标签淡入 150ms（只淡）。被关的那个直接消失（留着挂载会搅乱拖拽）。预览标签换内容（同一格一减一加）不动；
+ * 拖动中、松手那一下（含跨栏移走）不动——让位已经用 transform 演过了。
  */
 
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ChevronLeft, ChevronRight, List, X } from '@/components/ui/icons';
 import { toast } from 'sonner';
 import { useTranslation } from 'react-i18next';
 import { pageTitleFromRel } from '@/services/wiki/refClipboard';
 import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
+import { EASE_OUT, MOTION, flipFrom, motionMs } from '@/lib/motion';
 import { useWikiIndexStore } from '@/stores/wikiIndexStore';
 import {
   ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger,
@@ -136,6 +141,7 @@ export function TabStrip({
   // 点 ✕ 关掉一个后宽度先钉住不动，鼠标离开标签条再重排——下一个 ✕ 正好落在指针底下，能连着点
   const [frozenWidth, setFrozenWidth] = useState<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  useTabStripMotion(listRef, pane.id, pane.tabs.filter(tab => !(hideMain && tab.main)).map(tab => tab.id).join('\n'), !!drag, frozenWidth);
   useEffect(() => {
     const el = listRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
     el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
@@ -230,6 +236,99 @@ export function TabStrip({
       )}
     </div>
   );
+}
+
+/** 松手后这么久之内的增删都当拖拽收尾，不演（派发若晚一拍也兜得住） */
+const DROP_SETTLE_MS = 250;
+
+/**
+ * 标签开关动效。每次（非拖动中的）提交后记下各标签的布局位置；下一次标签集合变化时拿它当「旧位置」：
+ * - 只少不多、剩下的先后没变：挪了位置的 FLIP 横滑过去
+ * - 只多不少：新标签淡入
+ * - 其余（预览换内容、重排、拖拽收尾、换栏）：只更新记录
+ * 窗口 / 侧栏变宽窄不触发重渲，靠 ResizeObserver 在标签条尺寸变化时补记一次，免得拿陈旧位置算位移。
+ */
+function useTabStripMotion(listRef: RefObject<HTMLDivElement | null>, paneId: string, idsKey: string, dragging: boolean, frozenWidth: number | null) {
+  const last = useRef<{ paneId: string; ids: string[]; rects: Map<string, number> } | null>(null);
+  const wasDragging = useRef(false);
+  const dragEndedAt = useRef(0);
+  const running = useRef(new Map<string, Animation>());
+
+  const tabEls = () => [...(listRef.current?.querySelectorAll<HTMLElement>('[role="tab"][data-tab-id]') ?? [])];
+  /** 布局位置：在飞的 FLIP 先当没有（getBoundingClientRect 会把 transform 算进去） */
+  const measure = () => {
+    const rects = new Map<string, number>();
+    for (const el of tabEls()) rects.set(el.dataset.tabId!, el.getBoundingClientRect().left - inflight(el));
+    return rects;
+  };
+  /** 正在播的 FLIP 此刻把元素推开了多少（只有自己起的动画会带 transform：拖动中不量，让位的 transform 已归零） */
+  const inflight = (el: HTMLElement) => {
+    const anim = running.current.get(el.dataset.tabId!);
+    if (!anim || anim.playState !== 'running') return 0;
+    const transform = getComputedStyle(el).transform;
+    return transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).m41 : 0;
+  };
+
+  useLayoutEffect(() => {
+    if (dragging) {
+      // 拖起来时还在滑的停掉：动画的 transform 会盖住跟手 / 让位用的行内 transform
+      wasDragging.current = true;
+      for (const anim of running.current.values()) anim.cancel();
+      running.current.clear();
+      return;
+    }
+    const ids = idsKey ? idsKey.split('\n') : [];
+    const prev = last.current;
+    const settling = wasDragging.current || performance.now() - dragEndedAt.current < DROP_SETTLE_MS;
+    if (wasDragging.current) dragEndedAt.current = performance.now();
+    wasDragging.current = false;
+    const els = tabEls();
+    // 先量完再动：新动画的首帧位移不能混进记录
+    const offsets = new Map(els.map(el => [el.dataset.tabId!, inflight(el)]));
+    const rects = measure();
+    last.current = { paneId, ids, rects };
+    if (!prev || prev.paneId !== paneId || settling) return;
+    const kept = new Set(ids);
+    const before = new Set(prev.ids);
+    const removed = prev.ids.filter(id => !kept.has(id));
+    const added = ids.filter(id => !before.has(id));
+    if (removed.length && !added.length && prev.ids.filter(id => kept.has(id)).join('\n') === idsKey) {
+      for (const el of els) {
+        const id = el.dataset.tabId!;
+        const from = prev.rects.get(id);
+        if (from === undefined) continue;
+        // 从眼睛此刻看到的位置（旧布局 + 还在飞的位移）滑到新布局
+        const dx = from + offsets.get(id)! - rects.get(id)!;
+        running.current.get(id)?.cancel();
+        running.current.delete(id);
+        if (Math.abs(dx) < 1) continue;
+        const anim = flipFrom(el, dx, 0, MOTION.micro, EASE_OUT);
+        if (anim) running.current.set(id, anim);
+      }
+    } else if (added.length && !removed.length) {
+      for (const el of els) {
+        if (!added.includes(el.dataset.tabId!) || typeof el.animate !== 'function') continue;
+        el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(MOTION.micro), easing: EASE_OUT });
+      }
+    }
+  }, [paneId, idsKey, dragging]);
+
+  // ✕ 连点时宽度先钉住、鼠标离开才放开：放开那一下各标签位置变了，补记
+  useLayoutEffect(() => {
+    if (last.current && !dragging) last.current.rects = measure();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [frozenWidth]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(() => {
+      if (last.current && !wasDragging.current) last.current.rects = measure();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 }
 
 function Tab({

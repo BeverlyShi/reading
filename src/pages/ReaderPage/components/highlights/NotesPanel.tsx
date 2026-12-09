@@ -12,6 +12,7 @@ import { X } from '@/components/ui/icons';
 import { Button } from '@/components/ui/button';
 import { HIGHLIGHT_LINE } from '@/lib/highlightStyles';
 import { cn } from '@/lib/utils';
+import type { PresenceState } from '@/lib/motion';
 import type { Highlight } from '@/services/wiki/highlights';
 import { parsePdfRange, parsePosition } from '@/types/reader';
 
@@ -26,12 +27,14 @@ function orderKey(h: Highlight): number {
   return 0;
 }
 
-export function NotesPanel({ highlights, compare, onSelect, onClose }: {
+export function NotesPanel({ highlights, compare, onSelect, onClose, state = 'open' }: {
   highlights: Highlight[];
   /** EPUB 给 CFI 比较；不给就按段号 */
   compare?: (a: Highlight, b: Highlight) => number;
   onSelect: (id: string) => void;
   onClose: () => void;
+  /** usePresence 给的开合态：closed 期间仍挂着播退场（motion-drop），不传就当开着 */
+  state?: PresenceState;
 }) {
   const { t } = useTranslation('reader');
   const panelRef = useRef<HTMLDivElement>(null);
@@ -64,11 +67,13 @@ export function NotesPanel({ highlights, compare, onSelect, onClose }: {
     <div
       ref={panelRef}
       data-wheel-passthrough
+      data-state={state}
       className={cn(
         'absolute top-2 right-2 z-30 flex max-h-[calc(100%-16px)] w-[300px] flex-col overflow-hidden',
         'rounded-2xl border border-white/20 shadow-float',
         'bg-background/55 backdrop-blur-2xl backdrop-saturate-150',
-        'animate-in fade-in slide-in-from-top-2 duration-150 ease-out',
+        // 进 150 从上方落下、退 100 收回（design-spec §7.2）
+        'motion-drop',
       )}
     >
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-white/10 pr-2 pl-4">

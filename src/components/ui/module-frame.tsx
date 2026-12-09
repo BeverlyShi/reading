@@ -85,12 +85,13 @@ export function ModuleFrame({
       </div>
       <div
         id={bodyId}
-        className="grid transition-[grid-template-rows] duration-200 ease-out"
+        className="grid"
         style={{ gridTemplateRows: collapsed ? '0fr' : '1fr' }}
         aria-hidden={collapsed || undefined}
         inert={collapsed || undefined}
       >
-        <div className="min-h-0 overflow-clip">
+        {/* 高度一步到位（不再逐帧过渡 grid-template-rows），展开时内容 150ms 淡入 */}
+        <div className={cn('min-h-0 overflow-clip transition-opacity duration-(--motion-micro) ease-(--ease-out)', collapsed && 'opacity-0')}>
           <div className={bodyClassName}>{children}</div>
         </div>
       </div>

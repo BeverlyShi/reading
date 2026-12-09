@@ -160,11 +160,12 @@ export function EditorBubbleMenu({ editor, kind, suppressed = false, onCite, onA
       style={{ display: suppressed ? 'none' : undefined }}
       className="flex items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
+      {/* 子面板出现时 150ms 淡入（motion-enter），包一层同样的 flex + gap，间距与原来一致 */}
       {pickType && (
-        <>
+        <div className="motion-enter flex items-center gap-0.5">
           <BlockTypePicker editor={editor} />
           <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-border" />
-        </>
+        </div>
       )}
       {items.map((item, i) => {
         const Icon = item.icon;
@@ -270,7 +271,7 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
       className="flex items-center gap-1 rounded-lg border border-border bg-background p-1 shadow-lg"
     >
       {imageSize !== undefined && (
-        <>
+        <div className="motion-enter flex items-center gap-1">
           <div role="group" aria-label={t('media.sizeLabel')} className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
             {IMAGE_SIZES.map(size => (
               <button
@@ -287,7 +288,7 @@ export function MediaBubbleMenu({ editor }: { editor: Editor | null }) {
             ))}
           </div>
           <span aria-hidden className="mx-0.5 h-4 w-px bg-border" />
-        </>
+        </div>
       )}
       <button
         type="button"

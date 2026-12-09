@@ -74,9 +74,10 @@ function BackToTopButton({ scrollRoot, lifted }: { scrollRoot: HTMLElement | nul
       variant="outline"
       onClick={() => scrollRoot.scrollTo({ top: 0, behavior: 'smooth' })}
       className={cn(
-        'absolute left-1/2 z-20 h-7 -translate-x-1/2 rounded-full px-3.5 text-xs text-muted-foreground shadow-float transition-[bottom]',
-        // 浮条 bottom-6、高约 42px：上移到它上面再留一点空
-        lifted ? 'bottom-20' : 'bottom-6',
+        'absolute bottom-6 left-1/2 z-20 h-7 -translate-x-1/2 rounded-full px-3.5 text-xs text-muted-foreground shadow-float transition-[translate,background-color,border-color,color,box-shadow] duration-(--motion-micro) ease-(--ease-out) motion-reduce:transition-colors',
+        // 浮条 bottom-6、高约 42px：上移到它上面再留一点空（bottom-20 的位置，用 translate 挪，不逐帧改 bottom）
+        // 按下时 Button 自带 translate-y-px，抬起状态下要跟着改，不然一按就掉回原位
+        lifted && '-translate-y-14 active:not-aria-[haspopup]:-translate-y-[55px]',
       )}
     >
       {t('page.backToTop')}

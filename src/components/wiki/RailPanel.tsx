@@ -14,6 +14,7 @@ import { Waypoints } from '@/components/ui/icons';
 import { useTranslation } from 'react-i18next';
 import type { WikiPage } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
+import { MOTION, usePresence } from '@/lib/motion';
 import { RelationGraph } from './RelationGraph';
 import { STATUS_DOT, STATUS_LABEL } from './wikiVisuals';
 
@@ -36,6 +37,8 @@ export function RailPanel({ tier, page, isMain, aside, onGraphContainer, onReset
 }) {
   const { t } = useTranslation('map');
   const [open, setOpen] = useState(false);
+  // 悬浮层收起时多挂 100ms 播退场；背板不跟着多挂，关了立刻不再拦点击
+  const layer = usePresence(open, MOTION.exitMicro);
   useEffect(() => { if (revealGraph > 0) setOpen(true); }, [revealGraph]);
   const toggleOpen = () => {
     if (!open) onResetMap?.();
@@ -65,7 +68,7 @@ export function RailPanel({ tier, page, isMain, aside, onGraphContainer, onReset
 
   if (tier === 'full') {
     return (
-      <aside className={cn('w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4 transition-[width] duration-300', className)}>
+      <aside className={cn('w-[400px] shrink-0 h-full overflow-y-auto border-l border-border px-4 py-5 space-y-4', className)}>
         {graphBody()}
       </aside>
     );
@@ -76,7 +79,7 @@ export function RailPanel({ tier, page, isMain, aside, onGraphContainer, onReset
   return (
     <aside
       className={cn(
-        'w-[240px] shrink-0 h-full relative border-l border-border transition-[width] duration-300',
+        'w-[240px] shrink-0 h-full relative border-l border-border',
         className,
       )}
     >
@@ -91,14 +94,16 @@ export function RailPanel({ tier, page, isMain, aside, onGraphContainer, onReset
         {isMain ? aside : <PageBrief page={page} />}
       </div>
 
-      {open && (
-        <>
-          {/* 点层外收起：背板铺满窗口但压在悬浮层下面 */}
-          <div className="fixed inset-0 z-30" onMouseDown={() => setOpen(false)} />
-          <div className="absolute top-3 right-full mr-2 z-40 w-[400px] max-h-[calc(100%-24px)] overflow-y-auto rounded-xl border border-border bg-background shadow-lg p-4 space-y-4">
-            {graphBody(() => setOpen(false))}
-          </div>
-        </>
+      {/* 点层外收起：背板铺满窗口但压在悬浮层下面 */}
+      {open && <div className="fixed inset-0 z-30" onMouseDown={() => setOpen(false)} />}
+      {/* 层贴在右栏左边、顶端对齐，从右上角那一点弹出：进 150 淡入 + 放大，退 100 */}
+      {layer.mounted && (
+        <div
+          data-state={layer.state}
+          className="motion-pop origin-top-right absolute top-3 right-full mr-2 z-40 w-[400px] max-h-[calc(100%-24px)] overflow-y-auto rounded-xl border border-border bg-background shadow-lg p-4 space-y-4"
+        >
+          {graphBody(() => setOpen(false))}
+        </div>
       )}
     </aside>
   );
