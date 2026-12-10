@@ -541,7 +541,9 @@ function App() {
           open={sidebarOpen}
           onOpenChange={changeSidebarOpen}
           style={{ '--sidebar-width': `${sidebarWidth}px`, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
-          className="h-screen min-h-0 bg-background"
+          // overflow-hidden：换页进场时主区往下偏 6px（usePageEnterFade），不夹住的话整页多出 6px 高、窗口冒出竖滚动条，
+          // 主区先被挤窄、动画收尾滚动条消失再弹宽，看着像整页往右一拉（2026-12-10 用户验收时发现）
+          className="h-screen min-h-0 overflow-hidden bg-background"
         >
           <AppSidebar
             width={sidebarWidth}
