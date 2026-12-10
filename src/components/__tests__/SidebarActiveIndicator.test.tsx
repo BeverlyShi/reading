@@ -35,13 +35,26 @@ describe('SidebarActiveIndicator', () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it('换项：从上一项的位置滑过去（只动 transform）', () => {
+  it('换项：从上一项的位置用弹簧滑过去（只动 transform，缓动是弹簧算出的 linear()）', () => {
     const { rerender } = render(<Menu active="a" />);
     rerender(<Menu active="c" />);
     expect(pill().style.transform).toBe('translate(0px, 80px)');
     expect(animate).toHaveBeenCalledWith(
       [{ transform: 'translate(0px, 0px)' }, { transform: 'translate(0px, 80px)' }],
-      expect.objectContaining({ duration: 150 }),
+      expect.objectContaining({ easing: expect.stringMatching(/^linear\(0, /) }),
+    );
+  });
+
+  it('滑到一半又换项：从底块此刻的位置接着滑，不先跳回上一个落点', () => {
+    const { rerender } = render(<Menu active="a" />);
+    animate.mockReturnValueOnce({ cancel: vi.fn(), playState: 'running' } as never);
+    rerender(<Menu active="c" />);
+    const style = vi.spyOn(window, 'getComputedStyle').mockReturnValue({ transform: 'matrix(1, 0, 0, 1, 0, 30)' } as CSSStyleDeclaration);
+    rerender(<Menu active="b" />);
+    style.mockRestore();
+    expect(animate).toHaveBeenLastCalledWith(
+      [{ transform: 'translate(0px, 30px)' }, { transform: 'translate(0px, 40px)' }],
+      expect.anything(),
     );
   });
 
@@ -52,5 +65,22 @@ describe('SidebarActiveIndicator', () => {
     rerender(<Menu active="b" />);
     expect(pill().style.transform).toBe('translate(0px, 40px)');
     expect(animate).toHaveBeenLastCalledWith([{ opacity: 0 }, { opacity: 1 }], expect.objectContaining({ duration: 150 }));
+  });
+});
+
+describe('springEasing', () => {
+  it('从 0 到 1 的折线，snappy 微过冲后回到 1、settle 不过冲；结果缓存', async () => {
+    const { springEasing, SPRING } = await import('@/lib/motion');
+    const parse = (e: string) => e.slice('linear('.length, -1).split(', ').map(Number);
+    const snappy = springEasing(SPRING.snappy);
+    const pts = parse(snappy.easing);
+    expect(pts[0]).toBe(0);
+    expect(pts[pts.length - 1]).toBe(1);
+    expect(Math.max(...pts)).toBeGreaterThan(1);
+    expect(Math.max(...pts)).toBeLessThan(1.03);
+    expect(snappy.duration).toBeGreaterThan(200);
+    expect(snappy.duration).toBeLessThan(450);
+    expect(Math.max(...parse(springEasing(SPRING.settle).easing))).toBeLessThanOrEqual(1);
+    expect(springEasing(SPRING.snappy)).toBe(snappy);
   });
 });

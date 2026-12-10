@@ -1,5 +1,5 @@
 /**
- * 侧栏一级项（概览 / 订阅 / 主题）的选中底块：一块白底卡片从上一项滑到新的一项（150ms，只动 transform）。
+ * 侧栏一级项（概览 / 订阅 / 主题）的选中底块：一块白底卡片用弹簧从上一项滑到新的一项（只动 transform）。
  *
  * 为什么单独一块而不是每个按钮自己亮：按钮各自换底色是「这一项灭、那一项亮」的跳变；一块底块滑过去，
  * 点下去的那一帧就有明确的去向。配合 App 里「先亮侧栏、换页放进可打断渲染」（见 App 的 switchFromSidebar），
@@ -11,7 +11,7 @@
  */
 import { useLayoutEffect, useRef } from 'react';
 import { cn } from '@/lib/utils';
-import { EASE_OUT, MOTION, motionMs, prefersReducedMotion } from '@/lib/motion';
+import { EASE_OUT, MOTION, motionMs, prefersReducedMotion, SPRING, springEasing } from '@/lib/motion';
 
 export function SidebarActiveIndicator({ activeKey, className }: {
   activeKey: string | null;
@@ -47,6 +47,8 @@ export function SidebarActiveIndicator({ activeKey, className }: {
     last.current = { key, x, y };
     // 位置没变（尺寸回调重复报）：别打断正在播的滑动
     if (!animate && prev?.key === key && prev.x === x && prev.y === y && pill.style.opacity === '1') return;
+    // 滑到一半又点了别的：从底块此刻实际所在的位置接着滑，不先跳回上一个落点
+    const from = running.current && running.current.playState === 'running' ? currentTranslate(pill) : prev && { x: prev.x, y: prev.y };
     running.current?.cancel();
     running.current = null;
     const to = `translate(${x}px, ${y}px)`;
@@ -55,11 +57,13 @@ export function SidebarActiveIndicator({ activeKey, className }: {
     pill.style.transform = to;
     pill.style.opacity = '1';
     if (!animate || typeof pill.animate !== 'function') return;
-    if (prev && prev.key !== key) {
+    if (prev && from && prev.key !== key) {
       if (prefersReducedMotion()) return;
+      // 弹簧（SPRING.snappy）：九成路程约 110ms，微微过冲再回正，照 motion.dev 共享布局动画的手感
+      const { easing, duration } = springEasing(SPRING.snappy);
       running.current = pill.animate(
-        [{ transform: `translate(${prev.x}px, ${prev.y}px)` }, { transform: to }],
-        { duration: MOTION.micro, easing: EASE_OUT },
+        [{ transform: `translate(${from.x}px, ${from.y}px)` }, { transform: to }],
+        { duration, easing },
       );
     } else if (!prev) {
       // 从别处（置顶主题、待整理）回到一级项：原地淡入
@@ -97,4 +101,14 @@ export function SidebarActiveIndicator({ activeKey, className }: {
       className={cn('pointer-events-none absolute top-0 left-0 rounded-md bg-background opacity-0 shadow-card', className)}
     />
   );
+}
+
+/** 底块此刻（动画中）实际的平移量 */
+function currentTranslate(el: HTMLElement): { x: number; y: number } | null {
+  const transform = getComputedStyle(el).transform;
+  if (!transform || transform === 'none') return { x: 0, y: 0 };
+  const m = transform.match(/matrix\(([^)]+)\)/);
+  if (!m) return null;
+  const parts = m[1].split(',').map(Number);
+  return { x: parts[4], y: parts[5] };
 }

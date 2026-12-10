@@ -33,7 +33,7 @@ import { importDestDir } from '@/services/sources/bookFolders';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { AppSidebar, readSidebarWidth, SIDEBAR_WIDTH_ICON, writeSidebarWidth, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
-import { EASE_OUT, MOTION, motionMs } from '@/lib/motion';
+import { EASE_OUT, MOTION, motionMs, prefersReducedMotion, SPRING, springEasing } from '@/lib/motion';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BootSplash } from '@/components/BootSplash';
@@ -128,23 +128,43 @@ function pageKindOf(view: AppView): string {
   return view.page === 'tab' ? `tab:${view.tab}` : view.page;
 }
 
+/** 侧栏一级项自上而下的顺序：换页时新页从这个方向浮上来（往下点从下方来，往上点从上方来） */
+const SIDEBAR_ORDER = ['tab:home', 'feeds', 'tab:questions'];
+/** 进场位移（px），design-spec §7.2 motion-enter */
+const PAGE_ENTER_SHIFT = 6;
+
 /**
- * 页面切换的进场淡入（design-spec §7：motion-enter，150ms 只动透明度）：换了一种页时，主区整块从半透明淡到 1。
- * 从 0.5 起而不是从 0 起：从全透明起播，新页面画出来的第一帧是一片空白，看着像「顿一下再闪出来」。
- * 没有退场、不交叉淡化、不位移；启动第一屏不播，同一种页里换参数不播。页面树照旧按条件渲染，不为动画加 key 重挂。
- * 用 WAAPI 打在主区容器上（不是给新页套一层带类名的壳），连点时取消上一段重来。
+ * 页面切换的进场（design-spec §7.2 motion-enter）：换了一种页时，主区整块从 0.4 透明度、偏 6px 的位置用弹簧浮到位
+ * （SPRING.settle，临界阻尼不过冲，九成路程约 160ms），照 motion.dev Smooth Tabs 的内容切换、只留进场。
+ * 侧栏一级项之间按上下方向来；进出详情页（主题页、阅读壳等）只从下方浮上。
+ * 不从全透明起：新页画出的第一帧是一片空白，看着像「顿一下再闪出来」。
+ * 没有退场、不交叉淡化：那要新旧两页同时挂着，重页面（订阅、主题）会更卡。启动第一屏不播，同一种页里换参数不播。
+ * 页面树照旧按条件渲染，不为动画加 key 重挂。用 WAAPI 打在主区容器上、不留 fill（播完 transform 回到 none，
+ * 不长期给主区造一个 fixed 定位的包含块），连点时取消上一段重来。减少动态效果：只淡、不位移、≤100ms。
  */
 function usePageEnterFade<T extends HTMLElement>(kind: string) {
   const ref = useRef<T | null>(null);
   const last = useRef(kind);
   const running = useRef<Animation | null>(null);
   useLayoutEffect(() => {
-    if (last.current === kind) return;
+    const prev = last.current;
+    if (prev === kind) return;
     last.current = kind;
     running.current?.cancel();
     const el = ref.current;
     if (!el || typeof el.animate !== 'function') return;
-    running.current = el.animate([{ opacity: 0.5 }, { opacity: 1 }], { duration: motionMs(MOTION.micro), easing: EASE_OUT });
+    if (prefersReducedMotion()) {
+      running.current = el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: motionMs(MOTION.micro), easing: EASE_OUT });
+      return;
+    }
+    const from = SIDEBAR_ORDER.indexOf(prev);
+    const to = SIDEBAR_ORDER.indexOf(kind);
+    const shift = from >= 0 && to >= 0 && to < from ? -PAGE_ENTER_SHIFT : PAGE_ENTER_SHIFT;
+    const { easing, duration } = springEasing(SPRING.settle);
+    running.current = el.animate(
+      [{ opacity: 0.4, transform: `translateY(${shift}px)` }, { opacity: 1, transform: 'none' }],
+      { duration, easing },
+    );
   }, [kind]);
   return ref;
 }

@@ -147,7 +147,7 @@ ReaderPage 内部的容器 hook 见 [reader.md](reader.md)。
 一级项 **概览 / 订阅 / 主题**，设置在底部；下面一行「待整理」（一直在，有没看过的资料亮红点）；再下面一节「置顶主题」
 （小标题旁「+」新建主题，经 `topicsHomeRequestStore`；固定的主题可拖动排序，主题卡拖进来即固定）。订阅有今天未看条目时带红点。
 高亮：订阅体系亮「订阅」，停在已固定主题上亮那一行，停在待整理亮「待整理」，其余按栈里最近的 tab。
-一级项的白底卡片是一块独立的底块（`components/SidebarActiveIndicator.tsx`），换项时 150ms 滑过去（只动 transform），按钮自己选中时不上底色。
+一级项的白底卡片是一块独立的底块（`components/SidebarActiveIndicator.tsx`），换项时用弹簧（`SPRING.snappy`）滑过去（只动 transform），滑到一半再点从当前位置接着滑；按钮自己选中时不上底色。
 宽度可拖（200–236，拖窄过 140 吸附成 80 宽窄栏），开合与宽度落 localStorage。尺寸与红绿灯几何见文件头注释。
 
 ## 7. 各屏要点

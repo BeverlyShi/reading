@@ -115,3 +115,50 @@ export function useFlipList<T extends HTMLElement>(deps: readonly unknown[], opt
   }, deps);
   return ref;
 }
+
+/**
+ * 弹簧 → WAAPI 的 linear() 缓动（照 motion.dev 共享布局动画的手感：带一点惯性、微微过冲再回正）。
+ * 不引 motion/react：侧栏在首包里，为一个底块把 motion 的组件运行时拉进首包不划算（见 design-patterns「首包按需加载」）。
+ * 数值模拟一遍从 0 到 1 的弹簧，采样成 linear() 的折线；duration 是落定（误差 <0.3%、速度近 0）的时间。
+ *   const { easing, duration } = springEasing(SPRING.snappy);
+ *   el.animate(keyframes, { duration, easing });
+ */
+export interface SpringOptions {
+  stiffness: number;
+  damping: number;
+  mass?: number;
+}
+
+export const SPRING = {
+  /** 选中底块、指示条：阻尼比约 0.75，110ms 走完九成、过冲约 2% 再回正，约 310ms 落定 */
+  snappy: { stiffness: 700, damping: 40 },
+  /** 页面进场的小位移：临界阻尼不过冲，约 160ms 走完九成 */
+  settle: { stiffness: 600, damping: 49 },
+} as const satisfies Record<string, SpringOptions>;
+
+const springCache = new Map<string, { easing: string; duration: number }>();
+
+export function springEasing({ stiffness, damping, mass = 1 }: SpringOptions): { easing: string; duration: number } {
+  const cacheKey = `${stiffness}/${damping}/${mass}`;
+  const cached = springCache.get(cacheKey);
+  if (cached) return cached;
+  const dt = 1 / 240;
+  let x = 0;
+  let v = 0;
+  let t = 0;
+  const samples: number[] = [0];
+  // 最多模拟 2 秒；每 1/60 秒采一个点
+  for (let step = 1; step <= 480; step++) {
+    const a = (stiffness * (1 - x) - damping * v) / mass;
+    v += a * dt;
+    x += v * dt;
+    t += dt;
+    if (step % 4 === 0) samples.push(x);
+    if (Math.abs(1 - x) < 0.003 && Math.abs(v) < 0.05) break;
+  }
+  samples[samples.length - 1] = 1;
+  const round = (n: number) => Math.round(n * 10000) / 10000;
+  const result = { easing: `linear(${samples.map(round).join(', ')})`, duration: Math.round(t * 1000) };
+  springCache.set(cacheKey, result);
+  return result;
+}
