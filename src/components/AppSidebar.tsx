@@ -50,6 +50,7 @@ import { useUnclassifiedBooks } from '@/hooks/useUnclassifiedBooks';
 import { selectPinnedRels, pinTopic, unpinTopic, useTopicPinsStore } from '@/stores/topicPinsStore';
 import { useWikiStructure } from '@/hooks/data';
 import { useFlipList } from '@/lib/motion';
+import { SidebarActiveIndicator } from '@/components/SidebarActiveIndicator';
 
 /** home = 概览（工作台首页），questions = 主题首页，feeds = 订阅 */
 export type TabKey = 'home' | 'questions' | 'feeds';
@@ -84,7 +85,8 @@ const ICON_INSET = 'group-data-[collapsible=icon]:px-6';
 const RAIL_MENU = 'gap-1';
 
 /** 当前一级项：浮起的白块，与主题文件树里当前文件同一个样子 */
-const MAIN_ON = 'h-8 data-active:bg-background data-active:shadow-card data-active:hover:bg-background';
+// 选中的白底卡片由 SidebarActiveIndicator 画（会在几项之间滑动），按钮自己选中时不再上底色
+const MAIN_ON = 'h-8 data-active:bg-transparent data-active:hover:bg-transparent';
 
 /** 置顶主题 / 待整理一行：与一级项同高同字号；选中只加底色，不加粗 */
 const PIN_ROW = 'flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-ui text-sidebar-foreground outline-hidden ring-sidebar-ring hover:bg-sidebar-accent focus-visible:ring-2';
@@ -167,6 +169,7 @@ export function AppSidebar({
   const overviewOn = activeTab === 'home' && !pinOn && !inboxOn;
   const feedsOn = activeTab === 'feeds';
   const topicsOn = activeTab === 'questions' && !pinOn && !inboxOn;
+  const topicsMainOn = topicsOn || (topicsHomeActive && !pinOn);
 
   // ── 拖拽：侧栏里拖动排序；外面拖进来的主题 = 固定 ──
   /** 侧栏内部正在拖的那一行（dragover 阶段拿不到 dataTransfer 的值，自己记着） */
@@ -225,9 +228,9 @@ export function AppSidebar({
     endDrag();
   };
 
-  const mainItem = (label: string, Icon: typeof Rss, on: boolean, onClick: () => void, dot = false, dotLabel = '') => (
+  const mainItem = (key: string, label: string, Icon: typeof Rss, on: boolean, onClick: () => void, dot = false, dotLabel = '') => (
     <SidebarMenuItem>
-      <div className="relative">
+      <div className="relative" data-indicator-key={key}>
         <SidebarMenuButton
           tooltip={label}
           isActive={on}
@@ -266,7 +269,9 @@ export function AppSidebar({
 
       <SidebarContent>
         <SidebarGroup className={cn('px-2.5 pt-1 pb-2', ICON_INSET)}>
-          <SidebarMenu className={RAIL_MENU}>
+          <SidebarMenu className={cn(RAIL_MENU, 'relative')}>
+            {/* 选中底块：必须是第一个子元素，才压在按钮下面 */}
+            <SidebarActiveIndicator activeKey={overviewOn ? 'overview' : feedsOn ? 'feeds' : topicsMainOn ? 'topics' : null} />
             {/* 折叠时展开按钮在红绿灯正下方、当窄栏第一格（灯占满了窄栏那一行，放不下并排），与一级项同一套节奏 */}
             {collapsed && (
               <SidebarMenuItem>
@@ -276,9 +281,9 @@ export function AppSidebar({
                 </SidebarMenuButton>
               </SidebarMenuItem>
             )}
-            {mainItem(t('overview'), LayoutGrid, overviewOn, onOpenOverview)}
-            {mainItem(t('feeds'), Rss, feedsOn, onOpenFeeds, hasNewItems, t('feedsHaveNewItems'))}
-            {mainItem(t('topics'), Hash, topicsOn || (topicsHomeActive && !pinOn), onOpenTopicsHome)}
+            {mainItem('overview', t('overview'), LayoutGrid, overviewOn, onOpenOverview)}
+            {mainItem('feeds', t('feeds'), Rss, feedsOn, onOpenFeeds, hasNewItems, t('feedsHaveNewItems'))}
+            {mainItem('topics', t('topics'), Hash, topicsMainOn, onOpenTopicsHome)}
           </SidebarMenu>
 
           {!collapsed && (

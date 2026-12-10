@@ -1394,8 +1394,9 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
 
   it('首批只画 PAGE_SIZE 条；哨兵以页面滚动容器为根、提前一屏，进入视野就追加一批，画完哨兵撤掉', () => {
     renderPage();
-    expect(PAGE_SIZE).toBe(100);
-    expect(itemIds()).toHaveLength(100);
+    // 一批只够一屏多一点：切到订阅时同步建的就这么多（见 FeedStreamList 头注释）
+    expect(PAGE_SIZE).toBe(24);
+    expect(itemIds()).toHaveLength(PAGE_SIZE);
     expect(sentinel()).toBeInTheDocument();
     // DOM 节点带着 React 的环状引用，别丢进 toMatchObject / toEqual 深比，逐项 toBe
     expect(liveObserver()!.options?.root).toBe(scroller());
@@ -1404,8 +1405,8 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
     expect(liveObserver()!.targets[0]).toBe(sentinel());
 
     reachBottom();
-    expect(itemIds()).toHaveLength(200);
-    reachBottom();
+    expect(itemIds()).toHaveLength(PAGE_SIZE * 2);
+    while (sentinel()) reachBottom();
     expect(itemIds()).toHaveLength(250);
     expect(itemIds()[249]).toBe('n249');
     expect(sentinel()).not.toBeInTheDocument();
@@ -1416,17 +1417,17 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
   it('换筛选 / 换范围：退回第一批、滚回顶部', () => {
     renderPage();
     reachBottom();
-    expect(itemIds()).toHaveLength(200);
+    expect(itemIds()).toHaveLength(PAGE_SIZE * 2);
     scroller().scrollTop = 4000;
 
     act(() => store().setFilters({ q: '标题n' }));
-    expect(itemIds()).toHaveLength(100);
+    expect(itemIds()).toHaveLength(PAGE_SIZE);
     expect(scroller().scrollTop).toBe(0);
 
     reachBottom();
     scroller().scrollTop = 4000;
     act(() => store().setScope({ kind: 'folder', folderId: null }));
-    expect(itemIds()).toHaveLength(100);
+    expect(itemIds()).toHaveLength(PAGE_SIZE);
     expect(scroller().scrollTop).toBe(0);
   });
 
@@ -1457,13 +1458,13 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
     // 正文页不滚动：浏览器会把这个（被 React 复用的）节点的 scrollTop 夹回 0，jsdom 不会，手动模拟
     el.scrollTop = 0;
     rerender(<InboxPage view="list" {...handlers} />);
-    expect(itemIds()).toHaveLength(200);
+    expect(itemIds()).toHaveLength(PAGE_SIZE * 2);
     expect(scroller().scrollTop).toBe(3000);
 
     rerender(<InboxPage view="item" itemId="n150" {...handlers} />);
     act(() => store().setFilters({ status: 'seen' }));
     rerender(<InboxPage view="list" {...handlers} />);
-    expect(itemIds()).toHaveLength(100);
+    expect(itemIds()).toHaveLength(PAGE_SIZE);
     expect(scroller().scrollTop).toBe(0);
     // 250 行来回重渲染四次，机器忙时会擦着默认 5 秒的线，放宽
   }, 15_000);
@@ -1501,7 +1502,7 @@ describe('动态 · 分批渲染与返回顶部', { timeout: 15000 }, () => {
     expect(button).toHaveClass('absolute', 'left-1/2', '-translate-x-1/2', 'bottom-6', 'rounded-full');
     fireEvent.click(button);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: 'smooth' });
-    expect(itemIds()).toHaveLength(200);
+    expect(itemIds()).toHaveLength(PAGE_SIZE * 2);
 
     fireEvent.click(boxOf('n001'));
     expect(bulkBar()).toBeInTheDocument();

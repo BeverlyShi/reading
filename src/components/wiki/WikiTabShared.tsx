@@ -13,10 +13,13 @@ import { FolderPlus } from '@/components/ui/icons';
 import { useWikiStore } from '@/stores/wikiStore';
 import type { WikiEntry } from '@/services/wiki/wikiService';
 
-/** wiki 根 + 文件树（含聚焦自动重列）。两个 tab 共用同一份 store 状态。 */
+/**
+ * wiki 根（挂载时 loadRoot、聚焦时重列树）。两个首页共用同一份 store 状态。
+ * 只订阅根、不订阅树：loadRoot 末尾重列树总给一个新数组，订阅了树的页面每次挂上都会被它整页再渲染一次——
+ * 侧栏切到「主题」时这第二次渲染正撞在进场动效中间（2026-12-10）。要树的地方用 hooks/data 的 useWikiTreeStructure。
+ */
 export function useWikiTree() {
   const root = useWikiStore(s => s.root);
-  const tree = useWikiStore(s => s.tree);
   const loadRoot = useWikiStore(s => s.loadRoot);
   const refreshTree = useWikiStore(s => s.refreshTree);
   const lastRefreshAt = useRef(0);
@@ -35,7 +38,7 @@ export function useWikiTree() {
     return () => window.removeEventListener('focus', onFocus);
   }, [refreshTree]);
 
-  return { root, tree };
+  return { root };
 }
 
 /** 某个目录下直接挂着的 .md 文件（不递归子目录），按名称排。目录不存在就是空数组 */

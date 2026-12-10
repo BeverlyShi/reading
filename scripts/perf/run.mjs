@@ -58,6 +58,11 @@ export const BUDGETS = {
   // 任务 9b：助手直接写盘连写 20 页（界面开着这个主题），界面只收服务推来的批次
   agentWrites: { label: '助手连写 20 页：界面超过 50ms 的长任务（次数/轮）', budget: 0 },
   agentWritesVisible: { label: '助手连写 20 页：第一页落盘到 20 页都进文件树', budget: null },
+  // 侧栏切栏目（2026-12-09）：概览 → 订阅 → 主题循环点，订阅里有本地造的 480 条（首屏一批）。
+  // 反馈 = 点击事件到侧栏高亮换过去的那一帧；最长一帧 = 这次切换期间界面主线程最长的顶层任务（tracing），取 p95
+  sidebarFeedback: { label: '侧栏切栏目：点击到侧栏高亮（中位）', budget: 50 },
+  sidebarSwitchLongest: { label: '侧栏切栏目：期间最长一帧（p95）', budget: 50 },
+  sidebarSwitchContent: { label: '侧栏切栏目：点击到新页画出（中位）', budget: null },
   // 固定场景，暂无预算（另有任务专门处理），只记数字
   openBigPage: { label: '打开 200 节大页面（点击到整页挂上）', budget: null },
   // 知识库服务的 wiki 索引（任务 9a），不起界面：service-index.ts
@@ -251,6 +256,117 @@ async function appRound(round, out) {
   }
 }
 
+// ── 场景：侧栏切栏目（独立启动一次 app，订阅里放本地 RSS 造的条目） ──
+/** 本地 RSS：8 个源各 60 条（标题两行、带图和几段摘要），像真实订阅那样让订阅页首屏是满的 */
+function serveFeeds() {
+  const N_FEEDS = 8, N_ITEMS = 60;
+  const img = '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="450"><rect width="800" height="450" fill="#8ab"/></svg>';
+  const rss = (base, f) => {
+    const items = Array.from({ length: N_ITEMS }, (_, i) => `<item><title>源${f} 条目 ${i} 一个比较长的标题用来占两行的文字内容测试</title>`
+      + `<link>${base}/p/${f}/${i}</link><guid>f${f}-${i}</guid><pubDate>${new Date(Date.now() - (f * N_ITEMS + i) * 3600e3).toUTCString()}</pubDate>`
+      + `<description><![CDATA[<p><img src="${base}/img/${f}-${i}.svg"/></p>${'<p>这是一段摘要正文，模拟真实订阅里的文字内容，长度大概几十个字到一百字。</p>'.repeat(4)}]]></description></item>`).join('');
+    return `<?xml version="1.0"?><rss version="2.0"><channel><title>测试源 ${f}</title><link>${base}/</link>${items}</channel></rss>`;
+  };
+  return new Promise(resolve => {
+    const srv = http.createServer((req, res) => {
+      const base = `http://127.0.0.1:${srv.address().port}`;
+      if (req.url.startsWith('/img/')) return res.writeHead(200, { 'content-type': 'image/svg+xml' }).end(img);
+      const m = req.url.match(/^\/feed\/(\d+)/);
+      if (m) return res.writeHead(200, { 'content-type': 'application/rss+xml' }).end(rss(base, Number(m[1])));
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<html><body>x</body></html>');
+    });
+    srv.listen(0, '127.0.0.1', () => resolve({ srv, urls: Array.from({ length: N_FEEDS }, (_, f) => `http://127.0.0.1:${srv.address().port}/feed/${f}`) }));
+  });
+}
+
+/** 各栏目的「新页画出」条件 */
+const SIDEBAR_READY = {
+  概览: `!!document.querySelector('aside[aria-label="待办与最近"]')?.checkVisibility()`,
+  订阅: `[...document.querySelectorAll('#app-page-panel [data-feed-item]')].some(e => e.checkVisibility())`,
+  主题: `!!document.querySelector('section[aria-label="全部主题"]')?.checkVisibility()`,
+};
+
+async function sidebarRound(round, out) {
+  // 服务拉本地 RSS 不能走代理
+  process.env.NO_PROXY = [process.env.NO_PROXY, '127.0.0.1', 'localhost'].filter(Boolean).join(',');
+  process.env.no_proxy = process.env.NO_PROXY;
+  const { srv, urls } = await serveFeeds();
+  const { app, page } = await launchFresh(WORK);
+  try {
+    await page.getByText('概览', { exact: true }).first().waitFor({ timeout: 60_000 });
+    await dismissOnboarding(page);
+    await page.evaluate(async urls => {
+      const w = /** @type {any} */ (window).wenji;
+      let callId = 1;
+      const call = async (op, args) => {
+        const env = await w.api.call(op, args, callId++);
+        if (!env?.ok) throw new Error(`${op}: ${JSON.stringify(env?.error ?? env)}`);
+        return env.result;
+      };
+      const ids = [];
+      for (const [i, url] of urls.entries()) ids.push((await call('feeds.add', { title: `测试源 ${i}`, url })).id);
+      await call('feeds.refresh', { feedIds: ids });
+    }, urls);
+    await installMeters(page);
+    await page.waitForTimeout(SETTLE_MS);
+    const item = name => page.getByText(name, { exact: true }).first();
+    // 每个栏目先各进一次（首进要等按需加载的屏），再开始量
+    for (const name of ['订阅', '主题', '概览']) {
+      await item(name).click();
+      await page.evaluate(src => /** @type {any} */ (window).__perf.until(src), SIDEBAR_READY[name]);
+      await page.waitForTimeout(800);
+    }
+    const since = await now(page);
+    for (let c = 0; c < 3; c++) {
+      for (const name of ['订阅', '主题', '概览']) {
+        const stop = await startTrace(page);
+        // 从点击事件本身起算（不含 Playwright 送点击的往返）：高亮 = 被点那一项 aria-current 换过去之后的第一帧，
+        // 新页 = 新页条件成立后再过一帧
+        const timing = page.evaluate(([name, ready]) => new Promise((resolve, reject) => {
+          const btn = [...document.querySelectorAll('[data-sidebar="menu-button"]')].find(b => b.textContent.trim().startsWith(name));
+          const pred = new Function(`return (${ready})`);
+          let clickAt = 0, feedback = 0;
+          btn.addEventListener('click', e => { clickAt = e.timeStamp; }, { capture: true, once: true });
+          const deadline = performance.now() + 30_000;
+          // 用 performance.now() 而不是 rAF 给的时间戳：后者是这一帧的垂直同步时刻，长任务卡住时它会早于任务结束
+          const tick = () => {
+            const now = performance.now();
+            if (now > deadline) return reject(new Error('timeout: ' + name));
+            if (clickAt) {
+              if (!feedback && btn.getAttribute('aria-current') === 'page') feedback = now - clickAt;
+              let ok = false;
+              try { ok = !!pred(); } catch { /* 还没出来 */ }
+              if (ok && feedback) return requestAnimationFrame(() => resolve({ feedback, content: performance.now() - clickAt }));
+            }
+            requestAnimationFrame(tick);
+          };
+          requestAnimationFrame(tick);
+        }), [name, SIDEBAR_READY[name]]);
+        await item(name).click();
+        const t = await timing;
+        await page.waitForTimeout(600);
+        const events = await stop();
+        const mains = new Set(events.filter(e => e.ph === 'M' && e.name === 'thread_name' && e.args?.name === 'CrRendererMain').map(e => `${e.pid}:${e.tid}`));
+        const longest = Math.max(0, ...events
+          .filter(e => e.ph === 'X' && mains.has(`${e.pid}:${e.tid}`) && /(^|::)RunTask$/.test(e.name) && e.dur)
+          .map(e => e.dur / 1000));
+        out.sidebarFeedback.push(t.feedback);
+        out.sidebarSwitchContent.push(t.content);
+        out.sidebarSwitchLongest.push(longest);
+      }
+    }
+    out.longTasks.sidebarSwitch.push(...(await longTasksSince(page, since)));
+  } catch (e) {
+    const shot = path.join(HERE, '.results', `fail-sidebar-${Date.now()}.png`);
+    await fs.mkdir(path.dirname(shot), { recursive: true });
+    await page.screenshot({ path: shot }).catch(() => {});
+    throw new Error(`侧栏切栏目第 ${round + 1} 轮失败（截图 ${shot}）：${e.message}`);
+  } finally {
+    await app.close();
+    srv.close();
+  }
+}
+
 // ── 场景：助手流式输出（独立页面，绕开模型） ──
 function serve(dir) {
   return new Promise(resolve => {
@@ -353,11 +469,14 @@ function summarize(out) {
     openPdf: out.openPdf.length ? { ...stats(out.openPdf), value: r1(median(out.openPdf)) } : null,
     pdfDragBusy: out.pdfDragBusy.length ? { ...stats(out.pdfDragBusy), value: r1(pct(out.pdfDragBusy, 0.95)) } : null,
     coldStart: out.coldStart.length ? { ...stats(out.coldStart), value: r1(median(out.coldStart)), rendererMedian: r1(median(out.coldStartRenderer)) } : null,
-    // 助手连写单列一行（agentWrites），不并进这个总数：和任务 9b 之前的基线保持同一口径
-    longTasks: out.rounds ? { value: r1(Object.entries(out.longTasks).filter(([k]) => k !== 'agentWrites').reduce((a, [, v]) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
+    // 助手连写单列一行（agentWrites）、侧栏切栏目有自己的「最长一帧」，都不并进这个总数：和之前的基线保持同一口径
+    longTasks: out.rounds ? { value: r1(Object.entries(out.longTasks).filter(([k]) => k !== 'agentWrites' && k !== 'sidebarSwitch').reduce((a, [, v]) => a + v.length, 0) / out.rounds), byScenario: lt } : null,
     openBigPage: out.openBigPage.length ? { ...stats(out.openBigPage), value: r1(median(out.openBigPage)), } : null,
     agentWrites: out.rounds ? { value: r1(out.longTasks.agentWrites.length / out.rounds), max: out.longTasks.agentWrites.length ? Math.max(...out.longTasks.agentWrites.map(e => e.duration)) : 0 } : null,
     agentWritesVisible: out.agentWritesVisible.length ? { ...stats(out.agentWritesVisible), value: r1(median(out.agentWritesVisible)) } : null,
+    sidebarFeedback: out.sidebarFeedback.length ? { ...stats(out.sidebarFeedback), value: r1(median(out.sidebarFeedback)) } : null,
+    sidebarSwitchLongest: out.sidebarSwitchLongest.length ? { ...stats(out.sidebarSwitchLongest), value: r1(pct(out.sidebarSwitchLongest, 0.95)) } : null,
+    sidebarSwitchContent: out.sidebarSwitchContent.length ? { ...stats(out.sidebarSwitchContent), value: r1(median(out.sidebarSwitchContent)) } : null,
     ...serviceIndexSummary(out.serviceIndex),
     ...serviceQueueSummary(out.serviceQueue),
   };
@@ -383,22 +502,32 @@ function serviceIndexSummary(si) {
 
 async function main() {
   const appScenarios = ['typing', 'typingBusy', 'switchTab', 'openTopic', 'openPdf', 'pdfDragBusy', 'coldStart', 'longTasks', 'openBigPage', 'agentWrites', 'agentWritesVisible'];
-  if (!flag('skip-build') && (appScenarios.some(want) || want('agentStream'))) build();
+  const sidebarScenarios = ['sidebarFeedback', 'sidebarSwitchLongest', 'sidebarSwitchContent'];
+  if (!flag('skip-build') && (appScenarios.some(want) || sidebarScenarios.some(want) || want('agentStream'))) build();
   const out = {
     rounds: 0,
     coldStart: [], coldStartRenderer: [], openTopic: [], openBigPage: [], typing: [], typingBusy: [], switchTab: [], openPdf: [], pdfDragBusy: [], agent: [], agentWritesVisible: [],
-    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], pdfDrag: [], agentWrites: [] },
+    sidebarFeedback: [], sidebarSwitchLongest: [], sidebarSwitchContent: [],
+    longTasks: { openTopic: [], openBigPage: [], typing: [], switchTab: [], openPdf: [], pdfDrag: [], agentWrites: [], sidebarSwitch: [] },
     serviceIndex: null,
     serviceQueue: null,
     notes: new Set(),
   };
-  if (appScenarios.some(want)) {
+  if (appScenarios.some(want) || sidebarScenarios.some(want)) {
     log('生成固定测试库…');
     await prepareGolden(WORK);
+  }
+  if (appScenarios.some(want)) {
     for (let r = 0; r < ROUNDS; r++) {
       log(`真 app 第 ${r + 1}/${ROUNDS} 轮…`);
       await appRound(r, out);
       out.rounds++;
+    }
+  }
+  if (sidebarScenarios.some(want)) {
+    for (let r = 0; r < ROUNDS; r++) {
+      log(`侧栏切栏目第 ${r + 1}/${ROUNDS} 轮…`);
+      await sidebarRound(r, out);
     }
   }
   if (want('agentStream')) await agentScenario(out);

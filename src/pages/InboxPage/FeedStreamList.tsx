@@ -18,6 +18,8 @@
  *
  * 分批渲染（消息最多几千条，一次全画会卡）：先画前 PAGE_SIZE 条，列表底下放一个哨兵，哨兵进入页面滚动容器
  * （页面传进来的 scrollRoot）往下约一屏的范围时再追加一批，直到画完。不报「还有几条」。
+ * 一批只画够一屏多一点（2026-12-09 从 100 降到 24）：切到订阅那一下要同步建完首批，100 条约 3300 个节点，
+ * 云端实测点侧栏到画面有变化要 260ms；首批小了，切过去的开销固定在一屏，下面的由哨兵在之后几帧里一批批补上。
  * - 范围或筛选（页面给的 listKey）一变：条数退回第一批、滚回顶部。
  * - 从正文返回：按 listKey 在模块级记着已加载条数与滚动位置，重新挂载时 key 对得上就恢复，对不上就作废。
  * - 运行环境没有 IntersectionObserver（jsdom）就不分批、直接全画——测分批的用例自己打桩。
@@ -40,6 +42,7 @@ import { useInboxStore } from '@/stores/inboxStore';
 import { CollectSplitButton, useCollectItem, useSavedTopicLabel } from './CollectControls';
 import { FeedAvatar } from './FeedAvatar';
 import { markItemsSeen, unsubscribeFeeds } from './feedActions';
+import { getStreamListView, setStreamListView } from './streamListMemory';
 
 /** 平时隐藏、这一行悬停 / 行内有焦点 / 设备没有悬停能力时出现（行要带 `group`） */
 const REVEAL = cn(
@@ -52,15 +55,10 @@ const HIDE_ON_REVEAL = 'transition-opacity group-hover:opacity-0 group-focus-wit
 const ICON_BTN = 'flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground outline-hidden transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-3';
 
 /** 每批画多少条 */
-export const PAGE_SIZE = 100;
+export const PAGE_SIZE = 24;
 
-/** 最近一次动态列表的样子：哪个范围 + 筛选（listKey）、画到第几条、滚到哪；组件卸载（进正文）后还留着 */
-let lastView: { key: string; limit: number; scrollTop: number } | null = null;
-
-/** 忘掉记着的列表位置（测试在用例之间清场用） */
-export function resetStreamListMemory() {
-  lastView = null;
-}
+// 记着的列表位置在 streamListMemory（点侧栏进订阅时 App 要清它）；测试从这里拿清场函数
+export { resetStreamListMemory } from './streamListMemory';
 
 export function FeedStreamList({
   items, feeds, selected, scrollRoot, listKey, onToggleRow, onFocusFeed, onOpenItem, onOpenBook, empty,
@@ -100,7 +98,7 @@ export function FeedStreamList({
   // ── 分批 ────────────────────────────────────────────────────────────────
   const [paging, setPaging] = useState(() => ({
     key: listKey,
-    limit: lastView?.key === listKey ? lastView.limit : PAGE_SIZE,
+    limit: getStreamListView()?.key === listKey ? getStreamListView()!.limit : PAGE_SIZE,
   }));
   let limit = paging.limit;
   if (paging.key !== listKey) {
@@ -121,7 +119,8 @@ export function FeedStreamList({
     if (!scrollRoot) return;
     if (placedKey.current === null) {
       placedKey.current = listKey;
-      scrollRoot.scrollTop = lastView?.key === listKey ? lastView.scrollTop : 0;
+      const remembered = getStreamListView();
+      scrollRoot.scrollTop = remembered?.key === listKey ? remembered.scrollTop : 0;
       return;
     }
     if (placedKey.current === listKey) return;
@@ -132,7 +131,7 @@ export function FeedStreamList({
   // 记下当前的样子，滚动时跟着更新；用 layout effect，卸载时先于 DOM 移除解绑，不会记到被清空后的位置
   useLayoutEffect(() => {
     if (!scrollRoot) return;
-    const record = () => { lastView = { key: listKey, limit, scrollTop: scrollRoot.scrollTop }; };
+    const record = () => setStreamListView({ key: listKey, limit, scrollTop: scrollRoot.scrollTop });
     record();
     scrollRoot.addEventListener('scroll', record, { passive: true });
     return () => scrollRoot.removeEventListener('scroll', record);

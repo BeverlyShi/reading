@@ -50,6 +50,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { WikiRootPrompt, useWikiTree } from '@/components/wiki/WikiTabShared';
 import { KnowledgeMap } from '@/components/wiki/KnowledgeMap';
+import type { WikiIndex } from '@/services/wiki/wikiIndex';
 import { cn } from '@/lib/utils';
 import { useRelationMap } from '@/components/wiki/useRelationMap';
 import { STATUS_LABEL } from '@/components/wiki/wikiVisuals';
@@ -161,7 +162,10 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
   useEffect(() => {
     if (!root) return;
     let alive = true;
-    legacyGroups().then(next => { if (alive) setGroups(next); }).catch(() => { /* 读不到旧表就不提示 */ });
+    // 多数时候读回来还是空表：内容没变就留着原数组，别让整页白渲染一次（切进主题页时正撞在进场动效里）
+    legacyGroups().then(next => {
+      if (alive) setGroups(prev => (prev.length === 0 && next.length === 0 ? prev : next));
+    }).catch(() => { /* 读不到旧表就不提示 */ });
     return () => { alive = false; };
   }, [root, books]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -455,10 +459,6 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
     }
   }, [root, groups, unclassified, index, books, setMark, refreshAll, prefs.statuses, updateDisplay]);
 
-  // ── 地图 ──
-  const map = useRelationMap(index);
-  const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
-
   // ── 布局 ──
   // 搜索同时搜主题名和资料（标题 / 来源域名）：资料没有跨主题的表了，搜到的资料就落在它所在的主题上
   const q = query.trim().toLowerCase();
@@ -545,21 +545,7 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
           {!root ? (
             <WikiRootPrompt hint={t('home.rootHint')} />
           ) : mapOn ? (
-            <div data-testid="topics-map" className="h-[calc(100vh-82px)] min-h-[420px] overflow-hidden">
-              <div ref={setMapContainer} className="h-full" />
-              {map.root && (
-                <KnowledgeMap
-                  key={map.root}
-                  {...map}
-                  root={map.root}
-                  embedded
-                  container={mapContainer}
-                  onClose={() => {}}
-                  onOpenPage={onOpenPage}
-                  onOpenBook={id => onOpenBook(id)}
-                />
-              )}
-            </div>
+            <TopicsMapPanel index={index} onOpenPage={onOpenPage} onOpenBook={onOpenBook} />
           ) : (
             <>
               {showBanner && (
@@ -605,6 +591,37 @@ export function QuestionsPage({ onOpenPage, onOpenBook }: {
         onOpenChange={setMigrateOpen}
         onConfirm={confirmMigrate}
       />
+    </div>
+  );
+}
+
+/**
+ * 主题首页的地图视图。关系图（useRelationMap）只在打开地图时才建：它挂上就要整库算一遍关系、再去服务批量读书目，
+ * 读回来整页再渲染一次。放在主题首页本体里时，每次从侧栏切到「主题」都白算一遍，第二次渲染正好撞在进场动效中间，
+ * 看着像「顿一下」（2026-12-10 用户验收 PR #841 时发现）。
+ */
+function TopicsMapPanel({ index, onOpenPage, onOpenBook }: {
+  index: WikiIndex;
+  onOpenPage: (rel: string) => void;
+  onOpenBook: (bookId: string) => void;
+}) {
+  const map = useRelationMap(index);
+  const [mapContainer, setMapContainer] = useState<HTMLDivElement | null>(null);
+  return (
+    <div data-testid="topics-map" className="h-[calc(100vh-82px)] min-h-[420px] overflow-hidden">
+      <div ref={setMapContainer} className="h-full" />
+      {map.root && (
+        <KnowledgeMap
+          key={map.root}
+          {...map}
+          root={map.root}
+          embedded
+          container={mapContainer}
+          onClose={() => {}}
+          onOpenPage={onOpenPage}
+          onOpenBook={id => onOpenBook(id)}
+        />
+      )}
     </div>
   );
 }

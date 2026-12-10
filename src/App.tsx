@@ -1,4 +1,4 @@
-import { Fragment, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { Fragment, Suspense, startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 import './App.css';
 import { WorkbenchHomePage } from './pages/WorkbenchHomePage';
@@ -33,12 +33,13 @@ import { importDestDir } from '@/services/sources/bookFolders';
 import { isWikiLayoutV2 } from '@/services/wiki/wikiLayoutFlag';
 import { AppSidebar, readSidebarWidth, SIDEBAR_WIDTH_ICON, writeSidebarWidth, type TabKey } from '@/components/AppSidebar';
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar';
-import { EASE_OUT, MOTION, motionMs } from '@/lib/motion';
+import { EASE_OUT, MOTION, motionMs, prefersReducedMotion, SPRING, springEasing } from '@/lib/motion';
 import { useUpdateStore } from '@/stores/updateStore';
 import { AppTopBar } from '@/components/AppTopBar';
 import { BootSplash } from '@/components/BootSplash';
 import { BranchSwitcher } from '@/components/dev/BranchSwitcher';
 import { publishAppView } from '@/services/appContextService';
+import { resetStreamListMemory } from '@/pages/InboxPage/streamListMemory';
 import { setDiagView } from '@/services/diagSink';
 import { isOutputRel } from '@/services/output/outputService';
 import { outputTopicRels } from '@/services/topics/topicStats';
@@ -127,22 +128,43 @@ function pageKindOf(view: AppView): string {
   return view.page === 'tab' ? `tab:${view.tab}` : view.page;
 }
 
+/** 侧栏一级项自上而下的顺序：换页时新页从这个方向浮上来（往下点从下方来，往上点从上方来） */
+const SIDEBAR_ORDER = ['tab:home', 'feeds', 'tab:questions'];
+/** 进场位移（px），design-spec §7.2 motion-enter */
+const PAGE_ENTER_SHIFT = 6;
+
 /**
- * 页面切换的进场淡入（design-spec §7：motion-enter，150ms 只动透明度）：换了一种页时，主区整块从 0 淡到 1。
- * 没有退场、不交叉淡化、不位移；启动第一屏不播，同一种页里换参数不播。页面树照旧按条件渲染，不为动画加 key 重挂。
- * 用 WAAPI 打在主区容器上（不是给新页套一层带类名的壳），连点时取消上一段重来。
+ * 页面切换的进场（design-spec §7.2 motion-enter）：换了一种页时，主区整块从 0.4 透明度、偏 6px 的位置用弹簧浮到位
+ * （SPRING.settle，临界阻尼不过冲，九成路程约 160ms），照 motion.dev Smooth Tabs 的内容切换、只留进场。
+ * 侧栏一级项之间按上下方向来；进出详情页（主题页、阅读壳等）只从下方浮上。
+ * 不从全透明起：新页画出的第一帧是一片空白，看着像「顿一下再闪出来」。
+ * 没有退场、不交叉淡化：那要新旧两页同时挂着，重页面（订阅、主题）会更卡。启动第一屏不播，同一种页里换参数不播。
+ * 页面树照旧按条件渲染，不为动画加 key 重挂。用 WAAPI 打在主区容器上、不留 fill（播完 transform 回到 none，
+ * 不长期给主区造一个 fixed 定位的包含块），连点时取消上一段重来。减少动态效果：只淡、不位移、≤100ms。
  */
 function usePageEnterFade<T extends HTMLElement>(kind: string) {
   const ref = useRef<T | null>(null);
   const last = useRef(kind);
   const running = useRef<Animation | null>(null);
   useLayoutEffect(() => {
-    if (last.current === kind) return;
+    const prev = last.current;
+    if (prev === kind) return;
     last.current = kind;
     running.current?.cancel();
     const el = ref.current;
     if (!el || typeof el.animate !== 'function') return;
-    running.current = el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: motionMs(MOTION.micro), easing: EASE_OUT });
+    if (prefersReducedMotion()) {
+      running.current = el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: motionMs(MOTION.micro), easing: EASE_OUT });
+      return;
+    }
+    const from = SIDEBAR_ORDER.indexOf(prev);
+    const to = SIDEBAR_ORDER.indexOf(kind);
+    const shift = from >= 0 && to >= 0 && to < from ? -PAGE_ENTER_SHIFT : PAGE_ENTER_SHIFT;
+    const { easing, duration } = springEasing(SPRING.settle);
+    running.current = el.animate(
+      [{ opacity: 0.4, transform: `translateY(${shift}px)` }, { opacity: 1, transform: 'none' }],
+      { duration, easing },
+    );
   }, [kind]);
   return ref;
 }
@@ -385,6 +407,23 @@ function App() {
     if (await confirmLeave()) nav.reset({ page: 'tab', tab });
   }, [nav, confirmLeave]);
 
+  // 点侧栏一级项：侧栏先亮（pendingTab，点击事件里的更新，下一帧就画出来），换页放进 transition 在后台渲染。
+  // 换页要同步建整页（订阅首批几十行、主题卡片墙），和高亮挤在一次提交里时，建页那段时间侧栏也不动，看着像点了没反应。
+  // transition 可打断：连点几下只建最后那一页。取消离开（有未保存修改）就把高亮退回去。
+  const [pendingTab, setPendingTab] = useState<TabKey | null>(null);
+  const switchFromSidebar = useCallback(async (tab: TabKey, go: () => void, prepare?: () => void) => {
+    setPendingTab(tab);
+    if (!await confirmLeave()) {
+      setPendingTab(null);
+      return;
+    }
+    prepare?.();
+    startTransition(() => {
+      go();
+      setPendingTab(null);
+    });
+  }, [confirmLeave]);
+
   // 侧栏子项与面包屑的「跳到那一层」：先回某个首页再压目标页，返回回到那个首页。
   // 资料列表的上一级是工作台首页（home），主题页的上一级是主题首页（questions）。
   // 目标就是当前这一页（点了正停着的固定主题）时不算离开，不必确认。
@@ -408,11 +447,11 @@ function App() {
     useTopicsHomeRequestStore.getState().requestNewTopic();
   }, [nav, confirmLeave]);
 
-  // 侧栏「订阅」子树：「每日速递 / 全部条目 / 管理源」= 全部范围的三个视图，分类（含「未分类」）= 该分类的条目，
-  // 都是回到订阅列表那一层（reset）。「发现更多源」在管理源页工具条里：先回列表再压发现页，返回回列表。
-  // 离开详情页前照一级项的规矩守门（未保存的 wiki、阅读器里的知识页标签）。
-  const openFeedsFromSidebar = useCallback(async (scope: FeedScope, feedView?: FeedView) => {
-    if (!await confirmLeave()) return;
+  // 点侧栏「订阅」= 回到订阅列表那一层：先把范围 / 视图摆好（分类 = 全部条目 + 筛到这个分类的源）。
+  // 在 switchFromSidebar 里排在 transition 之前做：store 更新放进 transition 会被 React 退回同步渲染。
+  const prepareFeedsFromSidebar = useCallback((scope: FeedScope, feedView?: FeedView) => {
+    // 侧栏 = 回到列表那一层：从顶上一批开始，不恢复上回滚到的深处（恢复要同步建出那么多行，见 streamListMemory）
+    resetStreamListMemory();
     const inbox = useInboxStore.getState();
     // 点分类 = 全部条目 + 订阅源筛选筛到这个分类的源（筛选里还能再勾别的）；空分类筛不出来，退回分类范围
     const folderFeedIds = scope.kind === 'folder' ? feedsInScope(inbox.feeds, inbox.folders, scope).map(feed => feed.id) : [];
@@ -427,8 +466,7 @@ function App() {
     }
     // 条目工作区开着原文标签时也切回列表（标签留着）
     showFeedList();
-    openInboxRoot();
-  }, [confirmLeave, openInboxRoot]);
+  }, []);
 
   // 出处角标 `[[feed:]]` 被点（速递正文、复制进主题总结的速递段落）：整页读这条原文，返回回来时那一屏
   const feedTabRequest = useFeedTabRequestStore(s => s.request);
@@ -503,19 +541,26 @@ function App() {
           open={sidebarOpen}
           onOpenChange={changeSidebarOpen}
           style={{ '--sidebar-width': `${sidebarWidth}px`, '--sidebar-width-icon': SIDEBAR_WIDTH_ICON } as CSSProperties}
-          className="h-screen min-h-0 bg-background"
+          // overflow-hidden：换页进场时主区往下偏 6px（usePageEnterFade），不夹住的话整页多出 6px 高、窗口冒出竖滚动条，
+          // 主区先被挤窄、动画收尾滚动条消失再弹宽，看着像整页往右一拉（2026-12-10 用户验收时发现）
+          className="h-screen min-h-0 overflow-hidden bg-background"
         >
           <AppSidebar
             width={sidebarWidth}
             onWidthChange={changeSidebarWidth}
-            activeTab={activeTab}
-            topicsHomeActive={view.page === 'tab' && view.tab === 'questions'}
+            // 点了一级项、新页还在后台建时，侧栏按要去的那一项亮（见 switchFromSidebar）
+            activeTab={pendingTab ?? activeTab}
+            topicsHomeActive={pendingTab ? pendingTab === 'questions' : view.page === 'tab' && view.tab === 'questions'}
             // 从待整理列表进的阅读壳也算停在待整理上
-            triageActive={view.page === 'triage' || (view.page === 'reader' && view.from === 'triage')}
-            currentRel={view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
-            onOpenOverview={() => void resetToTab('home')}
-            onOpenFeeds={() => void openFeedsFromSidebar({ kind: 'all' }, 'stream')}
-            onOpenTopicsHome={() => void resetToTab('questions')}
+            triageActive={!pendingTab && (view.page === 'triage' || (view.page === 'reader' && view.from === 'triage'))}
+            currentRel={pendingTab ? null : view.page === 'wiki' ? view.rel : view.page === 'reader' ? topicOf(view.from) : null}
+            onOpenOverview={() => void switchFromSidebar('home', () => nav.reset({ page: 'tab', tab: 'home' }))}
+            onOpenFeeds={() => void switchFromSidebar(
+              'feeds',
+              () => nav.reset({ page: 'tab', tab: 'feeds' }),
+              () => prepareFeedsFromSidebar({ kind: 'all' }, 'stream'),
+            )}
+            onOpenTopicsHome={() => void switchFromSidebar('questions', () => nav.reset({ page: 'tab', tab: 'questions' }))}
             onOpenTopic={rel => void jumpFromHome('questions', { page: 'wiki', rel })}
             onOpenTriage={() => void openTriage()}
             onNewTopic={() => void newTopicFromSidebar()}
