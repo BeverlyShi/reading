@@ -31,7 +31,6 @@ export async function applyToolChanges(changes: readonly Change[]): Promise<void
   const { useWikiStore } = await import('@/stores/wikiStore');
   const root = useWikiStore.getState().root;
   if (!root) return;
-  const { useWikiIndexStore } = await import('@/stores/wikiIndexStore');
   const { rekeyRelState, relocateRemoved } = await import('./relocate');
 
   const moves: Array<{ from: string; to: string }> = [];
@@ -46,7 +45,10 @@ export async function applyToolChanges(changes: readonly Change[]): Promise<void
       removed.push(change.key);
     } else if (change.entity === 'page') {
       pages.push(change.key);
-      if (!useWikiIndexStore.getState().index.byRel.has(change.key)) structural = true;
+      // 服务批次可能已更新页面索引，是否漏了新页要看左栏实际用的文件树。
+      if (!structural && !useWikiStore.getState().tree.some(entry => entry.relPath === change.key && !entry.isDir)) {
+        structural = true;
+      }
     } else {
       // 新建的文件夹、替身、主题
       structural = true;
