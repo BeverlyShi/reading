@@ -238,7 +238,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{t('apiSettings.title')}</DialogTitle>
           <DialogDescription>
@@ -246,7 +246,7 @@ export function ApiKeySettingsDialog({ open, onOpenChange }: ApiKeySettingsDialo
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="-mx-4 space-y-4 overflow-y-auto overscroll-contain px-4">
           <KeyField
             id="deepseek-api-key"
             label="DeepSeek API Key"

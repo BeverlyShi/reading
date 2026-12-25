@@ -5,8 +5,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Change, ChangeMessage } from '@reading/core/api';
 
-const wiki = { root: '/w' as string | null, refreshTree: vi.fn(), noteExternalWrite: vi.fn() };
-const index = { byRel: new Map<string, unknown>([['A/已有.md', {}]]) };
+const wiki = { tree: [{ relPath: 'A/已有.md', isDir: false }], root: '/w' as string | null, refreshTree: vi.fn(), noteExternalWrite: vi.fn() };
+const index = { byRel: new Map<string, unknown>([['A/已有.md', {}], ['A/新页.md', {}]]) };
 const rekeyRelState = vi.fn();
 const relocateRemoved = vi.fn();
 const reloadTodo = vi.fn();
@@ -47,6 +47,12 @@ describe('applyToolChanges', () => {
     expect(relocateRemoved).toHaveBeenCalledWith('/w', ['A/旧文件夹'], { serviceApplied: true, refresh: false });
     expect(wiki.refreshTree).toHaveBeenCalledTimes(1);
     expect(wiki.noteExternalWrite).toHaveBeenCalledWith('B/已有.md');
+  });
+
+  it('助手只新建一页：索引已经更新但文件树还没有时，刷新一次目录', async () => {
+    await applyToolChanges([{ entity: 'page', op: 'upsert', key: 'A/新页.md', data: meta }] as Change[]);
+    expect(wiki.refreshTree).toHaveBeenCalledTimes(1);
+    expect(wiki.noteExternalWrite).toHaveBeenCalledWith('A/新页.md');
   });
 
   it('新页、待办：整树刷新，待办重读', async () => {
